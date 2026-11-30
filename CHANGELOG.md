@@ -2,6 +2,12 @@
 
 All notable changes to **DeckVault** are documented here.
 
+## [v1.5.8] - 2026-11-30
+
+### Theme-Matched Confirm & Prompt Modals
+- **Replaced Native Browser Popups (`companion/desktop_ui.py`)**:
+  - Replaced all `window.confirm()` and `window.prompt()` dialogs (which showed `127.0.0.1:48720 says`) with themed OLED modals (`dvConfirm` / `dvPrompt`) styled to match your active DeckVault palette and surface theme, with red danger buttons for permanent delete and Enter/Escape keyboard support.
+
 ## [v1.5.7] - 2026-11-30
 
 ### Large Video Buffering & CPU Spike Fix

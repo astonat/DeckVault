@@ -845,6 +845,24 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   </div>
 </div>
 
+<!-- Themed Confirm / Prompt Dialog (Replaces native 127.0.0.1 browser popups) -->
+<div class="dialog-bg" id="dvDialogModal" style="z-index:260">
+  <div class="dialog" style="max-width:440px">
+    <div class="dialog-hdr">
+      <strong id="dvDlgTitle">Confirm</strong>
+      <button class="mini-btn" id="dvDlgCloseBtn">✕</button>
+    </div>
+    <div class="dialog-body" style="gap:12px">
+      <div id="dvDlgMsg" style="font-size:13px;line-height:1.45;color:var(--text);white-space:pre-line"></div>
+      <input class="input" id="dvDlgInput" style="display:none;width:100%"/>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+        <button class="pill-btn" id="dvDlgCancelBtn">Cancel</button>
+        <button class="pill-btn primary" id="dvDlgOkBtn">OK</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Comprehensive Settings Modal (All Android Settings + PC Controls) -->
 <div class="dialog-bg" id="settingsModal">
   <div class="dialog">
@@ -2353,7 +2371,7 @@ function changeSort(v){setPref("sort", v); localStorage.setItem("dv_sort", v); r
 function toggleRecursive(){state.recursive=!state.recursive;document.getElementById("recursiveChip").classList.toggle("active",state.recursive);document.getElementById("recursiveChip").textContent="Include Subfolders: "+(state.recursive?"On":"Off");resetBrowserScroll("browserArea");if(state.currentPath)loadFolder(state.currentPath)}
 function onSearchInput(){clearTimeout(window._st);window._st=setTimeout(()=>{if(state.currentPath)loadFolder(state.currentPath)},240)}
 function showBrowseMode(){closeOverlay("allDrivesOverlay");if(state.spaceHogs&&state.currentPath)loadFolder(state.currentPath)}
-async function createFolderHere(){if(!state.currentPath)return;const n=prompt("Create new folder inside current directory:");if(!n)return;await hostApi(state.activeHostId,"/api/folder/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parentDir:state.currentPath,name:n})});await loadFolder(state.currentPath);}
+async function createFolderHere(){if(!state.currentPath)return;const n=await dvPrompt("Create New Folder","","Create");if(!n)return;await hostApi(state.activeHostId,"/api/folder/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parentDir:state.currentPath,name:n})});await loadFolder(state.currentPath);}
 
 function toggleSelectMode(){
   state.selectMode = !state.selectMode;
@@ -3198,7 +3216,7 @@ async function queueExportGif(item, hostId="", fromStudio=false){
 async function mergeSelectedVideos(){
   const vids = getSelectedFiles().filter(f=>f.mediaType==="video");
   if(vids.length < 2){ showToast("Select at least 2 videos to merge"); return; }
-  const outName = prompt(`Merge ${vids.length} selected videos into filename:`, "Merged_Video.mp4");
+  const outName = await dvPrompt(`Merge ${vids.length} selected videos into filename:`, "Merged_Video.mp4", "Merge");
   if(!outName) return;
   try{
     await enqueueJobs("merge", {
@@ -3328,6 +3346,54 @@ function closeDocOverlay(){document.getElementById("docBody").innerHTML="";close
 function closeOverlay(id){document.getElementById(id).classList.remove("open")}
 function closeDialog(id){document.getElementById(id).classList.remove("open")}
 
+function _openDvDialog({title="Confirm", message="", defaultValue=null, okText="OK", danger=false}){
+  return new Promise(resolve=>{
+    const bg=document.getElementById("dvDialogModal");
+    const tEl=document.getElementById("dvDlgTitle");
+    const mEl=document.getElementById("dvDlgMsg");
+    const inEl=document.getElementById("dvDlgInput");
+    const okBtn=document.getElementById("dvDlgOkBtn");
+    const cancelBtn=document.getElementById("dvDlgCancelBtn");
+    const closeBtn=document.getElementById("dvDlgCloseBtn");
+    const isPrompt = defaultValue !== null;
+    tEl.textContent = title;
+    mEl.textContent = message;
+    mEl.style.display = message ? "" : "none";
+    inEl.style.display = isPrompt ? "" : "none";
+    inEl.value = isPrompt ? String(defaultValue) : "";
+    okBtn.textContent = okText;
+    okBtn.className = "pill-btn " + (danger ? "danger" : "primary");
+
+    const finish = (val)=>{
+      bg.classList.remove("open");
+      bg.onclick = null;
+      okBtn.onclick = null;
+      cancelBtn.onclick = null;
+      closeBtn.onclick = null;
+      window.removeEventListener("keydown", onKey, true);
+      resolve(val);
+    };
+    const onKey = (e)=>{
+      if(!bg.classList.contains("open")) return;
+      if(e.key === "Escape"){ e.preventDefault(); e.stopPropagation(); finish(isPrompt ? null : false); }
+      else if(e.key === "Enter"){ e.preventDefault(); e.stopPropagation(); finish(isPrompt ? inEl.value.trim() : true); }
+    };
+    okBtn.onclick = ()=>finish(isPrompt ? inEl.value.trim() : true);
+    cancelBtn.onclick = ()=>finish(isPrompt ? null : false);
+    closeBtn.onclick = ()=>finish(isPrompt ? null : false);
+    bg.onclick = (e)=>{ if(e.target === bg) finish(isPrompt ? null : false); };
+    window.addEventListener("keydown", onKey, true);
+    bg.classList.add("open");
+    setTimeout(()=>{ if(isPrompt){ inEl.focus(); inEl.select(); } else okBtn.focus(); }, 20);
+  });
+}
+function dvConfirm(message, {title="Confirm", okText="OK", danger=false}={}){
+  return _openDvDialog({title, message, okText, danger});
+}
+function dvPrompt(title, defaultValue="", okText="Save"){
+  return _openDvDialog({title, message:"", defaultValue:String(defaultValue??""), okText, danger:false});
+}
+
 async function deletePaths(paths, permanent=false, refreshSplit=false, hostOverride=""){
   const cleanPaths = Array.from(new Set((paths||[]).filter(Boolean)));
   if(!cleanPaths.length) return;
@@ -3335,7 +3401,12 @@ async function deletePaths(paths, permanent=false, refreshSplit=false, hostOverr
   const msg = permanent
     ? `PERMANENTLY delete ${cleanPaths.length} item(s)?\n\nThis bypasses Recycle Bin and cannot be undone.`
     : `Move ${cleanPaths.length} item(s) to Recycle Bin?`;
-  if(!confirm(msg)) return;
+  const confirmed = await dvConfirm(msg, {
+    title: permanent ? "Permanent Delete" : "Move to Recycle Bin",
+    okText: permanent ? "Delete Forever" : "Move to Recycle Bin",
+    danger: permanent
+  });
+  if(!confirmed) return;
 
   if(state.activeFile && cleanPaths.includes(state.activeFile.path)){
     closeVideoOverlay();
@@ -3347,7 +3418,7 @@ async function deletePaths(paths, permanent=false, refreshSplit=false, hostOverr
   try{
     const r=await hostApi(hid,"/api/file/delete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({paths:cleanPaths,recycle:!permanent})});
     if((r.deletedCount||0)===0 && r.errors?.length){
-      if(!permanent && confirm(`Recycle Bin failed (${r.errors[0]}).\n\nPERMANENTLY delete ${cleanPaths.length} item(s) instead?`)){
+      if(!permanent && await dvConfirm(`Recycle Bin failed (${r.errors[0]}).\n\nPERMANENTLY delete ${cleanPaths.length} item(s) instead?`, {title:"Permanent Delete", okText:"Delete Forever", danger:true})){
         return await deletePaths(cleanPaths, true, refreshSplit, hid);
       }
       showToast("Delete failed: " + r.errors[0]);
@@ -3363,7 +3434,7 @@ async function deletePaths(paths, permanent=false, refreshSplit=false, hostOverr
 async function deleteSingleOverlayFile(permanent=false){if(!state.activeFile)return;const p=state.activeFile.path;const fHost=state.activeFileHostId||state.activeHostId;closeVideoOverlay();closeDocOverlay();closeOverlay("imageOverlay");await deletePaths([p], permanent, fHost===state.split.hostId, fHost)}
 async function renamePrompt(f, hostOverride=""){
   if(!f)return; const hid=hostOverride||state.activeHostId;
-  const n=prompt("Rename file:",f.name);if(!n||n===f.name)return;
+  const n=await dvPrompt("Rename File", f.name, "Rename");if(!n||n===f.name)return;
   await hostApi(hid,"/api/file/rename",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:f.path,newName:n})});
   if(hid===state.activeHostId && state.currentPath) await loadFolder(state.currentPath);
   if(state.split.open && hid===state.split.hostId && state.split.currentPath) await loadSplitFolder(state.split.currentPath);
@@ -3544,7 +3615,7 @@ async function loadSplitFolder(path, opts={}){
 function splitGoUp(){ if(state.split.parentPath) loadSplitFolder(state.split.parentPath); }
 async function createSplitFolderHere(){
   if(!state.split.currentPath) return;
-  const n=prompt("New folder inside Split View:"); if(!n) return;
+  const n=await dvPrompt("New Folder (Split View)","","Create"); if(!n) return;
   await hostApi(state.split.hostId,"/api/folder/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parentDir:state.split.currentPath,name:n})});
   await loadSplitFolder(state.split.currentPath);
 }
@@ -4060,7 +4131,7 @@ async function loadTransferDir(path){
   (d.folders||[]).forEach(f=>{const b=document.createElement("button");b.className="tree-row";b.innerHTML=`<div class="tree-row-top"><span>📁</span><span class="tree-row-name">${f.name}</span></div>`;b.onclick=()=>loadTransferDir(f.path);box.appendChild(b)});
 }
 function transferUp(){if(state.transferParent)loadTransferDir(state.transferParent)}
-async function createTransferSubfolder(){const n=prompt("New folder name:");if(!n)return;await hostApi(state.transferHostId,"/api/folder/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parentDir:state.transferPath,name:n})});loadTransferDir(state.transferPath)}
+async function createTransferSubfolder(){const n=await dvPrompt("New Folder Name","","Create");if(!n)return;await hostApi(state.transferHostId,"/api/folder/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parentDir:state.transferPath,name:n})});loadTransferDir(state.transferPath)}
 async function executeTransfer(){
   const paths=state.transferItems.map(i=>i.path);
   const srcHid=state.transferSourceHostId||state.activeHostId;
