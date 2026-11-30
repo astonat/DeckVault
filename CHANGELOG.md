@@ -2,6 +2,15 @@
 
 All notable changes to **DeckVault** are documented here.
 
+## [v1.5.6] - 2026-11-29
+
+### Left Sidebar File List & Recursive Folder View
+- **Left Sidebar File List With Thumbnails (`companion/desktop_ui.py`)**:
+  - Added a `Files` toggle in the left sidebar header (`showTreeFiles`, enabled by default). When you open a folder with no subfolders, the left sidebar now shows its files in a compact list with small thumbnails/badges, sorted by the sidebar's **Size** or **Name (A–Z)** toggle.
+- **Include Subfolders / Show All Files Underneath (`companion/deckvault_server.py`, `companion/desktop_ui.py`)**:
+  - Added `recursive=1` support to `/api/list` so you can flatten and view all files across all subfolders underneath any parent folder using the active **Size**, **Name A–Z/Z–A**, **Newest**, **Longest**, or **Type** sort and media filters.
+  - Upgraded the toolbar chip to **Include Subfolders: Off/On** and added a **Show All Files Underneath** button directly in the empty gallery when a folder contains only subfolders.
+
 ## [v1.5.5] - 2026-11-29
 
 ### Native Player `.ts` Seek/Progress & Pop-Out Handoff Fix

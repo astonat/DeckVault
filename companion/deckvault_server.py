@@ -42,7 +42,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.5.5"
+APP_VERSION = "1.5.6"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -5082,6 +5082,7 @@ def make_handler(rt: CompanionRuntime):
             order = (qs.get("order") or ["desc"])[0]
             media_filter = (qs.get("filter") or ["all"])[0]
             query = (qs.get("q") or [""])[0].strip().lower()
+            recursive = (qs.get("recursive") or ["0"])[0] == "1"
 
             safe = rt.config.resolve_safe_path(raw_path)
             if not os.path.isdir(safe):
@@ -5106,16 +5107,47 @@ def make_handler(rt: CompanionRuntime):
             immediate_bytes = 0
             immediate_media = 0
 
+            def _append_file_entry(fpath: str, name: str, st: os.stat_result) -> None:
+                nonlocal immediate_bytes, immediate_media
+                mtype = classify_media_type(name)
+                immediate_bytes += st.st_size
+                if mtype in ("video", "image"):
+                    immediate_media += 1
+                if media_filter == "video" and mtype != "video":
+                    return
+                if media_filter == "image" and mtype != "image":
+                    return
+                if media_filter == "media" and mtype not in ("video", "image"):
+                    return
+                if media_filter == "large" and st.st_size < 100 * 1024 * 1024:
+                    return
+
+                cached_meta = None
+                if mtype == "video":
+                    cached_meta = rt.cache.get(fpath, st.st_mtime_ns, st.st_size)
+                    if cached_meta is None and len(uncached_videos) < 24:
+                        uncached_videos.append((fpath, st))
+
+                files.append({
+                    "name": name,
+                    "path": fpath,
+                    "sizeBytes": st.st_size,
+                    "modifiedMs": int(st.st_mtime * 1000),
+                    "mediaType": mtype,
+                    "extension": os.path.splitext(name)[1].lower().lstrip("."),
+                    "meta": cached_meta,
+                })
+
             try:
                 with os.scandir(safe) as it:
                     for entry in it:
                         name = entry.name
                         if name in DiskIndexer.SKIP_NAMES:
                             continue
-                        if query and query not in name.lower():
-                            continue
                         try:
                             if entry.is_dir(follow_symlinks=False):
+                                if query and query not in name.lower():
+                                    continue
                                 c_stats = rt.indexer.get_dir_stats(entry.path)
                                 sz = c_stats["size"] if c_stats else -1
                                 pct = round((sz / parent_size) * 100.0, 1) if (sz >= 0 and dir_stats) else 0.0
@@ -5127,38 +5159,33 @@ def make_handler(rt: CompanionRuntime):
                                     "fileCount": c_stats["files"] if c_stats else -1,
                                     "mediaCount": c_stats["media"] if c_stats else -1,
                                 })
-                            elif entry.is_file(follow_symlinks=False):
-                                mtype = classify_media_type(name)
+                            elif not recursive and entry.is_file(follow_symlinks=False):
+                                if query and query not in name.lower():
+                                    continue
                                 st = entry.stat(follow_symlinks=False)
-                                immediate_bytes += st.st_size
-                                if mtype in ("video", "image"):
-                                    immediate_media += 1
-                                if media_filter == "video" and mtype != "video":
-                                    continue
-                                if media_filter == "image" and mtype != "image":
-                                    continue
-                                if media_filter == "media" and mtype not in ("video", "image"):
-                                    continue
-                                if media_filter == "large" and st.st_size < 100 * 1024 * 1024:
-                                    continue
-
-                                cached_meta = None
-                                if mtype == "video":
-                                    cached_meta = rt.cache.get(entry.path, st.st_mtime_ns, st.st_size)
-                                    if cached_meta is None and len(uncached_videos) < 24:
-                                        uncached_videos.append((entry.path, st))
-
-                                files.append({
-                                    "name": name,
-                                    "path": entry.path,
-                                    "sizeBytes": st.st_size,
-                                    "modifiedMs": int(st.st_mtime * 1000),
-                                    "mediaType": mtype,
-                                    "extension": os.path.splitext(name)[1].lower().lstrip("."),
-                                    "meta": cached_meta,
-                                })
+                                _append_file_entry(entry.path, name, st)
                         except OSError:
                             continue
+
+                if recursive:
+                    max_files = 5000
+                    for root, dirnames, filenames in os.walk(safe):
+                        dirnames[:] = [d for d in dirnames if d not in DiskIndexer.SKIP_NAMES]
+                        for name in filenames:
+                            if name in DiskIndexer.SKIP_NAMES:
+                                continue
+                            if query and query not in name.lower():
+                                continue
+                            fpath = os.path.join(root, name)
+                            try:
+                                st = os.stat(fpath, follow_symlinks=False)
+                            except OSError:
+                                continue
+                            _append_file_entry(fpath, name, st)
+                            if len(files) >= max_files:
+                                break
+                        if len(files) >= max_files:
+                            break
             except OSError as exc:
                 raise PermissionError(str(exc))
 

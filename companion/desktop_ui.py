@@ -108,6 +108,8 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .tree-row:hover{background:var(--card);border-color:var(--border)}
   .tree-row-top{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600}
   .tree-row-name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tree-file-row{flex-direction:row;align-items:center;gap:8px;padding:5px 8px}
+  .tree-file-thumb{width:38px;height:24px;border-radius:6px;object-fit:cover;background:#0a0b10;border:1px solid var(--border);flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:var(--primary)}
 
   /* Center Browser Pane */
   .main-pane{flex:1;display:flex;flex-direction:column;min-width:0;padding:11px 14px 6px;gap:9px;overflow:hidden;position:relative}
@@ -368,6 +370,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
         <button class="mini-btn" id="treeUpBtn" onclick="goUp()">↑ Above</button>
         <span id="treeCurInfo" style="color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px"></span>
         <div style="display:flex;gap:4px">
+          <button class="mini-btn" id="treeFilesBtn" onclick="toggleTreeFiles()" title="Show files in left bar when folder has no subfolders">Files</button>
           <button class="mini-btn" id="treeSortBtn" onclick="toggleTreeSort()">Size</button>
           <button class="mini-btn" onclick="rescanActive()">Rescan</button>
         </div>
@@ -407,7 +410,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 
       <div class="search-row">
         <input class="input" id="searchBox" placeholder="Search files... (Ctrl+F)" oninput="onSearchInput()" style="flex:1;min-width:170px"/>
-        <button class="chip" id="recursiveChip" onclick="toggleRecursive()">Deep Search: Off</button>
+        <button class="chip" id="recursiveChip" onclick="toggleRecursive()">Include Subfolders: Off</button>
         <div class="chip-row" id="filterRow" style="flex:0 1 auto"></div>
       </div>
 
@@ -1061,6 +1064,7 @@ const DEFAULT_PREFS = {
   defaultCrf: 22,
   recycleDefault: true,
   autoCheckUpdates: true,
+  showTreeFiles: true,
   folderWidthPx: 300,
   inspectorWidthPx: 280,
 };
@@ -1999,21 +2003,14 @@ async function loadFolder(path, opts={}){
   const q = document.getElementById("searchBox").value.trim();
   const qs = new URLSearchParams({path, sort:sortBy, order, filter:state.filter});
   if(q) qs.set("q", q);
-  const fetchOpts = opts.silent ? {silent:true, signal:sig} : {busyLabel:"Loading folder...", signal:sig};
+  if(state.recursive) qs.set("recursive", "1");
+  const fetchOpts = opts.silent ? {silent:true, signal:sig} : {busyLabel: state.recursive ? "Scanning subfolders..." : "Loading folder...", signal:sig};
   try{
-    if(state.recursive && q){
-      const d = await hostApi(reqHostId, "/api/search?" + new URLSearchParams({path, q}).toString(), fetchOpts);
-      if(reqGen !== _hostSwitchGen || reqHostId !== state.activeHostId) return;
-      state.folders=[]; state.files=d.files||[]; state.parentPath="";
-      renderBreadcrumbs(path, `Deep Search: "${q}"`);
-      updateFooter(`${state.files.length} matches`);
-    }else{
-      const d = await hostApi(reqHostId, "/api/list?" + qs.toString(), fetchOpts);
-      if(reqGen !== _hostSwitchGen || reqHostId !== state.activeHostId) return;
-      state.folders=d.folders||[]; state.files=d.files||[]; state.parentPath=d.parentPath||"";
-      renderBreadcrumbs(d.path||path);
-      updateFooter(`${state.folders.length} folders • ${state.files.length} files • ${fmt(d.totalSizeBytes)}`);
-    }
+    const d = await hostApi(reqHostId, "/api/list?" + qs.toString(), fetchOpts);
+    if(reqGen !== _hostSwitchGen || reqHostId !== state.activeHostId) return;
+    state.folders=d.folders||[]; state.files=d.files||[]; state.parentPath=d.parentPath||"";
+    renderBreadcrumbs(d.path||path, state.recursive ? (q ? `Subfolders + "${q}"` : "All Underneath") : "");
+    updateFooter(`${state.folders.length} folders • ${state.files.length} files${state.recursive?" (incl. subfolders)":""} • ${fmt(d.totalSizeBytes)}`);
   }catch(e){
     if(e?.name === "AbortError" || reqGen !== _hostSwitchGen || reqHostId !== state.activeHostId) return;
     throw e;
@@ -2043,18 +2040,45 @@ async function loadTree(path){
     const t = await hostApi(reqHostId, "/api/tree?" + new URLSearchParams({path, sort:state.treeSort}).toString(), {silent:true, signal:_treeAbort.signal});
     if(reqGen !== _hostSwitchGen || reqHostId !== state.activeHostId) return;
     const box=document.getElementById("treeList"); box.innerHTML="";
-    document.getElementById("treeCurInfo").textContent=state.parentPath ? "Subfolder" : "Drive Root";
-    (t.children||[]).forEach(ch=>{
-      const row=document.createElement("button"); row.className="tree-row";
-      const pct=Math.max(2, Math.min(100, Math.round(ch.percentOfParent||0)));
-      const sizeHtml = prefs.showTreeCounts ? `<span style="color:var(--muted);font-size:11px">${fmt(ch.sizeBytes)}</span>` : "";
-      const barHtml = prefs.showTreeCounts ? `<div class="bar" style="height:3px;margin:0"><div style="width:${pct}%"></div></div>` : "";
-      row.innerHTML=`<div class="tree-row-top"><span style="color:var(--primary)">📁</span><span class="tree-row-name">${ch.name}</span>${sizeHtml}</div>${barHtml}`;
-      row.onclick=()=>loadFolder(ch.path);
-      row.oncontextmenu=(ev)=>showCtxMenu(ev, {name:ch.name, path:ch.path, isDir:true}, state.activeHostId);
-      wireDropTarget(row, state.activeHostId, ch.path);
-      box.appendChild(row);
-    });
+    const tfBtn=document.getElementById("treeFilesBtn");
+    if(tfBtn) tfBtn.classList.toggle("primary", !!prefs.showTreeFiles);
+    const children = t.children || [];
+    if(children.length > 0){
+      document.getElementById("treeCurInfo").textContent=state.parentPath ? "Subfolder" : "Drive Root";
+      children.forEach(ch=>{
+        const row=document.createElement("button"); row.className="tree-row";
+        const pct=Math.max(2, Math.min(100, Math.round(ch.percentOfParent||0)));
+        const sizeHtml = prefs.showTreeCounts ? `<span style="color:var(--muted);font-size:11px">${fmt(ch.sizeBytes)}</span>` : "";
+        const barHtml = prefs.showTreeCounts ? `<div class="bar" style="height:3px;margin:0"><div style="width:${pct}%"></div></div>` : "";
+        row.innerHTML=`<div class="tree-row-top"><span style="color:var(--primary)">📁</span><span class="tree-row-name">${ch.name}</span>${sizeHtml}</div>${barHtml}`;
+        row.onclick=()=>loadFolder(ch.path);
+        row.oncontextmenu=(ev)=>showCtxMenu(ev, {name:ch.name, path:ch.path, isDir:true}, state.activeHostId);
+        wireDropTarget(row, state.activeHostId, ch.path);
+        box.appendChild(row);
+      });
+    }else if(prefs.showTreeFiles && (state.files || []).length > 0){
+      document.getElementById("treeCurInfo").textContent=`${state.files.length} files`;
+      const sorted = [...state.files].sort((a,b)=>{
+        if(state.treeSort === "name") return (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
+        return ((b.sizeBytes||0) - (a.sizeBytes||0)) || (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
+      });
+      sorted.forEach(f=>{
+        const row=document.createElement("button"); row.className="tree-row tree-file-row";
+        const thUrl = f.mediaType==="video"
+          ? hostMediaUrl(reqHostId, "/api/video/thumbnail", {path:f.path, w:160})
+          : (f.mediaType==="image" ? hostMediaUrl(reqHostId, "/api/image", {path:f.path, w:160}) : "");
+        const thEl = thUrl
+          ? `<img class="tree-file-thumb" loading="lazy" decoding="async" src="${thUrl}" draggable="false"/>`
+          : `<div class="tree-file-thumb">${escHtml((f.extension||"FILE").toUpperCase().slice(0,5))}</div>`;
+        row.innerHTML=`${thEl}<div style="flex:1;min-width:0;text-align:left"><div class="tree-row-name" title="${escHtml(f.name)}">${escHtml(f.name)}</div><div style="font-size:10px;color:var(--muted)">${fmt(f.sizeBytes)}</div></div>`;
+        row.onclick=()=>{ setFocusedFile(f); openFileViewer(f, false); };
+        row.oncontextmenu=(ev)=>showCtxMenu(ev, f, reqHostId);
+        box.appendChild(row);
+      });
+    }else{
+      document.getElementById("treeCurInfo").textContent=state.parentPath ? "Subfolder" : "Drive Root";
+      box.innerHTML=`<div style="padding:14px 8px;color:var(--muted);font-size:11px;text-align:center">No subfolders</div>`;
+    }
     box.scrollTop = 0;
   }catch{}
 }
@@ -2088,7 +2112,11 @@ function renderBrowser(){
     area.appendChild(fStrip);
   }
   if(!state.files.length){
-    area.innerHTML += `<div style="padding:48px;text-align:center;color:var(--muted)">No files match here</div>`;
+    if(state.folders.length > 0 && !state.recursive && !state.spaceHogs){
+      area.innerHTML += `<div style="padding:48px 20px;text-align:center;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:12px"><div>No direct files in this folder (${state.folders.length} subfolder${state.folders.length===1?"":"s"})</div><button class="pill-btn primary" onclick="toggleRecursive()">Show All Files Underneath</button></div>`;
+    }else{
+      area.innerHTML += `<div style="padding:48px;text-align:center;color:var(--muted)">No files match here</div>`;
+    }
     return;
   }
   const wrap=document.createElement("div");
@@ -2317,11 +2345,12 @@ function toggleGridPopover(force){ const p=document.getElementById("gridPopover"
 function togglePane(){document.getElementById("treePane").classList.toggle("collapsed")}
 function toggleInspector(force){ setPref("showInspector", force!==undefined ? force : !prefs.showInspector); }
 function goUp(){if(state.parentPath)loadFolder(state.parentPath)}
+function toggleTreeFiles(){ prefs.showTreeFiles = !prefs.showTreeFiles; savePrefs(); if(state.currentPath) loadTree(state.currentPath); }
 function toggleTreeSort(){state.treeSort=state.treeSort==="size"?"name":"size";document.getElementById("treeSortBtn").textContent=state.treeSort==="size"?"Size":"Name";const tl=document.getElementById("treeList");if(tl)tl.scrollTop=0;if(state.currentPath)loadTree(state.currentPath)}
 async function rescanActive(){await hostApi(state.activeHostId,"/api/rescan",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});showToast("Rescanning drives...");setTimeout(()=>selectHost(state.activeHostId,state.currentPath),800)}
 function toggleViewMode(){setPref("viewMode", prefs.viewMode==="gallery"?"list":"gallery"); localStorage.setItem("dv_view", prefs.viewMode); resetBrowserScroll("browserArea");}
 function changeSort(v){setPref("sort", v); localStorage.setItem("dv_sort", v); resetBrowserScroll("browserArea"); if(state.currentPath)loadFolder(state.currentPath)}
-function toggleRecursive(){state.recursive=!state.recursive;document.getElementById("recursiveChip").classList.toggle("active",state.recursive);document.getElementById("recursiveChip").textContent="Deep Search: "+(state.recursive?"On":"Off");resetBrowserScroll("browserArea");if(state.currentPath)loadFolder(state.currentPath)}
+function toggleRecursive(){state.recursive=!state.recursive;document.getElementById("recursiveChip").classList.toggle("active",state.recursive);document.getElementById("recursiveChip").textContent="Include Subfolders: "+(state.recursive?"On":"Off");resetBrowserScroll("browserArea");if(state.currentPath)loadFolder(state.currentPath)}
 function onSearchInput(){clearTimeout(window._st);window._st=setTimeout(()=>{if(state.currentPath)loadFolder(state.currentPath)},240)}
 function showBrowseMode(){closeOverlay("allDrivesOverlay");if(state.spaceHogs&&state.currentPath)loadFolder(state.currentPath)}
 async function createFolderHere(){if(!state.currentPath)return;const n=prompt("Create new folder inside current directory:");if(!n)return;await hostApi(state.activeHostId,"/api/folder/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parentDir:state.currentPath,name:n})});await loadFolder(state.currentPath);}
