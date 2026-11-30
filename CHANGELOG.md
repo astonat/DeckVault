@@ -2,6 +2,15 @@
 
 All notable changes to **DeckVault** are documented here.
 
+## [v1.5.5] - 2026-11-29
+
+### Native Player `.ts` Seek/Progress & Pop-Out Handoff Fix
+- **Fixed Native Player Progress Bar & Seeking on `.ts` Streams (`companion/desktop_ui.py`)**:
+  - Guarded `v.duration` with `Number.isFinite(v.duration)` so live fragmented MP4 streams (`Infinity` duration) no longer pin `#vidFill` at `0%` or break seeking when cached `durationMs` is missing.
+  - Added background `/api/player/context` duration lookup in `openVideoOverlay()` when `durationMs` is `0`, and added smooth click-and-drag timeline scrubbing (`onmousedown` / `onmousemove` / `mouseup` with deferred transcode seeks).
+- **Stopped Duplicate Playback on Pop-Out (`companion/desktop_ui.py`)**:
+  - `openInPopoutPlayer()` now stops and closes the in-app video overlay (`closeVideoOverlay()`) so both players never play at the same time.
+
 ## [v1.5.4] - 2026-11-25
 
 ### Pop-Out Player Freeze, ADTS Audio & First-Launch Fix

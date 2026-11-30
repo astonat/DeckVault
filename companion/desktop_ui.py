@@ -2552,6 +2552,9 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
   state.isTranscode = false;
   state.forceTranscode = false;
   state.transcodeOffsetSec = 0;
+  state.draggingSeek = false;
+  state.dragTargetSec = 0;
+  state.seekRaf = 0;
   state.vidDurationSec = (f.meta?.durationMs || 0) / 1000.0;
   document.getElementById("abLoopBtn").textContent="A-B Loop: Off";
   document.getElementById("vidTitle").textContent=f.name;
@@ -2610,7 +2613,8 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
     layoutCinemaVideo();
   };
   v.onloadedmetadata=()=>{
-    const d = Math.max(1, state.isTranscode ? (state.vidDurationSec || v.duration || 1) : (v.duration || state.vidDurationSec || 1));
+    const fd = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+    const d = Math.max(1, state.isTranscode ? (state.vidDurationSec || fd || 1) : (fd || state.vidDurationSec || 1));
     state.vidDurationSec = d;
     if(!state.isTranscode || state.transcodeOffsetSec === 0){
       document.getElementById("inRange").max=d; document.getElementById("outRange").max=d;
@@ -2619,6 +2623,7 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
     }
     updateCropBoxDOM();
     updateTransformButtons();
+    updateCinemaTimeHUD();
   };
   v.ontimeupdate=updateCinemaTimeHUD;
   v.onplay=()=>{document.getElementById("playPauseBtn").textContent="Pause";ensureAudioBoost(v, false);};
@@ -2633,6 +2638,22 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
   updateTransformButtons();
   requestAnimationFrame(layoutCinemaVideo);
 
+  if(!state.vidDurationSec && f.path){
+    apiFetch("/api/player/context?" + new URLSearchParams({path: f.path, hostId: fHost}).toString())
+      .then(ctx=>{
+        const dm = ctx?.file?.meta?.durationMs || 0;
+        if(dm > 0 && state.activeFile?.path === f.path){
+          f.meta = Object.assign({}, f.meta || {}, ctx.file.meta || {});
+          const d = dm / 1000.0;
+          state.vidDurationSec = d;
+          document.getElementById("inRange").max=d; document.getElementById("outRange").max=d;
+          if(parseFloat(document.getElementById("outRange").value) <= 1) document.getElementById("outRange").value=d;
+          updateTrimUI();
+          updateCinemaTimeHUD();
+        }
+      }).catch(()=>{});
+  }
+
   if(needsLiveTranscode(f)){
     startTranscodeStream(0);
   }else{
@@ -2644,13 +2665,16 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
 
 function updateCinemaTimeHUD(){
   const v=document.getElementById("vidEl");
-  const d=Math.max(0.01, state.vidDurationSec || v.duration || 1);
+  const fd=Number.isFinite(v.duration) && v.duration>0 ? v.duration : 0;
+  const d=Math.max(0.01, state.vidDurationSec || fd || 1);
   const cur=(state.isTranscode ? state.transcodeOffsetSec : 0) + (v.currentTime||0);
-  const pct=Math.min(100, (cur/d)*100).toFixed(2)+"%";
-  document.getElementById("vidFill").style.width=pct;
-  const ph=document.getElementById("trimPlayhead");
-  if(ph) ph.style.left=pct;
-  document.getElementById("vidTimeCode").textContent=`${fmtPrec(cur)} / ${fmtPrec(d)}`;
+  if(!state.draggingSeek){
+    const pct=Math.min(100, (cur/d)*100).toFixed(2)+"%";
+    document.getElementById("vidFill").style.width=pct;
+    const ph=document.getElementById("trimPlayhead");
+    if(ph) ph.style.left=pct;
+    document.getElementById("vidTimeCode").textContent=`${fmtPrec(cur)} / ${fmtPrec(d)}`;
+  }
   if(v.buffered.length>0 && !state.isTranscode){
     const bend=v.buffered.end(v.buffered.length-1);
     document.getElementById("vidBuf").style.width=Math.min(100,(bend/d)*100).toFixed(1)+"%";
@@ -2678,6 +2702,13 @@ function setVolumePct(pct){
 function setVideoFit(m){ layoutCinemaVideo(); }
 function setVideoAspect(a){ layoutCinemaVideo(); }
 async function openInPopoutPlayer(path="", hostId=""){
+  const ov = document.getElementById("videoOverlay");
+  if(ov && ov.classList.contains("open")){
+    closeVideoOverlay();
+  }else{
+    const v = document.getElementById("vidEl");
+    if(v && !v.paused){ v.pause(); }
+  }
   try{
     await sysFetch("/api/system/popout-player", {
       method:"POST", headers:{"Content-Type":"application/json"},
@@ -2710,22 +2741,74 @@ function setVidSpeed(s){ document.getElementById("vidEl").playbackRate=parseFloa
 function toggleAbLoop(){ state.abLoop=!state.abLoop; document.getElementById("abLoopBtn").textContent="A-B Loop: "+(state.abLoop?"On":"Off"); updateTrimUI(); }
 function toggleCinemaFullscreen(){ document.getElementById("videoOverlay").classList.toggle("fullscreen-all"); requestAnimationFrame(layoutCinemaVideo); }
 
-/* Hover Storyboard Preview on Main Timeline */
+/* Hover Storyboard Preview & Click/Drag Seek on Main Timeline */
 (()=>{
   const tl=document.getElementById("vidTimeline"), tip=document.getElementById("vidTip"), img=document.getElementById("vidTipImg"), tm=document.getElementById("vidTipTime");
+  const getDur = ()=>{
+    const v=document.getElementById("vidEl");
+    const fd=Number.isFinite(v.duration) && v.duration>0 ? v.duration : 0;
+    return state.vidDurationSec || fd || 0;
+  };
+  const fracFromEv = (e)=>{
+    const r=tl.getBoundingClientRect();
+    return Math.max(0, Math.min(0.999, (e.clientX-r.left)/Math.max(1, r.width)));
+  };
+  const previewDrag = (frac, d)=>{
+    const targetSec = frac * d;
+    state.dragTargetSec = targetSec;
+    const pct = Math.min(100, frac * 100).toFixed(2) + "%";
+    document.getElementById("vidFill").style.width = pct;
+    const ph=document.getElementById("trimPlayhead");
+    if(ph) ph.style.left = pct;
+    document.getElementById("vidTimeCode").textContent = `${fmtPrec(targetSec)} / ${fmtPrec(d)}`;
+  };
   tl.onmousemove=(e)=>{
-    const d=state.vidDurationSec || document.getElementById("vidEl").duration || 0; if(!d||!state.activeFile)return;
+    const d=getDur(); if(!d||!state.activeFile)return;
     const fHost=state.activeFileHostId || state.activeHostId;
-    const r=tl.getBoundingClientRect(), frac=Math.max(0,Math.min(0.999,(e.clientX-r.left)/r.width));
+    const r=tl.getBoundingClientRect(), frac=fracFromEv(e);
     const idx=Math.floor(frac*16), col=idx%4, row=Math.floor(idx/4);
     const sb=hostMediaUrl(fHost,"/api/video/storyboard",{path:state.activeFile.path, cols:4, rows:4});
     tip.style.display="flex"; tip.style.left=Math.max(76,Math.min(r.width-76, e.clientX-r.left))+"px";
-    img.style.backgroundImage=`url("${sb}")`; img.style.backgroundSize="400% 400%";
+    if(img.dataset.sbUrl !== sb){
+      img.dataset.sbUrl = sb;
+      img.style.backgroundImage=`url("${sb}")`; img.style.backgroundSize="400% 400%";
+    }
     img.style.backgroundPosition=`${col*(100/3)}% ${row*(100/3)}%`;
     tm.textContent=fmtPrec(frac*d);
+    if(state.draggingSeek){
+      previewDrag(frac, d);
+      if(!state.isTranscode && !state.seekRaf){
+        state.seekRaf = requestAnimationFrame(()=>{
+          state.seekRaf = 0;
+          if(state.draggingSeek){
+            const v=document.getElementById("vidEl");
+            if(v.fastSeek) v.fastSeek(state.dragTargetSec);
+            else v.currentTime = state.dragTargetSec;
+          }
+        });
+      }
+    }
   };
-  tl.onmouseleave=()=>{tip.style.display="none"};
-  tl.onclick=(e)=>{ const d=state.vidDurationSec || document.getElementById("vidEl").duration || 0, r=tl.getBoundingClientRect(); if(d>0) seekVideoTo(((e.clientX-r.left)/r.width)*d); };
+  tl.onmouseleave=()=>{ if(!state.draggingSeek) tip.style.display="none"; };
+  tl.onmousedown=(e)=>{
+    if(e.button !== 0) return;
+    const d=getDur(); if(!d) return;
+    const frac=fracFromEv(e);
+    state.draggingSeek = true;
+    previewDrag(frac, d);
+    if(!state.isTranscode){
+      const v=document.getElementById("vidEl");
+      if(v.fastSeek) v.fastSeek(state.dragTargetSec);
+      else v.currentTime = state.dragTargetSec;
+    }
+  };
+  window.addEventListener("mouseup", ()=>{
+    if(state.draggingSeek){
+      state.draggingSeek = false;
+      tip.style.display = "none";
+      seekVideoTo(state.dragTargetSec);
+    }
+  });
 })();
 
 function loadStoryboardCells(path){
@@ -2739,7 +2822,9 @@ function loadStoryboardCells(path){
   }
 }
 function seekFromStoryboard(e){
-  const d=state.vidDurationSec || document.getElementById("vidEl").duration || 0, r=document.getElementById("sbFrames").getBoundingClientRect();
+  const v=document.getElementById("vidEl");
+  const fd=Number.isFinite(v.duration) && v.duration>0 ? v.duration : 0;
+  const d=state.vidDurationSec || fd || 0, r=document.getElementById("sbFrames").getBoundingClientRect();
   if(d>0) seekVideoTo(((e.clientX-r.left)/r.width)*d);
 }
 function toggleStudioDrawer(){
