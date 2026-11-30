@@ -127,7 +127,7 @@ POPOUT_PLAYER_HTML = r"""<!doctype html>
 <div class="stage-wrap" id="stageWrap">
   <div class="video-box" id="videoBox">
     <div class="video-stage" id="videoStage">
-      <video id="vidEl" playsinline preload="auto" crossorigin="anonymous"></video>
+      <video id="vidEl" playsinline preload="metadata" crossorigin="anonymous"></video>
     </div>
   </div>
 </div>

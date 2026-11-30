@@ -2,6 +2,14 @@
 
 All notable changes to **DeckVault** are documented here.
 
+## [v1.5.7] - 2026-11-30
+
+### Large Video Buffering & CPU Spike Fix
+- **Chunked On-Demand Media Streaming (`companion/deckvault_server.py`, `companion/player_ui.py`)**:
+  - Capped open-ended `Range: bytes=<start>-` responses on `video/*` and `audio/*` files `> 8 MB` to `4 MB` chunks in `_send_file`, preventing WebView2 from swallowing/buffering an entire ~1 GB+ file at once over `127.0.0.1`.
+  - Changed `<video>` in the Pop-Out Player from `preload="auto"` to `preload="metadata"` so playback starts immediately without pre-buffering the whole file into RAM.
+  - Reduced background storyboard extraction concurrency from `4` to `2` FFmpeg workers to avoid saturating CPU/disk when opening large videos.
+
 ## [v1.5.6] - 2026-11-29
 
 ### Left Sidebar File List & Recursive Folder View

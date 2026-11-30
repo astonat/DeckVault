@@ -42,7 +42,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.5.6"
+APP_VERSION = "1.5.7"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -873,7 +873,7 @@ class MediaService:
                             except Exception:
                                 return i, None
 
-                        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                             for i, raw_bytes in pool.map(_grab_tile, range(total_frames)):
                                 if not raw_bytes:
                                     continue
@@ -3717,7 +3717,14 @@ def make_handler(rt: CompanionRuntime):
                 try:
                     if parts[0]:
                         start = int(parts[0])
-                        end = int(parts[1]) if parts[1] else file_size - 1
+                        if parts[1]:
+                            end = int(parts[1])
+                        elif content_type.startswith(("video/", "audio/")) and file_size > 8 * 1024 * 1024:
+                            # Cap open-ended media range requests to 4 MB so WebView2 streams on demand
+                            # instead of buffering an entire multi-hundred-MB file over localhost at once.
+                            end = min(file_size - 1, start + 4 * 1024 * 1024 - 1)
+                        else:
+                            end = file_size - 1
                     elif parts[1]:
                         suffix = int(parts[1])
                         start = max(0, file_size - suffix)
