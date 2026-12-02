@@ -411,13 +411,15 @@ class AndroidPeerServer(private val context: Context) {
             "/api/tree" -> {
                 val rawPath = qs["path"].orEmpty()
                 val sort = qs["sort"] ?: "size"
-                val sortBySize = sort != "name"
-                val baseTree = runBlocking { localRepo.getTree(rawPath, sortBySize = sortBySize) }
+                val baseTree = runBlocking { localRepo.getTree(rawPath, sort = sort) }
                 val sorted = baseTree.children
                     .filterNot { it.name == "Android" }
                     .let { list ->
-                        if (sortBySize) list.sortedWith(compareByDescending<FolderItem> { it.sizeBytes }.thenBy { it.name.lowercase(Locale.US) })
-                        else list.sortedBy { it.name.lowercase(Locale.US) }
+                        when (sort) {
+                            "name" -> list.sortedBy { it.name.lowercase(Locale.US) }
+                            "date" -> list.sortedWith(compareByDescending<FolderItem> { it.modifiedMs }.thenBy { it.name.lowercase(Locale.US) })
+                            else -> list.sortedWith(compareByDescending<FolderItem> { it.sizeBytes }.thenBy { it.name.lowercase(Locale.US) })
+                        }
                     }
                 val resp = baseTree.copy(children = sorted)
                 sendJson(output, 200, json.encodeToString(resp), headOnly, keepAlive)

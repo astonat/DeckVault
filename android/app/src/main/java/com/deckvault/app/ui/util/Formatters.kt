@@ -65,7 +65,7 @@ object Formatters {
 
     fun formatShortDate(epochMs: Long): String {
         if (epochMs <= 0L) return ""
-        val sdf = SimpleDateFormat("MMM d, yyyy", Locale.US)
+        val sdf = SimpleDateFormat("M/d/yy h:mm a", Locale.US)
         return sdf.format(Date(epochMs))
     }
 }

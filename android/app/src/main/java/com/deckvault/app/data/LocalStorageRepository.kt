@@ -536,6 +536,7 @@ class LocalStorageRepository(private val context: Context) {
                                 fileCount = -1,
                                 mediaCount = -1,
                                 hasSubfolders = true,
+                                modifiedMs = sub.lastModified(),
                             )
                         }
                 } else emptyList()
@@ -593,6 +594,7 @@ class LocalStorageRepository(private val context: Context) {
                         fileCount = stats.fileCount,
                         mediaCount = stats.mediaCount,
                         hasSubfolders = stats.hasSubfolders,
+                        modifiedMs = entry.lastModified(),
                     )
                 )
             } else if (entry.isFile) {
@@ -636,7 +638,7 @@ class LocalStorageRepository(private val context: Context) {
         )
     }
 
-    suspend fun getTree(rawPath: String, sortBySize: Boolean = true): TreeResponse = withContext(Dispatchers.IO) {
+    suspend fun getTree(rawPath: String, sort: String = "size"): TreeResponse = withContext(Dispatchers.IO) {
         if (isVirtualMediaStorePath(rawPath)) {
             return@withContext TreeResponse(path = rawPath, sizeBytes = 0L, children = emptyList())
         }
@@ -659,6 +661,7 @@ class LocalStorageRepository(private val context: Context) {
                             fileCount = st.fileCount,
                             mediaCount = st.mediaCount,
                             hasSubfolders = st.hasSubfolders,
+                            modifiedMs = sub.lastModified(),
                         )
                     }
             } else emptyList()
@@ -666,8 +669,11 @@ class LocalStorageRepository(private val context: Context) {
             val fbWithPct = fallbackDirs.map {
                 it.copy(percentOfParent = if (fbTotal > 0L) (it.sizeBytes * 100.0 / fbTotal) else 0.0)
             }.let { list ->
-                if (sortBySize) list.sortedWith(compareByDescending<FolderItem> { it.sizeBytes }.thenBy { it.name.lowercase(Locale.US) })
-                else list.sortedBy { it.name.lowercase(Locale.US) }
+                when (sort) {
+                    "name" -> list.sortedBy { it.name.lowercase(Locale.US) }
+                    "date" -> list.sortedWith(compareByDescending<FolderItem> { it.modifiedMs }.thenBy { it.name.lowercase(Locale.US) })
+                    else -> list.sortedWith(compareByDescending<FolderItem> { it.sizeBytes }.thenBy { it.name.lowercase(Locale.US) })
+                }
             }
             return@withContext TreeResponse(path = safeCanon, sizeBytes = fbTotal, children = fbWithPct)
         }
@@ -704,6 +710,7 @@ class LocalStorageRepository(private val context: Context) {
                 fileCount = st.fileCount,
                 mediaCount = st.mediaCount,
                 hasSubfolders = st.hasSubfolders,
+                modifiedMs = dir.lastModified(),
             )
         }
         if (partialDirs.isNotEmpty()) warmFolderStatsAsync(partialDirs.distinct())
@@ -713,10 +720,10 @@ class LocalStorageRepository(private val context: Context) {
                 percentOfParent = if (parentTotalBytes > 0L) (item.sizeBytes * 100.0 / parentTotalBytes) else 0.0
             )
         }
-        val sortedChildren = if (sortBySize) {
-            childrenWithPct.sortedWith(compareByDescending<FolderItem> { it.sizeBytes }.thenBy { it.name.lowercase(Locale.US) })
-        } else {
-            childrenWithPct.sortedBy { it.name.lowercase(Locale.US) }
+        val sortedChildren = when (sort) {
+            "name" -> childrenWithPct.sortedBy { it.name.lowercase(Locale.US) }
+            "date" -> childrenWithPct.sortedWith(compareByDescending<FolderItem> { it.modifiedMs }.thenBy { it.name.lowercase(Locale.US) })
+            else -> childrenWithPct.sortedWith(compareByDescending<FolderItem> { it.sizeBytes }.thenBy { it.name.lowercase(Locale.US) })
         }
         TreeResponse(path = safeCanon, sizeBytes = parentTotalBytes, children = sortedChildren)
     }

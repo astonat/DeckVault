@@ -104,7 +104,7 @@ data class BrowserUiState(
     val errorMessage: String? = null,
     val needsAllFilesPermission: Boolean = false,
     val pendingSdCardAccess: Pair<String, String>? = null,
-    val treeSortBySize: Boolean = true,
+    val treeSortMode: String = "size",
     val isSpaceHogsMode: Boolean = false,
     val searchQuery: String = "",
     val recursiveSearch: Boolean = false,
@@ -527,7 +527,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun resolveTree(host: SavedHost, path: String, treeSort: String): TreeResponse {
-        if (host.isLocalDevice) return localRepo.getTree(path, sortBySize = treeSort != "name")
+        if (host.isLocalDevice) return localRepo.getTree(path, sort = treeSort)
         return api.getTree(host, path, treeSort)
     }
 
@@ -662,15 +662,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleTreeSort() {
         val host = activeHost()
-        val nextSortBySize = !_ui.value.treeSortBySize
-        val sortKey = if (nextSortBySize) "size" else "name"
+        val order = listOf("size", "date", "name")
+        val nextMode = order[(order.indexOf(_ui.value.treeSortMode).coerceAtLeast(0) + 1) % order.size]
+        val sortKey = nextMode
         _ui.update { cur ->
-            val resorted = if (nextSortBySize) {
-                cur.treeFolders.sortedWith(compareByDescending<FolderItem> { it.sizeBytes }.thenBy { it.name.lowercase() })
-            } else {
-                cur.treeFolders.sortedBy { it.name.lowercase() }
+            val resorted = when (nextMode) {
+                "name" -> cur.treeFolders.sortedBy { it.name.lowercase() }
+                "date" -> cur.treeFolders.sortedWith(compareByDescending<FolderItem> { it.modifiedMs }.thenBy { it.name.lowercase() })
+                else -> cur.treeFolders.sortedWith(compareByDescending<FolderItem> { it.sizeBytes }.thenBy { it.name.lowercase() })
             }
-            cur.copy(treeSortBySize = nextSortBySize, treeFolders = resorted)
+            cur.copy(treeSortMode = nextMode, treeFolders = resorted)
         }
         val path = _ui.value.currentPath
         if (path.isNotBlank()) {
@@ -775,7 +776,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun loadFolder(host: SavedHost, path: String, prefs: UserPreferences) {
         val myGen = ++browseGeneration
-        val treeSort = if (_ui.value.treeSortBySize) "size" else "name"
+        val treeSort = _ui.value.treeSortMode
         val query = _ui.value.searchQuery.trim()
         val recursive = _ui.value.recursiveSearch && query.isNotBlank()
         val fKey = folderCacheKey(host.hostId, path, prefs, if (recursive) "" else query)

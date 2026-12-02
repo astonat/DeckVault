@@ -4,7 +4,10 @@ All notable changes to **DeckVault** are documented here.
 
 ## [v1.5.9] - 2026-12-02
 
-### Android Phone Drawer Option (`v1.5.1`, `versionCode 16`)
+### Android Phone Drawer & Time Features (`v1.5.2`, `versionCode 17`)
+- **Left-Bar Date/Time Sort & Full Timestamps Everywhere (`Models.kt`, `Formatters.kt`, `LocalStorageRepository.kt`, `AndroidPeerServer.kt`, `MainViewModel.kt`, `FolderTreePane.kt`, `MainActivity.kt`)**:
+  - Added `modifiedMs` to `FolderItem` and `/api/tree`, and updated the Android left-bar sort chip to cycle **Size ↓ → Date ↓ → A–Z**.
+  - Updated `Formatters.formatShortDate()` to show actual date and time (`M/d/yy h:mm a`) across gallery cards, list rows, Inspector/info sheets, file viewers, and left-bar folders when sorted by Date.
 - **Keep Folder Drawer Open (Swipe to Close) (`MainActivity.kt`, `FolderTreePane.kt`, `SettingsDialog.kt`, `Models.kt`)**:
   - Added a `Stay Open` chip in the phone Folder Drawer and a **Keep Folder Drawer Open (Swipe to Close)** toggle in Settings so tapping folders navigates without auto-closing the drawer until you swipe it closed.
 

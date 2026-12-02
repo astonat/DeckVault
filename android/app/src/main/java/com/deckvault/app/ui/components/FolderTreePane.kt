@@ -71,7 +71,7 @@ fun FolderTreePane(
     currentFolderSizeBytes: Long,
     isIndexing: Boolean,
     treeFolders: List<FolderItem>,
-    treeSortBySize: Boolean,
+    treeSortMode: String,
     spaceSavedBytes: Long,
     showDriveGauges: Boolean,
     showQuickFolders: Boolean,
@@ -384,7 +384,11 @@ fun FolderTreePane(
                         border = BorderStroke(1.dp, OledColors.HairlineBorder),
                     ) {
                         Text(
-                            text = if (treeSortBySize) "Size ↓" else "A–Z",
+                            text = when (treeSortMode) {
+                                "date" -> "Date ↓"
+                                "name" -> "A–Z"
+                                else -> "Size ↓"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = OledColors.TextPrimary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -458,7 +462,7 @@ fun FolderTreePane(
                 }
             } else {
                 val treeListState = rememberLazyListState()
-                LaunchedEffect(treeSortBySize, currentPath, activeHost?.hostId) {
+                LaunchedEffect(treeSortMode, currentPath, activeHost?.hostId) {
                     treeListState.scrollToItem(0)
                 }
                 LazyColumn(
@@ -471,6 +475,7 @@ fun FolderTreePane(
                         FolderTreeRow(
                             folder = folder,
                             showCounts = showSubfolderCounts,
+                            showDate = treeSortMode == "date",
                             onClick = { onNavigateFolder(folder.path) },
                         )
                     }
@@ -484,6 +489,7 @@ fun FolderTreePane(
 private fun FolderTreeRow(
     folder: FolderItem,
     showCounts: Boolean,
+    showDate: Boolean = false,
     onClick: () -> Unit,
 ) {
     val pct = (folder.percentOfParent / 100.0).toFloat().coerceIn(0f, 1f)
@@ -523,7 +529,7 @@ private fun FolderTreeRow(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = Formatters.formatBytes(folder.sizeBytes),
+                    text = if (showDate && folder.modifiedMs > 0L) Formatters.formatShortDate(folder.modifiedMs) else Formatters.formatBytes(folder.sizeBytes),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = OledColors.TextPrimary,
                     maxLines = 1,

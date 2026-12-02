@@ -189,6 +189,7 @@ data class FolderItem(
     val fileCount: Int = -1,
     val mediaCount: Int = -1,
     val hasSubfolders: Boolean = true,
+    val modifiedMs: Long = 0L,
 )
 
 @Serializable
