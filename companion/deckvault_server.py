@@ -42,7 +42,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.5.8"
+APP_VERSION = "1.5.9"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -5062,10 +5062,15 @@ def make_handler(rt: CompanionRuntime):
                             )
                     except OSError:
                         has_sub = False
+                try:
+                    mod_ms = int(entry.stat(follow_symlinks=False).st_mtime * 1000)
+                except OSError:
+                    mod_ms = 0
                 children.append({
                     "name": entry.name,
                     "path": entry.path,
                     "sizeBytes": sz,
+                    "modifiedMs": mod_ms,
                     "percentOfParent": min(100.0, pct),
                     "fileCount": c_stats["files"] if c_stats else -1,
                     "mediaCount": c_stats["media"] if c_stats else -1,
@@ -5074,6 +5079,8 @@ def make_handler(rt: CompanionRuntime):
 
             if sort_by == "name":
                 children.sort(key=lambda d: d["name"].lower())
+            elif sort_by == "date":
+                children.sort(key=lambda d: (d["modifiedMs"], d["name"].lower()), reverse=True)
             else:
                 children.sort(key=lambda d: (d["sizeBytes"], d["name"].lower()), reverse=True)
 

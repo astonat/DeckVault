@@ -2,6 +2,14 @@
 
 All notable changes to **DeckVault** are documented here.
 
+## [v1.5.9] - 2026-12-02
+
+### Left-Bar Date/Time Sort & Full Video Timestamps Everywhere
+- **Left Sidebar Date/Time Sorting (`companion/deckvault_server.py`, `companion/desktop_ui.py`)**:
+  - Added `modifiedMs` to `/api/tree` responses and updated the left sidebar sort button (`#treeSortBtn`) to cycle **Size → Date → Name**, sorting both subfolders and left-bar files newest-first when **Date** is selected and showing their modified date & time.
+- **Actual Date & Time Everywhere (`companion/desktop_ui.py`)**:
+  - Replaced date-only `.toLocaleDateString()` with `fmtDateTime()` (date + hour/minute) across main gallery cards, main list view rows, split view cards & list rows, left sidebar file rows, and the Inspector panel.
+
 ## [v1.5.8] - 2026-11-30
 
 ### Theme-Matched Confirm & Prompt Modals

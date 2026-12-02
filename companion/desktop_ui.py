@@ -1162,6 +1162,11 @@ const state = {
 };
 
 function escHtml(s){ return String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function fmtDateTime(ms){
+  if(!ms) return "";
+  try{ return new Date(ms).toLocaleString([], {month:"numeric", day:"numeric", year:"2-digit", hour:"numeric", minute:"2-digit"}); }
+  catch{ return new Date(ms).toLocaleString(); }
+}
 function beginBusy(label="Loading...", pct=null){
   const id = ++state.busySeq;
   state.busyTasks.set(id, {label, pct});
@@ -2066,7 +2071,8 @@ async function loadTree(path){
       children.forEach(ch=>{
         const row=document.createElement("button"); row.className="tree-row";
         const pct=Math.max(2, Math.min(100, Math.round(ch.percentOfParent||0)));
-        const sizeHtml = prefs.showTreeCounts ? `<span style="color:var(--muted);font-size:11px">${fmt(ch.sizeBytes)}</span>` : "";
+        const rightMeta = state.treeSort === "date" && ch.modifiedMs ? fmtDateTime(ch.modifiedMs) : fmt(ch.sizeBytes);
+        const sizeHtml = (prefs.showTreeCounts || state.treeSort === "date") ? `<span style="color:var(--muted);font-size:10px;white-space:nowrap">${rightMeta}</span>` : "";
         const barHtml = prefs.showTreeCounts ? `<div class="bar" style="height:3px;margin:0"><div style="width:${pct}%"></div></div>` : "";
         row.innerHTML=`<div class="tree-row-top"><span style="color:var(--primary)">📁</span><span class="tree-row-name">${ch.name}</span>${sizeHtml}</div>${barHtml}`;
         row.onclick=()=>loadFolder(ch.path);
@@ -2078,6 +2084,7 @@ async function loadTree(path){
       document.getElementById("treeCurInfo").textContent=`${state.files.length} files`;
       const sorted = [...state.files].sort((a,b)=>{
         if(state.treeSort === "name") return (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
+        if(state.treeSort === "date") return ((b.modifiedMs||0) - (a.modifiedMs||0)) || (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
         return ((b.sizeBytes||0) - (a.sizeBytes||0)) || (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
       });
       sorted.forEach(f=>{
@@ -2088,7 +2095,8 @@ async function loadTree(path){
         const thEl = thUrl
           ? `<img class="tree-file-thumb" loading="lazy" decoding="async" src="${thUrl}" draggable="false"/>`
           : `<div class="tree-file-thumb">${escHtml((f.extension||"FILE").toUpperCase().slice(0,5))}</div>`;
-        row.innerHTML=`${thEl}<div style="flex:1;min-width:0;text-align:left"><div class="tree-row-name" title="${escHtml(f.name)}">${escHtml(f.name)}</div><div style="font-size:10px;color:var(--muted)">${fmt(f.sizeBytes)}</div></div>`;
+        const dtTxt = (prefs.showDates && f.modifiedMs) ? ` • ${fmtDateTime(f.modifiedMs)}` : "";
+        row.innerHTML=`${thEl}<div style="flex:1;min-width:0;text-align:left"><div class="tree-row-name" title="${escHtml(f.name)}">${escHtml(f.name)}</div><div style="font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${fmt(f.sizeBytes)}${dtTxt}</div></div>`;
         row.onclick=()=>{ setFocusedFile(f); openFileViewer(f, false); };
         row.oncontextmenu=(ev)=>showCtxMenu(ev, f, reqHostId);
         box.appendChild(row);
@@ -2163,7 +2171,7 @@ function renderBrowser(){
       const resTxt = prefs.showResolution ? fmtRes(f.meta?.width, f.meta?.height) : "";
       const resBadge = resTxt ? `<span class="badge tl">${resTxt}</span>` : "";
       const sbDiv = sbUrl ? `<div class="sb-hover"></div>` : "";
-      const metaRight = prefs.showDates && f.modifiedMs ? new Date(f.modifiedMs).toLocaleDateString() : (f.extension||"").toUpperCase();
+      const metaRight = prefs.showDates && f.modifiedMs ? fmtDateTime(f.modifiedMs) : (f.extension||"").toUpperCase();
       el.innerHTML=`<div class="sel-check" data-act="sel">${sel?"✓":""}</div><div class="thumb-wrap">${thHtml}${sbDiv}${resBadge}${dur}</div><div class="card-body">${prefs.showFilenames?`<div class="card-title" title="${f.name}">${f.name}</div>`:""}<div class="card-meta"><span>${prefs.showSizes?fmt(f.sizeBytes):""}</span><span>${metaRight}</span></div><div class="card-actions"><button class="mini-btn" data-act="sel">${sel?"✓":"Select"}</button>${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="move">Move</button><button class="mini-btn" data-act="more">•••</button></div></div>`;
       if(sbUrl){
         const tw = el.querySelector(".thumb-wrap"), sbh = el.querySelector(".sb-hover");
@@ -2191,7 +2199,8 @@ function renderBrowser(){
       }
     }else{
       const thHtml = thumbUrl ? `<img class="list-thumb" loading="lazy" decoding="async" src="${thumbUrl}" draggable="false"/>` : `<div class="list-thumb">${(f.extension||"FILE").toUpperCase()}</div>`;
-      el.innerHTML=`<div class="sel-check" data-act="sel">${sel?"✓":""}</div>${thHtml}<div style="flex:1;min-width:0"><div class="card-title">${f.name}</div><div style="font-size:11px;color:var(--muted)">${fmt(f.sizeBytes)} ${f.meta?.durationMs?"• "+fmtDur(f.meta.durationMs):""} ${f.meta?.height?"• "+fmtRes(f.meta.width,f.meta.height):""}</div></div><button class="mini-btn" data-act="sel">${sel?"✓ Selected":"Select"}</button>${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="move">Move</button><button class="mini-btn" data-act="more">•••</button>`;
+      const dtHtml = (prefs.showDates && f.modifiedMs) ? ` • ${fmtDateTime(f.modifiedMs)}` : "";
+      el.innerHTML=`<div class="sel-check" data-act="sel">${sel?"✓":""}</div>${thHtml}<div style="flex:1;min-width:0"><div class="card-title">${f.name}</div><div style="font-size:11px;color:var(--muted)">${fmt(f.sizeBytes)} ${f.meta?.durationMs?"• "+fmtDur(f.meta.durationMs):""} ${f.meta?.height?"• "+fmtRes(f.meta.width,f.meta.height):""}${dtHtml}</div></div><button class="mini-btn" data-act="sel">${sel?"✓ Selected":"Select"}</button>${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="move">Move</button><button class="mini-btn" data-act="more">•••</button>`;
     }
 
     el.ondragstart=(ev)=>{
@@ -2295,6 +2304,7 @@ function renderInspector(){
     </div>
     <div>
       <div class="kv-row"><span>Size</span><b>${fmt(f.sizeBytes)}</b></div>
+      ${f.modifiedMs?`<div class="kv-row"><span>Modified</span><b>${fmtDateTime(f.modifiedMs)}</b></div>`:""}
       <div class="kv-row"><span>Type</span><b>${f.mediaType.toUpperCase()} (${(f.extension||"—").toUpperCase()})</b></div>
       ${m.durationMs?`<div class="kv-row"><span>Duration</span><b>${fmtDur(m.durationMs)}</b></div>`:""}
       ${m.width?`<div class="kv-row"><span>Resolution</span><b>${m.width} × ${m.height}</b></div>`:""}
@@ -2364,7 +2374,15 @@ function togglePane(){document.getElementById("treePane").classList.toggle("coll
 function toggleInspector(force){ setPref("showInspector", force!==undefined ? force : !prefs.showInspector); }
 function goUp(){if(state.parentPath)loadFolder(state.parentPath)}
 function toggleTreeFiles(){ prefs.showTreeFiles = !prefs.showTreeFiles; savePrefs(); if(state.currentPath) loadTree(state.currentPath); }
-function toggleTreeSort(){state.treeSort=state.treeSort==="size"?"name":"size";document.getElementById("treeSortBtn").textContent=state.treeSort==="size"?"Size":"Name";const tl=document.getElementById("treeList");if(tl)tl.scrollTop=0;if(state.currentPath)loadTree(state.currentPath)}
+function toggleTreeSort(){
+  const order = ["size", "date", "name"];
+  const labels = { size: "Size", date: "Date", name: "Name" };
+  state.treeSort = order[(order.indexOf(state.treeSort) + 1) % order.length];
+  document.getElementById("treeSortBtn").textContent = labels[state.treeSort] || "Size";
+  const tl=document.getElementById("treeList");
+  if(tl) tl.scrollTop=0;
+  if(state.currentPath) loadTree(state.currentPath);
+}
 async function rescanActive(){await hostApi(state.activeHostId,"/api/rescan",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});showToast("Rescanning drives...");setTimeout(()=>selectHost(state.activeHostId,state.currentPath),800)}
 function toggleViewMode(){setPref("viewMode", prefs.viewMode==="gallery"?"list":"gallery"); localStorage.setItem("dv_view", prefs.viewMode); resetBrowserScroll("browserArea");}
 function changeSort(v){setPref("sort", v); localStorage.setItem("dv_sort", v); resetBrowserScroll("browserArea"); if(state.currentPath)loadFolder(state.currentPath)}
@@ -3715,7 +3733,7 @@ function renderSplitBrowser(){
       const resTxt = prefs.showResolution ? fmtRes(f.meta?.width, f.meta?.height) : "";
       const resBadge = resTxt ? `<span class="badge tl">${resTxt}</span>` : "";
       const sbDiv = sbUrl ? `<div class="sb-hover"></div>` : "";
-      const metaRight = prefs.showDates && f.modifiedMs ? new Date(f.modifiedMs).toLocaleDateString() : (f.extension||"").toUpperCase();
+      const metaRight = prefs.showDates && f.modifiedMs ? fmtDateTime(f.modifiedMs) : (f.extension||"").toUpperCase();
       el.innerHTML=`<div class="sel-check" data-act="sel">${sel?"✓":""}</div><div class="thumb-wrap">${thHtml}${sbDiv}${resBadge}${dur}</div><div class="card-body"><div class="card-title" title="${escHtml(f.name)}">${escHtml(f.name)}</div><div class="card-meta"><span>${fmt(f.sizeBytes)}</span><span>${metaRight}</span></div><div class="card-actions"><button class="mini-btn" data-act="sel">${sel?"✓":"Select"}</button>${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="move">Move</button><button class="mini-btn" data-act="more">•••</button></div></div>`;
       if(sbUrl){
         const tw=el.querySelector(".thumb-wrap"), sbh=el.querySelector(".sb-hover");
@@ -3726,7 +3744,8 @@ function renderSplitBrowser(){
       }
     }else{
       const thHtml = thumbUrl ? `<img class="list-thumb" loading="lazy" decoding="async" src="${thumbUrl}" draggable="false"/>` : `<div class="list-thumb">${(f.extension||"FILE").toUpperCase()}</div>`;
-      el.innerHTML=`<div class="sel-check" data-act="sel">${sel?"✓":""}</div>${thHtml}<div style="flex:1;min-width:0"><div class="card-title">${escHtml(f.name)}</div><div style="font-size:10px;color:var(--muted)">${fmt(f.sizeBytes)} ${f.meta?.durationMs?"• "+fmtDur(f.meta.durationMs):""} ${f.meta?.height?"• "+fmtRes(f.meta.width,f.meta.height):""}</div></div><button class="mini-btn" data-act="sel">${sel?"✓":"Sel"}</button>${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="more">•••</button>`;
+      const dtHtml = (prefs.showDates && f.modifiedMs) ? ` • ${fmtDateTime(f.modifiedMs)}` : "";
+      el.innerHTML=`<div class="sel-check" data-act="sel">${sel?"✓":""}</div>${thHtml}<div style="flex:1;min-width:0"><div class="card-title">${escHtml(f.name)}</div><div style="font-size:10px;color:var(--muted)">${fmt(f.sizeBytes)} ${f.meta?.durationMs?"• "+fmtDur(f.meta.durationMs):""} ${f.meta?.height?"• "+fmtRes(f.meta.width,f.meta.height):""}${dtHtml}</div></div><button class="mini-btn" data-act="sel">${sel?"✓":"Sel"}</button>${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="more">•••</button>`;
     }
 
     el.ondragstart=(ev)=>{
