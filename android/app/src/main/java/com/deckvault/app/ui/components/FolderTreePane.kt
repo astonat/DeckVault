@@ -77,6 +77,8 @@ fun FolderTreePane(
     showQuickFolders: Boolean,
     showSubfolderCounts: Boolean,
     showCollapseButton: Boolean,
+    keepDrawerOpen: Boolean = false,
+    onToggleKeepDrawerOpen: (() -> Unit)? = null,
     onCollapsePane: () -> Unit,
     onSelectHost: (SavedHost) -> Unit,
     onOpenHostManager: () -> Unit,
@@ -409,6 +411,28 @@ fun FolderTreePane(
                                 text = "Space Hogs",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        }
+                    }
+                    if (onToggleKeepDrawerOpen != null) {
+                        Surface(
+                            onClick = onToggleKeepDrawerOpen,
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (keepDrawerOpen) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                OledColors.CardSurface
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (keepDrawerOpen) MaterialTheme.colorScheme.primary else OledColors.HairlineBorder,
+                            ),
+                        ) {
+                            Text(
+                                text = if (keepDrawerOpen) "Stay Open: On" else "Stay Open",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (keepDrawerOpen) MaterialTheme.colorScheme.primary else OledColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
                     }

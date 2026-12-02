@@ -565,6 +565,10 @@ private fun DeckVaultRoot(
                                 showQuickFolders = prefs.showQuickFoldersInPane,
                                 showSubfolderCounts = prefs.showSubfolderCounts,
                                 showCollapseButton = true,
+                                keepDrawerOpen = prefs.keepDrawerOpenOnNavigate,
+                                onToggleKeepDrawerOpen = {
+                                    vm.updatePreferences { it.copy(keepDrawerOpenOnNavigate = !it.keepDrawerOpenOnNavigate) }
+                                },
                                 onCollapsePane = { scope.launch { drawerState.close() } },
                                 onSelectHost = { vm.selectHost(it) },
                                 onOpenHostManager = {
@@ -581,7 +585,9 @@ private fun DeckVaultRoot(
                                 },
                                 onNavigateFolder = { path ->
                                     vm.navigateFolder(path)
-                                    scope.launch { drawerState.close() }
+                                    if (!prefs.keepDrawerOpenOnNavigate) {
+                                        scope.launch { drawerState.close() }
+                                    }
                                 },
                                 onToggleTreeSort = { vm.toggleTreeSort() },
                                 onRescanDisks = { vm.rescanDisks() },

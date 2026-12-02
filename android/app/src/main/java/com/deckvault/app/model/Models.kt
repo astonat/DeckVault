@@ -438,6 +438,7 @@ data class UserPreferences(
     val showDriveGaugesInPane: Boolean = true,
     val showQuickFoldersInPane: Boolean = true,
     val showSubfolderCounts: Boolean = true,
+    val keepDrawerOpenOnNavigate: Boolean = false,
     val defaultTrimMode: String = "lossless",
     val defaultCompressCrf: Int = 23,
     val defaultPlaybackSpeed: Float = 1.0f,

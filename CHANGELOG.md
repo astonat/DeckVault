@@ -4,6 +4,10 @@ All notable changes to **DeckVault** are documented here.
 
 ## [v1.5.9] - 2026-12-02
 
+### Android Phone Drawer Option (`v1.5.1`, `versionCode 16`)
+- **Keep Folder Drawer Open (Swipe to Close) (`MainActivity.kt`, `FolderTreePane.kt`, `SettingsDialog.kt`, `Models.kt`)**:
+  - Added a `Stay Open` chip in the phone Folder Drawer and a **Keep Folder Drawer Open (Swipe to Close)** toggle in Settings so tapping folders navigates without auto-closing the drawer until you swipe it closed.
+
 ### Left-Bar Date/Time Sort & Full Video Timestamps Everywhere
 - **Left Sidebar Date/Time Sorting (`companion/deckvault_server.py`, `companion/desktop_ui.py`)**:
   - Added `modifiedMs` to `/api/tree` responses and updated the left sidebar sort button (`#treeSortBtn`) to cycle **Size → Date → Name**, sorting both subfolders and left-bar files newest-first when **Date** is selected and showing their modified date & time.

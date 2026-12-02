@@ -239,6 +239,12 @@ fun SettingsDialog(
                             checked = prefs.showSubfolderCounts,
                             onCheckedChange = { v -> onUpdatePrefs { it.copy(showSubfolderCounts = v) } },
                         )
+                        SettingsToggleRow(
+                            title = "Keep Folder Drawer Open (Swipe to Close)",
+                            subtitle = "Stay in the left folder drawer when tapping folders on phones",
+                            checked = prefs.keepDrawerOpenOnNavigate,
+                            onCheckedChange = { v -> onUpdatePrefs { it.copy(keepDrawerOpenOnNavigate = v) } },
+                        )
                     }
 
                     // 3. Gallery & List Display
