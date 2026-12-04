@@ -746,7 +746,7 @@ final class DeckVaultPeerServer: ObservableObject {
                 let title = col.localizedTitle ?? "Album"
                 albums.append([
                     "name": title,
-                    "path": "/Photos Library/Album/\(encodeAlbumId(col.localIdentifier))",
+                    "path": "/Photos Library/Album/\(self.encodeAlbumId(col.localIdentifier))",
                     "sizeBytes": Int64(-1),
                     "modifiedMs": latestModMs,
                     "percentOfParent": 0.0,
