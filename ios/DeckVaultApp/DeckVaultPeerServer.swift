@@ -735,7 +735,7 @@ final class DeckVaultPeerServer: ObservableObject {
         func collect(_ collections: PHFetchResult<PHAssetCollection>, isSmart: Bool) {
             collections.enumerateObjects { col, _, _ in
                 if seenIds.contains(col.localIdentifier) { return }
-                if col.assetCollectionSubtype == .smartAlbumAllHidden || col.assetCollectionSubtype == .smartAlbumRecentlyDeleted {
+                if col.assetCollectionSubtype == .smartAlbumAllHidden || col.assetCollectionSubtype.rawValue == 1000000201 {
                     return
                 }
                 let assets = PHAsset.fetchAssets(in: col, options: fetchOpts)
