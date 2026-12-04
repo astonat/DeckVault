@@ -94,6 +94,7 @@ class LocalStorageRepository(private val context: Context) {
         val hasSubfolders: Boolean,
         val complete: Boolean,
         val computedAtMs: Long,
+        val latestModifiedMs: Long = 0L,
     )
 
     private val thumbDir = File(context.cacheDir, "deckvault_local_thumbs").apply { mkdirs() }
@@ -149,6 +150,7 @@ class LocalStorageRepository(private val context: Context) {
         var hasDirectSubs = false
         var visited = 0
         var complete = true
+        var latestModMs = dir.lastModified()
 
         val queue = ArrayDeque<Pair<File, Int>>()
         queue.add(dir to 0)
@@ -168,6 +170,7 @@ class LocalStorageRepository(private val context: Context) {
                 if (name == "." || name == "..") continue
                 if (name.startsWith(".") && name != TRASH_DIR_NAME) continue
                 visited++
+                latestModMs = maxOf(latestModMs, child.lastModified())
                 if (child.isDirectory) {
                     if (depth == 0) hasDirectSubs = true
                     if (depth < maxDepth) {
@@ -195,6 +198,7 @@ class LocalStorageRepository(private val context: Context) {
             hasSubfolders = hasDirectSubs,
             complete = complete,
             computedAtMs = now,
+            latestModifiedMs = latestModMs,
         )
         folderStatsCache[canon] = stats
         return stats
@@ -661,7 +665,7 @@ class LocalStorageRepository(private val context: Context) {
                             fileCount = st.fileCount,
                             mediaCount = st.mediaCount,
                             hasSubfolders = st.hasSubfolders,
-                            modifiedMs = sub.lastModified(),
+                            modifiedMs = maxOf(sub.lastModified(), st.latestModifiedMs),
                         )
                     }
             } else emptyList()
@@ -710,7 +714,7 @@ class LocalStorageRepository(private val context: Context) {
                 fileCount = st.fileCount,
                 mediaCount = st.mediaCount,
                 hasSubfolders = st.hasSubfolders,
-                modifiedMs = dir.lastModified(),
+                modifiedMs = maxOf(dir.lastModified(), st.latestModifiedMs),
             )
         }
         if (partialDirs.isNotEmpty()) warmFolderStatsAsync(partialDirs.distinct())

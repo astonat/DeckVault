@@ -42,7 +42,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.5.9"
+APP_VERSION = "1.5.10"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -588,11 +588,15 @@ class DiskIndexer:
                 if my_gen == self._scan_generation:
                     self._scanning = False
 
-    def _scan_recursive(self, path: str, generation: int) -> tuple[int, int, int, int]:
+    def _scan_recursive(self, path: str, generation: int) -> tuple[int, int, int, int, int]:
         total_size = 0
         total_files = 0
         total_dirs = 0
         total_media = 0
+        try:
+            latest_mtime_ms = int(os.stat(path, follow_symlinks=False).st_mtime * 1000)
+        except OSError:
+            latest_mtime_ms = 0
 
         subdirs: list[str] = []
         try:
@@ -607,23 +611,29 @@ class DiskIndexer:
                         if entry.is_dir(follow_symlinks=False):
                             subdirs.append(entry.path)
                             total_dirs += 1
+                            try:
+                                latest_mtime_ms = max(latest_mtime_ms, int(entry.stat(follow_symlinks=False).st_mtime * 1000))
+                            except OSError:
+                                pass
                         elif entry.is_file(follow_symlinks=False):
                             st = entry.stat(follow_symlinks=False)
                             total_size += st.st_size
                             total_files += 1
+                            latest_mtime_ms = max(latest_mtime_ms, int(st.st_mtime * 1000))
                             if classify_media_type(name) in ("video", "image"):
                                 total_media += 1
                     except OSError:
                         continue
         except OSError:
-            return (0, 0, 0, 0)
+            return (0, 0, 0, 0, latest_mtime_ms)
 
         for sub in subdirs:
-            s_size, s_files, s_dirs, s_media = self._scan_recursive(sub, generation)
+            s_size, s_files, s_dirs, s_media, s_mtime = self._scan_recursive(sub, generation)
             total_size += s_size
             total_files += s_files
             total_dirs += s_dirs
             total_media += s_media
+            latest_mtime_ms = max(latest_mtime_ms, s_mtime)
 
         with self._lock:
             self._stats[self._key(path)] = {
@@ -631,19 +641,21 @@ class DiskIndexer:
                 "files": total_files,
                 "dirs": total_dirs,
                 "media": total_media,
+                "latestMtimeMs": latest_mtime_ms,
             }
-        return (total_size, total_files, total_dirs, total_media)
+        return (total_size, total_files, total_dirs, total_media, latest_mtime_ms)
 
     def compute_immediate_if_missing(self, path: str) -> dict[str, int]:
         existing = self.get_dir_stats(path)
         if existing is not None:
             return existing
-        s_size, s_files, s_dirs, s_media = self._scan_recursive(path, self._scan_generation)
-        return {"size": s_size, "files": s_files, "dirs": s_dirs, "media": s_media}
+        s_size, s_files, s_dirs, s_media, s_mtime = self._scan_recursive(path, self._scan_generation)
+        return {"size": s_size, "files": s_files, "dirs": s_dirs, "media": s_media, "latestMtimeMs": s_mtime}
 
     def adjust_ancestors(self, file_path: str, size_delta: int, file_delta: int = 0, media_delta: int = 0) -> None:
         """Immediately propagate size/file changes up the cached ancestor chain."""
         cur = os.path.dirname(os.path.abspath(file_path))
+        now_ms = int(time.time() * 1000)
         with self._lock:
             while cur:
                 k = self._key(cur)
@@ -652,6 +664,7 @@ class DiskIndexer:
                     entry["size"] = max(0, entry["size"] + size_delta)
                     entry["files"] = max(0, entry["files"] + file_delta)
                     entry["media"] = max(0, entry["media"] + media_delta)
+                    entry["latestMtimeMs"] = max(int(entry.get("latestMtimeMs", 0)), now_ms)
                 parent = os.path.dirname(cur)
                 if parent == cur:
                     break
@@ -5063,9 +5076,10 @@ def make_handler(rt: CompanionRuntime):
                     except OSError:
                         has_sub = False
                 try:
-                    mod_ms = int(entry.stat(follow_symlinks=False).st_mtime * 1000)
+                    own_mod_ms = int(entry.stat(follow_symlinks=False).st_mtime * 1000)
                 except OSError:
-                    mod_ms = 0
+                    own_mod_ms = 0
+                mod_ms = max(own_mod_ms, int(c_stats.get("latestMtimeMs", 0)) if c_stats else 0)
                 children.append({
                     "name": entry.name,
                     "path": entry.path,
@@ -5080,9 +5094,9 @@ def make_handler(rt: CompanionRuntime):
             if sort_by == "name":
                 children.sort(key=lambda d: d["name"].lower())
             elif sort_by == "date":
-                children.sort(key=lambda d: (d["modifiedMs"], d["name"].lower()), reverse=True)
+                children.sort(key=lambda d: (-int(d["modifiedMs"]), d["name"].lower()))
             else:
-                children.sort(key=lambda d: (d["sizeBytes"], d["name"].lower()), reverse=True)
+                children.sort(key=lambda d: (-int(d["sizeBytes"]), d["name"].lower()))
 
             self._send_json(HTTPStatus.OK, {
                 "path": safe,
@@ -5165,10 +5179,16 @@ def make_handler(rt: CompanionRuntime):
                                 c_stats = rt.indexer.get_dir_stats(entry.path)
                                 sz = c_stats["size"] if c_stats else -1
                                 pct = round((sz / parent_size) * 100.0, 1) if (sz >= 0 and dir_stats) else 0.0
+                                try:
+                                    own_mod_ms = int(entry.stat(follow_symlinks=False).st_mtime * 1000)
+                                except OSError:
+                                    own_mod_ms = 0
+                                mod_ms = max(own_mod_ms, int(c_stats.get("latestMtimeMs", 0)) if c_stats else 0)
                                 folders.append({
                                     "name": name,
                                     "path": entry.path,
                                     "sizeBytes": sz,
+                                    "modifiedMs": mod_ms,
                                     "percentOfParent": min(100.0, pct),
                                     "fileCount": c_stats["files"] if c_stats else -1,
                                     "mediaCount": c_stats["media"] if c_stats else -1,
@@ -5209,10 +5229,18 @@ def make_handler(rt: CompanionRuntime):
                     rt.media.queue_background_probe(vp, vst)
 
             reverse = order != "asc"
-            folders.sort(
-                key=lambda d: (d["sizeBytes"], d["name"].lower()) if sort_by == "size" else d["name"].lower(),
-                reverse=(reverse if sort_by == "size" else False),
-            )
+            if sort_by == "date":
+                folders.sort(
+                    key=lambda d: (int(d.get("modifiedMs", 0)), d["name"].lower()),
+                    reverse=reverse,
+                )
+            elif sort_by == "size":
+                folders.sort(
+                    key=lambda d: (int(d.get("sizeBytes", -1)), d["name"].lower()),
+                    reverse=reverse,
+                )
+            else:
+                folders.sort(key=lambda d: d["name"].lower(), reverse=(reverse if sort_by == "name" else False))
 
             if sort_by == "name":
                 files.sort(key=lambda f: f["name"].lower(), reverse=reverse)

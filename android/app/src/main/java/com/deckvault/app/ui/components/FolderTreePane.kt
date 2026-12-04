@@ -529,7 +529,9 @@ private fun FolderTreeRow(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (showDate && folder.modifiedMs > 0L) Formatters.formatShortDate(folder.modifiedMs) else Formatters.formatBytes(folder.sizeBytes),
+                    text = if (showDate) {
+                        if (folder.modifiedMs > 0L) Formatters.formatShortDate(folder.modifiedMs) else "—"
+                    } else Formatters.formatBytes(folder.sizeBytes),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = OledColors.TextPrimary,
                     maxLines = 1,

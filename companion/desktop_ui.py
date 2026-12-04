@@ -1118,7 +1118,8 @@ const state = {
   quickFolders: [],
   currentPath: "",
   parentPath: "",
-  treeSort: "size",
+  treeSort: (["size", "date", "name"].includes(localStorage.getItem("dv_tree_sort")) ? localStorage.getItem("dv_tree_sort") : "size"),
+  treeChildren: [],
   filter: "all",
   recursive: false,
   spaceHogs: false,
@@ -1580,6 +1581,7 @@ async function hostApi(hostId, route, opts={}){ return sysFetch(hostUrl(hostId, 
 async function initApp(){
   initDesktopChrome();
   applyVisualPrefs();
+  syncTreeSortButton();
   renderFilters();
   try{
     const bs = await fetch("/api/desktop/bootstrap");
@@ -2055,57 +2057,84 @@ function updateFooter(leftTxt){
   document.getElementById("footerRight").textContent = `Sharing http://${ip}:48720  •  PIN: ${state.localPin||"—"}`;
 }
 
+function syncTreeSortButton(){
+  const btn = document.getElementById("treeSortBtn");
+  if(!btn) return;
+  const labels = { size: "Size", date: "Date", name: "Name" };
+  btn.textContent = labels[state.treeSort] || "Size";
+  btn.classList.toggle("primary", state.treeSort !== "size");
+}
+
+function sortTreeChildren(list, mode){
+  return [...(list || [])].sort((a,b)=>{
+    if(mode === "name") return (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
+    if(mode === "date") return ((Number(b.modifiedMs)||0) - (Number(a.modifiedMs)||0)) || (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
+    return ((Number(b.sizeBytes)||0) - (Number(a.sizeBytes)||0)) || (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
+  });
+}
+
+function renderTree(reqHostId = state.activeHostId){
+  const box=document.getElementById("treeList");
+  if(!box) return;
+  box.innerHTML="";
+  const tfBtn=document.getElementById("treeFilesBtn");
+  if(tfBtn) tfBtn.classList.toggle("primary", !!prefs.showTreeFiles);
+  const children = sortTreeChildren(state.treeChildren || [], state.treeSort);
+  if(children.length > 0){
+    document.getElementById("treeCurInfo").textContent=state.parentPath ? "Subfolder" : "Drive Root";
+    children.forEach(ch=>{
+      const row=document.createElement("button"); row.className="tree-row";
+      const pct=Math.max(2, Math.min(100, Math.round(ch.percentOfParent||0)));
+      const rightMeta = state.treeSort === "date" ? (ch.modifiedMs ? fmtDateTime(ch.modifiedMs) : "—") : fmt(ch.sizeBytes);
+      const sizeHtml = (prefs.showTreeCounts || state.treeSort === "date") ? `<span style="color:var(--muted);font-size:10px;white-space:nowrap">${rightMeta}</span>` : "";
+      const barHtml = prefs.showTreeCounts ? `<div class="bar" style="height:3px;margin:0"><div style="width:${pct}%"></div></div>` : "";
+      row.title = `${ch.name} • ${fmt(ch.sizeBytes)}${ch.modifiedMs ? " • " + fmtDateTime(ch.modifiedMs) : ""}`;
+      row.innerHTML=`<div class="tree-row-top"><span style="color:var(--primary)">📁</span><span class="tree-row-name">${escHtml(ch.name)}</span>${sizeHtml}</div>${barHtml}`;
+      row.onclick=()=>loadFolder(ch.path);
+      row.oncontextmenu=(ev)=>showCtxMenu(ev, {name:ch.name, path:ch.path, isDir:true}, reqHostId);
+      wireDropTarget(row, reqHostId, ch.path);
+      box.appendChild(row);
+    });
+  }else if(prefs.showTreeFiles && (state.files || []).length > 0){
+    document.getElementById("treeCurInfo").textContent=`${state.files.length} files`;
+    const sorted = [...state.files].sort((a,b)=>{
+      if(state.treeSort === "name") return (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
+      if(state.treeSort === "date") return ((Number(b.modifiedMs)||0) - (Number(a.modifiedMs)||0)) || (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
+      return ((Number(b.sizeBytes)||0) - (Number(a.sizeBytes)||0)) || (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
+    });
+    sorted.forEach(f=>{
+      const row=document.createElement("button"); row.className="tree-row tree-file-row";
+      const thUrl = f.mediaType==="video"
+        ? hostMediaUrl(reqHostId, "/api/video/thumbnail", {path:f.path, w:160})
+        : (f.mediaType==="image" ? hostMediaUrl(reqHostId, "/api/image", {path:f.path, w:160}) : "");
+      const thEl = thUrl
+        ? `<img class="tree-file-thumb" loading="lazy" decoding="async" src="${thUrl}" draggable="false"/>`
+        : `<div class="tree-file-thumb">${escHtml((f.extension||"FILE").toUpperCase().slice(0,5))}</div>`;
+      const dtTxt = ((prefs.showDates || state.treeSort === "date") && f.modifiedMs) ? ` • ${fmtDateTime(f.modifiedMs)}` : "";
+      row.innerHTML=`${thEl}<div style="flex:1;min-width:0;text-align:left"><div class="tree-row-name" title="${escHtml(f.name)}">${escHtml(f.name)}</div><div style="font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${fmt(f.sizeBytes)}${dtTxt}</div></div>`;
+      row.onclick=()=>{ setFocusedFile(f); openFileViewer(f, false); };
+      row.oncontextmenu=(ev)=>showCtxMenu(ev, f, reqHostId);
+      box.appendChild(row);
+    });
+  }else{
+    document.getElementById("treeCurInfo").textContent=state.parentPath ? "Subfolder" : "Drive Root";
+    box.innerHTML=`<div style="padding:14px 8px;color:var(--muted);font-size:11px;text-align:center">No subfolders</div>`;
+  }
+  box.scrollTop = 0;
+}
+
 async function loadTree(path){
+  if(_treeAbort){ try{ _treeAbort.abort(); }catch{} }
   _treeAbort = new AbortController();
   const reqGen = _hostSwitchGen;
   const reqHostId = state.activeHostId;
+  const reqSort = state.treeSort;
+  const reqPath = path;
   try{
-    const t = await hostApi(reqHostId, "/api/tree?" + new URLSearchParams({path, sort:state.treeSort}).toString(), {silent:true, signal:_treeAbort.signal});
-    if(reqGen !== _hostSwitchGen || reqHostId !== state.activeHostId) return;
-    const box=document.getElementById("treeList"); box.innerHTML="";
-    const tfBtn=document.getElementById("treeFilesBtn");
-    if(tfBtn) tfBtn.classList.toggle("primary", !!prefs.showTreeFiles);
-    const children = t.children || [];
-    if(children.length > 0){
-      document.getElementById("treeCurInfo").textContent=state.parentPath ? "Subfolder" : "Drive Root";
-      children.forEach(ch=>{
-        const row=document.createElement("button"); row.className="tree-row";
-        const pct=Math.max(2, Math.min(100, Math.round(ch.percentOfParent||0)));
-        const rightMeta = state.treeSort === "date" && ch.modifiedMs ? fmtDateTime(ch.modifiedMs) : fmt(ch.sizeBytes);
-        const sizeHtml = (prefs.showTreeCounts || state.treeSort === "date") ? `<span style="color:var(--muted);font-size:10px;white-space:nowrap">${rightMeta}</span>` : "";
-        const barHtml = prefs.showTreeCounts ? `<div class="bar" style="height:3px;margin:0"><div style="width:${pct}%"></div></div>` : "";
-        row.innerHTML=`<div class="tree-row-top"><span style="color:var(--primary)">📁</span><span class="tree-row-name">${ch.name}</span>${sizeHtml}</div>${barHtml}`;
-        row.onclick=()=>loadFolder(ch.path);
-        row.oncontextmenu=(ev)=>showCtxMenu(ev, {name:ch.name, path:ch.path, isDir:true}, state.activeHostId);
-        wireDropTarget(row, state.activeHostId, ch.path);
-        box.appendChild(row);
-      });
-    }else if(prefs.showTreeFiles && (state.files || []).length > 0){
-      document.getElementById("treeCurInfo").textContent=`${state.files.length} files`;
-      const sorted = [...state.files].sort((a,b)=>{
-        if(state.treeSort === "name") return (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
-        if(state.treeSort === "date") return ((b.modifiedMs||0) - (a.modifiedMs||0)) || (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
-        return ((b.sizeBytes||0) - (a.sizeBytes||0)) || (a.name||"").localeCompare(b.name||"", undefined, {sensitivity:"base"});
-      });
-      sorted.forEach(f=>{
-        const row=document.createElement("button"); row.className="tree-row tree-file-row";
-        const thUrl = f.mediaType==="video"
-          ? hostMediaUrl(reqHostId, "/api/video/thumbnail", {path:f.path, w:160})
-          : (f.mediaType==="image" ? hostMediaUrl(reqHostId, "/api/image", {path:f.path, w:160}) : "");
-        const thEl = thUrl
-          ? `<img class="tree-file-thumb" loading="lazy" decoding="async" src="${thUrl}" draggable="false"/>`
-          : `<div class="tree-file-thumb">${escHtml((f.extension||"FILE").toUpperCase().slice(0,5))}</div>`;
-        const dtTxt = (prefs.showDates && f.modifiedMs) ? ` • ${fmtDateTime(f.modifiedMs)}` : "";
-        row.innerHTML=`${thEl}<div style="flex:1;min-width:0;text-align:left"><div class="tree-row-name" title="${escHtml(f.name)}">${escHtml(f.name)}</div><div style="font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${fmt(f.sizeBytes)}${dtTxt}</div></div>`;
-        row.onclick=()=>{ setFocusedFile(f); openFileViewer(f, false); };
-        row.oncontextmenu=(ev)=>showCtxMenu(ev, f, reqHostId);
-        box.appendChild(row);
-      });
-    }else{
-      document.getElementById("treeCurInfo").textContent=state.parentPath ? "Subfolder" : "Drive Root";
-      box.innerHTML=`<div style="padding:14px 8px;color:var(--muted);font-size:11px;text-align:center">No subfolders</div>`;
-    }
-    box.scrollTop = 0;
+    const t = await hostApi(reqHostId, "/api/tree?" + new URLSearchParams({path, sort:reqSort}).toString(), {silent:true, signal:_treeAbort.signal});
+    if(reqGen !== _hostSwitchGen || reqHostId !== state.activeHostId || reqSort !== state.treeSort || reqPath !== state.currentPath) return;
+    state.treeChildren = t.children || [];
+    renderTree(reqHostId);
   }catch{}
 }
 
@@ -2376,9 +2405,12 @@ function goUp(){if(state.parentPath)loadFolder(state.parentPath)}
 function toggleTreeFiles(){ prefs.showTreeFiles = !prefs.showTreeFiles; savePrefs(); if(state.currentPath) loadTree(state.currentPath); }
 function toggleTreeSort(){
   const order = ["size", "date", "name"];
-  const labels = { size: "Size", date: "Date", name: "Name" };
   state.treeSort = order[(order.indexOf(state.treeSort) + 1) % order.length];
-  document.getElementById("treeSortBtn").textContent = labels[state.treeSort] || "Size";
+  localStorage.setItem("dv_tree_sort", state.treeSort);
+  syncTreeSortButton();
+  if((state.treeChildren && state.treeChildren.length) || (state.files && state.files.length)){
+    renderTree(state.activeHostId);
+  }
   const tl=document.getElementById("treeList");
   if(tl) tl.scrollTop=0;
   if(state.currentPath) loadTree(state.currentPath);

@@ -187,6 +187,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun treeCacheKey(hostId: String, path: String, sort: String): String =
         "$hostId|$path|$sort"
 
+    private fun sortTreeFolders(folders: List<FolderItem>, mode: String): List<FolderItem> = when (mode) {
+        "name" -> folders.sortedBy { it.name.lowercase() }
+        "date" -> folders.sortedWith(compareByDescending<FolderItem> { it.modifiedMs }.thenBy { it.name.lowercase() })
+        else -> folders.sortedWith(compareByDescending<FolderItem> { it.sizeBytes }.thenBy { it.name.lowercase() })
+    }
+
     fun invalidateHostCache(hostId: String? = null) {
         if (hostId == null) {
             rootsCache.clear()
@@ -662,16 +668,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleTreeSort() {
         val host = activeHost()
+        val reqHostId = host.hostId
         val order = listOf("size", "date", "name")
         val nextMode = order[(order.indexOf(_ui.value.treeSortMode).coerceAtLeast(0) + 1) % order.size]
         val sortKey = nextMode
         _ui.update { cur ->
-            val resorted = when (nextMode) {
-                "name" -> cur.treeFolders.sortedBy { it.name.lowercase() }
-                "date" -> cur.treeFolders.sortedWith(compareByDescending<FolderItem> { it.modifiedMs }.thenBy { it.name.lowercase() })
-                else -> cur.treeFolders.sortedWith(compareByDescending<FolderItem> { it.sizeBytes }.thenBy { it.name.lowercase() })
-            }
-            cur.copy(treeSortMode = nextMode, treeFolders = resorted)
+            cur.copy(treeSortMode = nextMode, treeFolders = sortTreeFolders(cur.treeFolders, nextMode))
         }
         val path = _ui.value.currentPath
         if (path.isNotBlank()) {
@@ -679,12 +681,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching {
                     resolveTree(host, path, sortKey)
                 }.onSuccess { tree ->
-                    treeCache.put("${host.hostId}|$path|$sortKey", tree)
-                    _ui.update {
-                        it.copy(
-                            treeFolders = tree.children,
-                            currentFolderSizeBytes = maxOf(it.currentFolderSizeBytes, tree.sizeBytes),
-                        )
+                    treeCache.put("$reqHostId|$path|$sortKey", tree)
+                    _ui.update { cur ->
+                        if (activeHost().hostId == reqHostId && cur.currentPath == path && cur.treeSortMode == sortKey) {
+                            cur.copy(
+                                treeFolders = sortTreeFolders(tree.children, sortKey),
+                                currentFolderSizeBytes = maxOf(cur.currentFolderSizeBytes, tree.sizeBytes),
+                            )
+                        } else cur
                     }
                 }
             }
@@ -816,7 +820,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentFolderSizeBytes = cachedList.totalSizeBytes,
                     listFolders = cachedList.folders,
                     files = cachedList.files,
-                    treeFolders = cachedTree?.children ?: it.treeFolders,
+                    treeFolders = cachedTree?.let { sortTreeFolders(it.children, treeSort) } ?: it.treeFolders,
                 )
             }
         } else {
@@ -899,7 +903,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (myGen == browseGeneration && treeResp != null) {
                         _ui.update {
                             it.copy(
-                                treeFolders = treeResp.children,
+                                treeFolders = sortTreeFolders(treeResp.children, it.treeSortMode),
                                 currentFolderSizeBytes = maxOf(it.currentFolderSizeBytes, treeResp.sizeBytes),
                             )
                         }

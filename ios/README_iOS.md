@@ -1,23 +1,23 @@
 # DeckVault for iPhone / iPad
 
-Apple requires macOS + Xcode to compile and code-sign a native `.ipa` app for iOS, so an `.ipa` cannot be compiled on Windows. You have **two ways** to use DeckVault on your iPhone right now:
+Apple requires macOS + Xcode to compile a native `.ipa` for iOS. DeckVault includes a GitHub Actions workflow (`.github/workflows/build-ios.yml`) that builds `DeckVault-iOS.ipa` in the cloud on `macos-15`, and you can push it directly to your iPhone from Windows using **Sideloadly**.
 
-## 1. Zero-Install iPhone Safari Web Companion (Works Immediately)
-Every Windows PC running `DeckVaultCompanion.exe` and every Android device running DeckVault hosts a mobile Web Companion on port `48720`:
-1. On your iPhone, connect to the same Wi-Fi network.
-2. Open **Safari** and go to `http://<PC-or-Tablet-LAN-IP>:48720/`.
-3. Enter the 6-digit PIN.
-4. Browse all drives, stream videos, listen to audio, open PDFs/text/images, and tap **+ Upload Photos / Files** to pick directly from your iPhone Photo Library or Files app and send them into any folder/drive.
+## 1. Push `DeckVault-iOS.ipa` to Your iPhone on Windows (Sideloadly)
+1. Plug your iPhone into your Windows PC via USB and tap **Trust This Computer** on the iPhone.
+2. Open **Sideloadly** (`%LOCALAPPDATA%\Sideloadly\sideloadly.exe`).
+3. Drag & drop `C:\DeckVault\DeckVault-iOS.ipa` into Sideloadly.
+4. Enter your Apple ID email and click **Start** (free Apple ID personal signing lasts 7 days, with automatic Wi-Fi refresh when Sideloadly is open).
+5. On your iPhone, go to **Settings → General → VPN & Device Management**, tap your Apple ID profile, and tap **Trust**.
+6. Launch **DeckVault** on your iPhone, allow **Local Network** and **Photos** permissions, and tap `+` to scan Wi-Fi and pair with your PC or Android devices.
 
-## 2. Native iOS App (Built From `C:\DeckVault\ios\DeckVaultApp`)
-This folder contains the full native SwiftUI + Peer Server source:
-- `DeckVaultApp.swift`
-- `DeckVaultPeerServer.swift` (`NWListener` TCP `:48720` + UDP `:48721` + `PhotoKit` `/Photos Library` + Files `/Files Documents`)
-- `DeckVaultBrowserView.swift` (Browse PC/Android, All Drives capacity view, PhotosPicker upload, AVKit video playback)
-- `Info.plist` (Photos, Local Network, Files sharing, Local HTTP permissions)
+## 2. Zero-Install iPhone Safari Web Companion (Alternative)
+Every Windows PC running `DeckVault.exe` and every Android device running DeckVault also hosts a mobile Web Companion on port `48720` (`http://<PC-LAN-IP>:48720/`).
 
-### How to Build on macOS or GitHub Actions
-1. Create a new **iOS App (SwiftUI)** project named `DeckVault` in Xcode 15+ on a Mac.
-2. Drop the `.swift` files and `Info.plist` from `DeckVaultApp/` into the project target (Deployment Target: iOS 16.0+).
-3. Enable **Privacy - Photo Library**, **Local Network**, and **File Sharing** from `Info.plist`.
-4. Hit **Run** on your iPhone (free Apple ID personal signing lasts 7 days, or AltStore/Sideloadly for `.ipa` sideloading).
+## 3. Native iOS Source (`C:\DeckVault\ios\DeckVaultApp`)
+- `DeckVaultApp.swift` — SwiftUI app entry point
+- `Models.swift` — Codable API models, formatters, and movie transferable
+- `LanDiscoveryIOS.swift` — UDP `:48721` LAN device discovery
+- `DeckVaultPeerServer.swift` — TCP `:48720` + UDP `:48721` peer server (`/Photos Library` + `/Files Documents`)
+- `DeckVaultClientStore.swift` — Multi-host client, folder/tree sort, uploads, streaming, and downloads
+- `DeckVaultBrowserView.swift` — OLED dark SwiftUI browser, All Drives dashboard, and iPhone Server tab
+- `project.yml` — XcodeGen project definition (iOS 16.0+)

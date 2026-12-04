@@ -2,6 +2,22 @@
 
 All notable changes to **DeckVault** are documented here.
 
+## [v1.5.10] - 2026-12-03
+
+### Left-Bar Recursive Folder Date Sort Fix (Desktop + Android)
+- **Recursive `latestMtimeMs` in `DiskIndexer` (`companion/deckvault_server.py`)**:
+  - Updated `DiskIndexer._scan_recursive()` and `adjust_ancestors()` to propagate the newest nested file/subfolder modification timestamp (`latestMtimeMs`) up to parent folders so sorting the left folder panel by **Date** reflects recent activity inside subfolders instead of stale NTFS top-level directory mtimes.
+  - Fixed tie-breaking in `_handle_tree` and added folder `modifiedMs` sorting to `_handle_list`.
+- **Desktop Left-Panel State & Race Fixes (`companion/desktop_ui.py`)**:
+  - Persisted `treeSort` (`Size` → `Date` → `Name`) in `localStorage`, synced `#treeSortBtn` on startup, aborted superseded `/api/tree` requests with sort/path staleness guards, and added instant client-side `sortTreeChildren()` resorting when cycling the button.
+  - Stopped silently falling back to file size when **Date** sort is active (`—` if timestamp is missing) and ensured left-bar file rows always display modified date/time in **Date** mode.
+- **Android Left-Bar Date Sort Fixes (`LocalStorageRepository.kt`, `MainViewModel.kt`, `FolderTreePane.kt`, `v1.5.3` / `versionCode 18`)**:
+  - Propagated `latestModifiedMs` through `CachedFolderStats` in `LocalStorageRepository.computeFolderStats()`, enforced client-side `sortTreeFolders()` + request guards in `MainViewModel.toggleTreeSort()`, and prevented `FolderTreeRow` from falling back to bytes in Date mode.
+
+### Native iPhone / iPad App (`ios/`)
+- **Full SwiftUI iOS App (`ios/DeckVaultApp/`) & Cloud `.ipa` Build (`.github/workflows/build-ios.yml`)**:
+  - Upgraded the native iOS app with UDP LAN discovery (`LanDiscoveryIOS.swift`), PIN pairing, multi-device switcher, Folder drawer with **Size ↓ / Date ↓ / A–Z** sorting, Media Grid/List with thumbnails, `PhotosPicker` + Files app uploads, `AVKit` video streaming (with live `/api/stream/playable` fallback), Save to iPhone Photos, All Drives dashboard, and an upgraded `DeckVaultPeerServer` with `/api/tree`, chunked range streaming, and folder creation/deletion.
+
 ## [v1.5.9] - 2026-12-02
 
 ### Android Phone Drawer & Time Features (`v1.5.2`, `versionCode 17`)

@@ -30,3 +30,8 @@ venv/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# iOS build artifacts
+*.ipa
+ios/build/
+ios/DeckVault.xcodeproj/
