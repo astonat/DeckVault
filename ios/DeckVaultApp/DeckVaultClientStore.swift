@@ -80,7 +80,7 @@ final class DeckVaultClientStore: ObservableObject {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 8
+        req.timeoutInterval = 6
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["pin": cleanPIN, "clientName": UIDevice.current.name])
         do {
@@ -104,11 +104,73 @@ final class DeckVaultClientStore: ObservableObject {
             savedHosts.insert(host, at: 0)
             persistHosts()
             selectHost(host)
-            showToast("Connected to \(host.name)")
+            let syncedCount = await syncFleet(from: host)
+            if syncedCount > 0 {
+                showToast("Connected to \(host.name) + synced \(syncedCount) device(s)")
+            } else {
+                showToast("Connected to \(host.name)")
+            }
             return true
         } catch {
             showToast("Pair failed: \(error.localizedDescription)")
             return false
+        }
+    }
+
+    func pairWithPinOnly(pin: String) async -> Bool {
+        let cleanPIN = pin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleanPIN.count == 6 else {
+            showToast("Enter your 6-digit PIN")
+            return false
+        }
+        await scanLanDevices()
+        if discoveredDevices.isEmpty {
+            showToast("No DeckVault devices found on Wi-Fi")
+            return false
+        }
+        for dev in discoveredDevices {
+            for ip in dev.ips where !ip.isEmpty {
+                if await pair(ip: ip, port: dev.port, pin: cleanPIN) {
+                    return true
+                }
+            }
+        }
+        showToast("No device matched PIN \(cleanPIN)")
+        return false
+    }
+
+    @discardableResult
+    func syncFleet(from host: SavedHostIOS) async -> Int {
+        guard let req = authedRequest(host: host, route: "/api/fleet/sync", timeout: 8) else { return 0 }
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let arr = obj["fleetHosts"] as? [[String: Any]] else { return 0 }
+            var addedOrUpdated = 0
+            for item in arr {
+                guard let hid = item["hostId"] as? String, !hid.isEmpty,
+                      let ip = item["ip"] as? String, !ip.isEmpty,
+                      let token = item["token"] as? String, !token.isEmpty else { continue }
+                let synced = SavedHostIOS(
+                    hostId: hid,
+                    name: (item["label"] as? String) ?? (item["name"] as? String) ?? ip,
+                    ip: ip,
+                    port: (item["port"] as? Int) ?? 48720,
+                    token: token,
+                    os: (item["os"] as? String) ?? "Device",
+                    ffmpeg: false
+                )
+                savedHosts.removeAll { $0.hostId == hid }
+                savedHosts.append(synced)
+                addedOrUpdated += 1
+            }
+            if addedOrUpdated > 0 {
+                persistHosts()
+            }
+            return addedOrUpdated
+        } catch {
+            return 0
         }
     }
 

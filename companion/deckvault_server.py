@@ -2194,6 +2194,22 @@ class FleetStore:
                 for h in self.hosts
             ]
 
+    def sync_list(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                {
+                    "hostId": h.get("hostId", ""),
+                    "name": h.get("name", ""),
+                    "label": h.get("label", h.get("name", "")),
+                    "ip": h.get("ip", ""),
+                    "port": int(h.get("port", DEFAULT_HTTP_PORT)),
+                    "os": h.get("os", "Device"),
+                    "token": h.get("token", ""),
+                }
+                for h in self.hosts
+                if h.get("ip") and h.get("token")
+            ]
+
     def get(self, host_id: str) -> dict[str, Any] | None:
         with self._lock:
             for h in self.hosts:
@@ -3926,6 +3942,8 @@ def make_handler(rt: CompanionRuntime):
                         int(rt.config.data["udp_port"]),
                     )
                     self._send_json(HTTPStatus.OK, {"devices": devices})
+                elif route == "/api/fleet/sync":
+                    self._send_json(HTTPStatus.OK, {"fleetHosts": rt.fleet.sync_list()})
                 elif route == "/api/fleet/proxy":
                     self._handle_fleet_proxy(qs, method="GET")
                 elif route == "/api/favorites":

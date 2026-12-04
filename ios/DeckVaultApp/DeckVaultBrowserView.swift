@@ -155,6 +155,14 @@ private struct BrowseTabView: View {
                 }
                 if let cur = store.activeHost {
                     Divider()
+                    Button {
+                        Task {
+                            let count = await store.syncFleet(from: cur)
+                            store.showToast(count > 0 ? "Synced \(count) device(s)" : "No extra paired devices found")
+                        }
+                    } label: {
+                        Label("Sync All Devices from \(cur.name)", systemImage: "arrow.triangle.2.circlepath")
+                    }
                     Button(role: .destructive) {
                         store.removeHost(cur)
                     } label: {
@@ -662,12 +670,42 @@ private struct PairDeviceSheet: View {
     @ObservedObject var store: DeckVaultClientStore
     @Environment(\.dismiss) private var dismiss
 
-    @State private var ipInput = ""
     @State private var pinInput = ""
+    @State private var ipInput = ""
+    @State private var isConnecting = false
+    @State private var showManualIP = false
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    TextField("6-Digit PIN (e.g. 287644)", text: $pinInput)
+                        .keyboardType(.numberPad)
+                    Button {
+                        isConnecting = true
+                        Task {
+                            let ok = await store.pairWithPinOnly(pin: pinInput)
+                            isConnecting = false
+                            if ok { dismiss() }
+                        }
+                    } label: {
+                        HStack {
+                            if isConnecting {
+                                ProgressView()
+                                    .padding(.trailing, 4)
+                            }
+                            Text(isConnecting ? "Finding & Syncing Devices..." : "Auto-Find & Connect (PIN Only)")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(OledTheme.primary)
+                    .disabled(isConnecting || pinInput.trimmingCharacters(in: .whitespaces).count < 6)
+                } header: {
+                    Text("Quick Connect (No IP Needed)")
+                } footer: {
+                    Text("Finds your PC on Wi-Fi automatically and syncs your paired Fold, Tab, and Laptop.")
+                }
+
                 Section {
                     if store.isScanningLAN {
                         HStack {
@@ -677,13 +715,14 @@ private struct PairDeviceSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                     } else if store.discoveredDevices.isEmpty {
-                        Text("No devices found yet. Tap Scan or enter IP manually.")
+                        Text("No devices found yet. Tap Scan Wi-Fi.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(store.discoveredDevices) { dev in
                             Button {
                                 ipInput = dev.primaryIP
+                                showManualIP = true
                             } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -708,22 +747,23 @@ private struct PairDeviceSheet: View {
                     Text("Discovered on Wi-Fi")
                 }
 
-                Section("Connect with PIN") {
-                    TextField("Host IP (e.g. 192.168.1.42)", text: $ipInput)
-                        .keyboardType(.decimalPad)
-                    TextField("6-Digit PIN", text: $pinInput)
-                        .keyboardType(.numberPad)
-                    Button("Pair & Connect") {
-                        Task {
-                            let ok = await store.pair(ip: ipInput, port: 48720, pin: pinInput)
-                            if ok { dismiss() }
+                Section {
+                    DisclosureGroup("Manual IP (Advanced)", isExpanded: $showManualIP) {
+                        TextField("Host IP (e.g. 192.168.0.22)", text: $ipInput)
+                            .keyboardType(.decimalPad)
+                        Button("Connect to \(ipInput.isEmpty ? "IP" : ipInput)") {
+                            isConnecting = true
+                            Task {
+                                let ok = await store.pair(ip: ipInput, port: 48720, pin: pinInput)
+                                isConnecting = false
+                                if ok { dismiss() }
+                            }
                         }
+                        .disabled(isConnecting || ipInput.trimmingCharacters(in: .whitespaces).isEmpty || pinInput.trimmingCharacters(in: .whitespaces).count < 6)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(OledTheme.primary)
                 }
             }
-            .navigationTitle("Pair Device")
+            .navigationTitle("Pair & Sync Devices")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Close") { dismiss() }
