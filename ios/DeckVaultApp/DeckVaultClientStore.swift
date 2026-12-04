@@ -85,7 +85,7 @@ final class DeckVaultClientStore: ObservableObject {
         req.httpMethod = "POST"
         req.timeoutInterval = 6
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["pin": cleanPIN, "clientName": UIDevice.current.name])
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["pin": cleanPIN, "clientName": DeckVaultPeerServer.currentDeviceName()])
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 500
@@ -547,24 +547,27 @@ final class DeckVaultClientStore: ObservableObject {
         return (drivesOut, qfOut, list.folders, list.path.isEmpty ? targetPath : list.path, list.parentPath)
     }
 
-    func registerThisIPhoneOnHost(_ host: SavedHostIOS, iphoneIP: String, iphonePin: String) async {
+    func registerThisIPhoneOnHost(_ host: SavedHostIOS, iphoneIP: String, iphonePin: String, deviceName: String? = nil) async {
         guard !iphoneIP.isEmpty,
               var req = authedRequest(host: host, route: "/api/fleet/pair", method: "POST", timeout: 8) else {
             showToast("iPhone Wi-Fi IP unavailable")
             return
         }
+        let label = (deviceName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedLabel = label.isEmpty ? DeckVaultPeerServer.currentDeviceName() : label
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: [
             "ip": iphoneIP,
             "port": 48720,
             "pin": iphonePin,
-            "label": UIDevice.current.name
+            "label": resolvedLabel
         ])
         do {
             let (_, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 500
             if code == 200 {
-                showToast("Added this iPhone to \(host.name)")
+                _ = await syncFleet(from: host)
+                showToast("Added \(resolvedLabel) to \(host.name)")
             } else {
                 showToast("Could not add iPhone to \(host.name) (HTTP \(code))")
             }
@@ -626,16 +629,22 @@ final class DeckVaultClientStore: ObservableObject {
         return comps.url
     }
 
-    func streamURL(for file: FileItemIOS) -> URL? {
-        guard let host = activeHost else { return nil }
-        let ext = file.extension.lowercased()
-        let needsLiveTranscode = file.mediaType == "video" && host.ffmpeg && ["mkv", "avi", "ts", "m2ts", "webm", "flv", "wmv"].contains(ext)
-        let route = needsLiveTranscode ? "/api/stream/playable" : "/api/stream"
+    private func stableStreamKey(for path: String) -> String {
+        var hash: UInt64 = 14695981039346656037
+        for byte in path.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return String(format: "%016llx", hash)
+    }
+
+    private func hlsURL(for file: FileItemIOS, host: SavedHostIOS) -> URL? {
+        let key = stableStreamKey(for: file.path)
         var comps = URLComponents()
         comps.scheme = "http"
         comps.host = host.ip
         comps.port = host.port
-        comps.path = route
+        comps.path = "/api/stream/hls/\(key)/index.m3u8"
         comps.queryItems = [
             URLQueryItem(name: "path", value: file.path),
             URLQueryItem(name: "token", value: host.token)
@@ -643,19 +652,45 @@ final class DeckVaultClientStore: ObservableObject {
         return comps.url
     }
 
-    func playableFallbackURL(for file: FileItemIOS) -> URL? {
-        guard let host = activeHost, host.ffmpeg, file.mediaType == "video" else { return nil }
+    private func directStreamURL(for file: FileItemIOS, host: SavedHostIOS) -> URL? {
         var comps = URLComponents()
         comps.scheme = "http"
         comps.host = host.ip
         comps.port = host.port
-        comps.path = "/api/stream/playable"
+        if host.os.lowercased() == "android" {
+            comps.path = "/api/stream"
+        } else {
+            let cleanName = file.name
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "\\", with: "_")
+            let safeName = cleanName.isEmpty ? "media.\(file.extension.isEmpty ? "mp4" : file.extension)" : cleanName
+            comps.path = "/api/stream/\(safeName)"
+        }
         comps.queryItems = [
             URLQueryItem(name: "path", value: file.path),
-            URLQueryItem(name: "forceTranscode", value: "1"),
             URLQueryItem(name: "token", value: host.token)
         ]
         return comps.url
+    }
+
+    func streamURL(for file: FileItemIOS) -> URL? {
+        guard let host = activeHost else { return nil }
+        let ext = file.extension.lowercased()
+        let needsHls = file.mediaType == "video" && host.ffmpeg && ["mkv", "avi", "ts", "m2ts", "mts", "webm", "flv", "wmv", "mpg", "mpeg", "vob"].contains(ext)
+        if needsHls {
+            return hlsURL(for: file, host: host)
+        }
+        return directStreamURL(for: file, host: host)
+    }
+
+    func playableFallbackURL(for file: FileItemIOS) -> URL? {
+        guard let host = activeHost, host.ffmpeg, file.mediaType == "video" else { return nil }
+        let ext = file.extension.lowercased()
+        let alreadyHls = ["mkv", "avi", "ts", "m2ts", "mts", "webm", "flv", "wmv", "mpg", "mpeg", "vob"].contains(ext)
+        if alreadyHls {
+            return directStreamURL(for: file, host: host)
+        }
+        return hlsURL(for: file, host: host)
     }
 
     func downloadToTemp(file: FileItemIOS) async -> URL? {
@@ -704,12 +739,12 @@ final class DeckVaultClientStore: ObservableObject {
     func refreshAllDrives(localFree: Int64, localTotal: Int64) async {
         var snaps: [DriveSnapshotIOS] = [
             DriveSnapshotIOS(
-                hostName: "\(UIDevice.current.name) (This iPhone)",
+                hostName: "\(DeckVaultPeerServer.currentDeviceName()) (This iPhone)",
                 os: "iOS",
                 drives: [
                     DriveInfoIOS(
                         name: "iPhone Storage",
-                        path: "/Photos Library",
+                        path: "/Photos Library/Videos",
                         totalBytes: localTotal,
                         usedBytes: max(0, localTotal - localFree),
                         freeBytes: localFree

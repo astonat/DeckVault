@@ -49,6 +49,180 @@ DEFAULT_UDP_PORT = 48721
 DISCOVERY_MAGIC = b"DECKVAULT_DISCOVER_V1"
 SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
+_MEDIA_MIME_MAP: dict[str, str] = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/x-m4v",
+    ".mov": "video/quicktime",
+    ".mkv": "video/x-matroska",
+    ".webm": "video/webm",
+    ".avi": "video/x-msvideo",
+    ".ts": "video/mp2t",
+    ".m2ts": "video/mp2t",
+    ".mts": "video/mp2t",
+    ".flv": "video/x-flv",
+    ".wmv": "video/x-ms-wmv",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".wav": "audio/wav",
+    ".flac": "audio/flac",
+    ".ogg": "audio/ogg",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+
+class HlsSessionManager:
+    """Manages on-demand Apple HLS transcode/remux sessions for iOS AVPlayer."""
+
+    def __init__(self, media: Any) -> None:
+        self.media = media
+        self.root = Path.home() / ".deckvault" / "hls_cache"
+        self.lock = threading.Lock()
+        self.sessions: dict[str, dict[str, Any]] = {}
+        try:
+            shutil.rmtree(self.root, ignore_errors=True)
+            self.root.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+
+    def _cleanup_locked(self, now: float, keep_key: str | None = None) -> None:
+        expired = [
+            k for k, s in self.sessions.items()
+            if k != keep_key and (now - float(s.get("last_access", 0.0))) > 900.0
+        ]
+        for k in expired:
+            self._remove_session_locked(k)
+        while len(self.sessions) > 3:
+            candidates = [k for k in self.sessions.keys() if k != keep_key]
+            if not candidates:
+                break
+            oldest = min(candidates, key=lambda k: float(self.sessions[k].get("last_access", 0.0)))
+            self._remove_session_locked(oldest)
+
+    def _remove_session_locked(self, key: str) -> None:
+        sess = self.sessions.pop(key, None)
+        if not sess:
+            return
+        _terminate_process_tree(sess.get("proc"))
+        try:
+            shutil.rmtree(sess["dir"], ignore_errors=True)
+        except Exception:
+            pass
+
+    def ensure_playlist(self, key: str, file_path: str) -> Path:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{6,40}", key):
+            raise ValueError("Invalid HLS stream key")
+        if not self.media.ffmpeg:
+            raise RuntimeError("FFmpeg required for HLS streaming")
+        if not os.path.isfile(file_path):
+            raise FileNotFoundError("File not found")
+
+        st = os.stat(file_path)
+        sig = f"{file_path}|{st.st_mtime_ns}|{st.st_size}"
+        now = time.time()
+
+        with self.lock:
+            existing = self.sessions.get(key)
+            if existing and existing.get("sig") == sig:
+                existing["last_access"] = now
+                playlist = existing["dir"] / "index.m3u8"
+                proc = existing.get("proc")
+            else:
+                if existing:
+                    self._remove_session_locked(key)
+                self._cleanup_locked(now, keep_key=key)
+                cache_dir = self.root / key
+                shutil.rmtree(cache_dir, ignore_errors=True)
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                playlist = cache_dir / "index.m3u8"
+
+                meta = self.media.probe_video(file_path)
+                vcodec = str(meta.get("videoCodec") or "").lower()
+                acodec = str(meta.get("audioCodec") or "").lower()
+                fps = float(meta.get("fps") or 0.0)
+                can_copy_video = vcodec in ("h264", "avc1", "avc") and fps <= 90.0
+                can_copy_audio = acodec in ("aac", "mp4a")
+
+                cmd = [
+                    self.media.ffmpeg, "-y", "-err_detect", "ignore_err",
+                    "-fflags", "+genpts",
+                    "-i", file_path,
+                    "-map", "0:v:0", "-map", "0:a:0?",
+                ]
+                if can_copy_video:
+                    cmd.extend(["-c:v", "copy", "-bsf:v", "h264_mp4toannexb"])
+                else:
+                    vf = "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+                    if fps > 90.0:
+                        vf += ",fps=60"
+                    cmd.extend([
+                        "-threads", "0", "-vf", vf,
+                        "-c:v", "libx264", "-preset", "ultrafast",
+                        "-crf", "23", "-g", "48", "-keyint_min", "48", "-pix_fmt", "yuv420p",
+                    ])
+                if can_copy_audio:
+                    cmd.extend(["-c:a", "copy"])
+                else:
+                    cmd.extend(["-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000"])
+                cmd.extend([
+                    "-f", "hls",
+                    "-hls_time", "2",
+                    "-hls_list_size", "0",
+                    "-hls_playlist_type", "event",
+                    "-hls_flags", "independent_segments+append_list",
+                    "-hls_segment_filename", str(cache_dir / "seg_%05d.ts"),
+                    str(playlist),
+                ])
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=SUBPROCESS_FLAGS,
+                )
+                self.sessions[key] = {
+                    "sig": sig,
+                    "dir": cache_dir,
+                    "proc": proc,
+                    "last_access": now,
+                }
+
+        deadline = time.time() + 10.0
+        while time.time() < deadline:
+            if playlist.is_file():
+                try:
+                    txt = playlist.read_text(encoding="utf-8", errors="replace")
+                    if ".ts" in txt:
+                        return playlist
+                except Exception:
+                    pass
+            if proc is not None and proc.poll() is not None:
+                break
+            time.sleep(0.1)
+
+        if playlist.is_file():
+            return playlist
+        raise RuntimeError("HLS stream initialization timed out")
+
+    def get_segment(self, key: str, seg_name: str) -> Path | None:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{6,40}", key):
+            return None
+        if not re.fullmatch(r"seg_\d{5}\.ts", seg_name):
+            return None
+        with self.lock:
+            sess = self.sessions.get(key)
+            if sess:
+                sess["last_access"] = time.time()
+                seg_path = sess["dir"] / seg_name
+            else:
+                seg_path = self.root / key / seg_name
+        return seg_path if seg_path.is_file() else None
+
 
 def _terminate_process_tree(proc: subprocess.Popen | None) -> None:
     """Terminate an active child process (and its full process tree on Windows) immediately."""
@@ -2991,6 +3165,7 @@ class CompanionRuntime:
         self.cache = MetadataCache(CACHE_DB_PATH)
         self.indexer = DiskIndexer(self.config.get_roots)
         self.media = MediaService(self.cache)
+        self.hls_manager = HlsSessionManager(self.media)
         self.jobs = JobManager(self)
         self.active_clients: dict[str, float] = {}
         self._clients_lock = threading.Lock()
@@ -3732,8 +3907,11 @@ def make_handler(rt: CompanionRuntime):
 
             file_size = os.path.getsize(path_str)
             if not content_type:
-                guessed, _ = mimetypes.guess_type(path_str)
-                content_type = guessed or "application/octet-stream"
+                ext_lower = os.path.splitext(path_str)[1].lower()
+                content_type = _MEDIA_MIME_MAP.get(ext_lower)
+                if not content_type:
+                    guessed, _ = mimetypes.guess_type(path_str)
+                    content_type = guessed or "application/octet-stream"
 
             range_header = self.headers.get("Range")
             start = 0
@@ -4039,7 +4217,9 @@ def make_handler(rt: CompanionRuntime):
                     force_tc = (qs.get("forceTranscode") or ["0"])[0] == "1"
                     safe = rt.config.resolve_safe_path(raw_path)
                     self._stream_transcoded_playable(safe, start_s, force_transcode=force_tc)
-                elif route == "/api/stream":
+                elif route.startswith("/api/stream/hls/"):
+                    self._handle_hls_stream(route, qs)
+                elif route == "/api/stream" or route.startswith("/api/stream/"):
                     raw_path = (qs.get("path") or [""])[0]
                     safe = rt.config.resolve_safe_path(raw_path)
                     self._send_file(safe)
@@ -4494,6 +4674,16 @@ def make_handler(rt: CompanionRuntime):
             if not host:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Paired device not found"})
                 return
+
+            sub_parsed = urlparse(sub_route)
+            if (
+                method in ("GET", "HEAD")
+                and sub_parsed.path == "/api/stream/playable"
+                and rt.media.ffmpeg
+                and str(host.get("os", "")).lower() in ("ios", "android")
+            ):
+                self._stream_remote_transcoded_playable(host, sub_parsed.query)
+                return
             if not sub_route.startswith("/api/"):
                 self._send_json(HTTPStatus.FORBIDDEN, {"error": "Only /api/* routes allowed"})
                 return
@@ -4695,6 +4885,120 @@ def make_handler(rt: CompanionRuntime):
             else:
                 cmd.extend(["-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000"])
             cmd.extend([
+                "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+                "pipe:1",
+            ])
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                bufsize=32 * 1024,
+                creationflags=SUBPROCESS_FLAGS,
+            )
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                assert proc.stdout is not None
+                chunk_idx = 0
+                while True:
+                    read_sz = 16 * 1024 if chunk_idx < 8 else 64 * 1024
+                    chunk = proc.stdout.read(read_sz)
+                    if not chunk:
+                        break
+                    self.wfile.write(f"{len(chunk):X}\r\n".encode("ascii") + chunk + b"\r\n")
+                    if chunk_idx < 8:
+                        self.wfile.flush()
+                    chunk_idx += 1
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                pass
+            finally:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+
+        def _handle_hls_stream(self, route: str, qs: dict[str, list[str]]) -> None:
+            parts = [p for p in route[len("/api/stream/hls/"):].split("/") if p]
+            if len(parts) != 2:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Invalid HLS route"})
+                return
+            key, item = parts
+            if item == "index.m3u8":
+                raw_path = (qs.get("path") or [""])[0]
+                safe = rt.config.resolve_safe_path(raw_path)
+                playlist = rt.hls_manager.ensure_playlist(key, safe)
+                txt = playlist.read_text(encoding="utf-8", errors="replace")
+                token = self.headers.get("X-DeckVault-Token") or (qs.get("token") or [""])[0]
+                if token:
+                    tok_q = url_quote(token, safe="")
+                    out_lines = []
+                    for line in txt.splitlines():
+                        stripped = line.strip()
+                        if stripped.endswith(".ts") and "?" not in stripped:
+                            out_lines.append(f"{stripped}?token={tok_q}")
+                        else:
+                            out_lines.append(line)
+                    txt = "\n".join(out_lines) + "\n"
+                raw = txt.encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(raw)
+                return
+
+            seg_path = rt.hls_manager.get_segment(key, item)
+            if not seg_path:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "HLS segment not found"})
+                return
+            self._send_file(seg_path, content_type="video/mp2t", cache_seconds=60)
+
+        def _stream_remote_transcoded_playable(self, host: dict[str, Any], query_str: str) -> None:
+            if not rt.media.ffmpeg:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "FFmpeg required for live transcode"})
+                return
+            if self.command == "HEAD":
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+            sub_qs = parse_qs(query_str)
+            raw_path = (sub_qs.get("path") or [""])[0]
+            start_s = float((sub_qs.get("start") or ["0"])[0] or "0")
+            if not raw_path:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Missing path"})
+                return
+            remote_url = (
+                f"http://{host['ip']}:{host['port']}/api/stream"
+                f"?path={url_quote(raw_path, safe='')}&token={url_quote(host['token'], safe='')}"
+            )
+            cmd = [
+                rt.media.ffmpeg, "-y", "-err_detect", "ignore_err",
+                "-fflags", "+genpts+nobuffer",
+                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2",
+            ]
+            if start_s > 0.05:
+                cmd.extend(["-ss", f"{start_s:.3f}"])
+            cmd.extend([
+                "-i", remote_url,
+                "-map", "0:v:0", "-map", "0:a:0?",
+                "-threads", "0",
+                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+                "-crf", "23", "-g", "30", "-keyint_min", "30", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000",
                 "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
                 "pipe:1",
             ])

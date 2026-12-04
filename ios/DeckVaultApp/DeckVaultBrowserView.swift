@@ -449,7 +449,9 @@ private struct BrowseTabView: View {
                                         .foregroundStyle(.white)
                                         .lineLimit(1)
                                     Spacer()
-                                    Text(DeckVaultFormatters.formatBytes(folder.sizeBytes))
+                                    Text(folder.sizeBytes >= 0
+                                         ? DeckVaultFormatters.formatBytes(folder.sizeBytes)
+                                         : (folder.fileCount >= 0 ? "\(folder.fileCount) items" : "—"))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                     Image(systemName: "chevron.right")
@@ -756,7 +758,9 @@ private struct FoldersDrawerSheet: View {
                                 Spacer()
                                 Text(store.treeSortMode == "date"
                                      ? (folder.modifiedMs > 0 ? DeckVaultFormatters.formatDateTime(folder.modifiedMs) : "—")
-                                     : DeckVaultFormatters.formatBytes(folder.sizeBytes))
+                                     : (folder.sizeBytes >= 0
+                                        ? DeckVaultFormatters.formatBytes(folder.sizeBytes)
+                                        : (folder.fileCount >= 0 ? "\(folder.fileCount) items" : "—")))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -949,10 +953,39 @@ private struct ShareTabView: View {
     @ObservedObject var peerServer: DeckVaultPeerServer
     @ObservedObject var store: DeckVaultClientStore
     @AppStorage("dv_keep_awake") private var keepAwake = false
+    @State private var deviceNameDraft = ""
+
+    private var photosStatusText: String {
+        switch peerServer.photosStatus {
+        case .authorized:
+            return "Full Access (\(peerServer.totalVideosCount) videos, \(peerServer.totalPhotosCount) photos)"
+        case .limited:
+            return "Limited Access (\(peerServer.totalVideosCount) videos visible)"
+        default:
+            return "Not Granted"
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    HStack {
+                        TextField("iPhone Name", text: $deviceNameDraft)
+                        Button("Save") {
+                            peerServer.setDeviceName(deviceNameDraft)
+                            deviceNameDraft = peerServer.deviceName
+                            store.showToast("Saved device name: \(peerServer.deviceName)")
+                        }
+                        .fontWeight(.semibold)
+                    }
+                    LabeledContent("Detected Model", value: peerServer.detectedModelName)
+                } header: {
+                    Text("Device Identity")
+                } footer: {
+                    Text("Shown to your PC, Fold, and Tab so you can tell your iPhones apart.")
+                }
+
                 Section {
                     LabeledContent("Status", value: peerServer.isRunning ? "Online (:48720)" : "Starting...")
                     LabeledContent("LAN IP", value: peerServer.ips.first ?? "Wi-Fi IP unavailable")
@@ -979,28 +1012,44 @@ private struct ShareTabView: View {
                                     await store.registerThisIPhoneOnHost(
                                         host,
                                         iphoneIP: peerServer.ips.first ?? "",
-                                        iphonePin: peerServer.pin
+                                        iphonePin: peerServer.pin,
+                                        deviceName: peerServer.deviceName
                                     )
                                 }
                             } label: {
-                                Label("Add This iPhone to \(host.name)", systemImage: "desktopcomputer.and.arrow.down")
+                                Label("Add \(peerServer.deviceName) to \(host.name)", systemImage: "desktopcomputer.and.arrow.down")
                             }
                         }
                     }
                 }
 
-                Section("Permissions") {
-                    LabeledContent("Photos Library", value: peerServer.photosAuthorized ? "Authorized" : "Not Granted")
-                    if !peerServer.photosAuthorized {
+                Section {
+                    LabeledContent("Photos Library", value: photosStatusText)
+                    if peerServer.photosStatus == .limited {
+                        Button("Open Settings → Allow Full Access") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                        .foregroundStyle(.yellow)
+                    } else if !peerServer.photosAuthorized {
                         Button("Grant Photos Access") {
                             peerServer.requestPhotosPermission()
                         }
+                    }
+                } header: {
+                    Text("Permissions")
+                } footer: {
+                    if peerServer.photosStatus == .limited {
+                        Text("iOS is currently hiding some photos and videos. Open Settings → Photos → Full Access so every video appears.")
                     }
                 }
             }
             .navigationTitle("iPhone Server")
             .onAppear {
                 UIApplication.shared.isIdleTimerDisabled = keepAwake
+                deviceNameDraft = peerServer.deviceName
+                peerServer.refreshPhotosStats()
             }
         }
     }
@@ -1194,6 +1243,15 @@ private struct VideoPlayerSheet: View {
                             ProgressView("Downloading to iPhone...")
                                 .tint(OledTheme.primary)
                         } else {
+                            if !triedFallback, let fb = fallbackURL {
+                                Button("Try Transcoded HLS") {
+                                    triedFallback = true
+                                    errorMsg = ""
+                                    startPlayer(with: fb, isLocal: false)
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(OledTheme.primary)
+                            }
                             Button("Download & Play Locally") {
                                 isDownloadingLocal = true
                                 Task {
@@ -1236,7 +1294,9 @@ private struct VideoPlayerSheet: View {
                             triedFallback = true
                             startPlayer(with: fb, isLocal: false)
                         } else {
-                            errorMsg = item.error?.localizedDescription ?? "Unable to stream this video format."
+                            let extra = item.errorLog()?.events.last?.errorComment ?? ""
+                            let base = item.error?.localizedDescription ?? "Unable to stream this video format."
+                            errorMsg = extra.isEmpty ? base : "\(base)\n\(extra)"
                         }
                         break
                     } else if item.status == .readyToPlay {
@@ -1247,6 +1307,7 @@ private struct VideoPlayerSheet: View {
             }
             .onDisappear {
                 player?.pause()
+                player?.replaceCurrentItem(with: nil)
             }
         }
         .preferredColorScheme(.dark)
@@ -1257,7 +1318,16 @@ private struct VideoPlayerSheet: View {
         if isLocal || token.isEmpty {
             item = AVPlayerItem(url: targetURL)
         } else {
-            let asset = AVURLAsset(url: targetURL, options: ["AVURLAssetHTTPHeaderFieldsKey": ["X-DeckVault-Token": token]])
+            var opts: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": ["X-DeckVault-Token": token]]
+            if !targetURL.path.hasSuffix(".m3u8") {
+                if #available(iOS 17.0, *) {
+                    let mime = DeckVaultPeerServer.mimeType(forFilename: file.name)
+                    if mime != "application/octet-stream" {
+                        opts[AVURLAssetOverrideMIMETypeKey] = mime
+                    }
+                }
+            }
+            let asset = AVURLAsset(url: targetURL, options: opts)
             item = AVPlayerItem(asset: asset)
         }
         playerItem = item

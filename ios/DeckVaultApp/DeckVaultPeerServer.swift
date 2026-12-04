@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Network
 import Photos
@@ -5,7 +6,9 @@ import UIKit
 
 /// Native iOS HTTP + UDP discovery peer server compatible with DeckVault Android & Windows Companion.
 /// Exposes:
-/// - `/Photos Library` (iPhone Photos & Videos via PhotoKit)
+/// - `/Photos Library` (All iPhone Photos & Videos via PhotoKit, no 300-item cap)
+/// - `/Photos Library/Videos` (All Videos on the iPhone)
+/// - `/Photos Library/Albums` & `/Photos Library/Album/<id>` (Smart Albums & User Albums)
 /// - `/Files Documents` (app Documents folder visible in iOS Files app)
 final class DeckVaultPeerServer: ObservableObject {
     static let httpPort: UInt16 = 48720
@@ -14,18 +17,32 @@ final class DeckVaultPeerServer: ObservableObject {
     static let imageExts: Set<String> = [".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".gif"]
     static let audioExts: Set<String> = [".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg"]
 
+    private static let customNameKey = "dv_custom_device_name"
+    private static let maxExportCacheBytes: Int64 = 500 * 1024 * 1024
+
     @Published var isRunning = false
     @Published var pin: String
     @Published var ips: [String] = []
     @Published var photosAuthorized = false
+    @Published var photosStatus: PHAuthorizationStatus = .notDetermined
+    @Published var totalVideosCount: Int = 0
+    @Published var totalPhotosCount: Int = 0
+    @Published var deviceName: String
 
     let hostId: String
-    let deviceName: String
+
+    var detectedModelName: String {
+        Self.hardwareModelName()
+    }
 
     private var tcpListener: NWListener?
     private var udpListener: NWListener?
     private var tokens: Set<String> = []
     private let queue = DispatchQueue(label: "com.deckvault.ios.peer", qos: .userInitiated)
+    private let exportQueue = DispatchQueue(label: "com.deckvault.ios.export", qos: .userInitiated)
+    private let metaLock = NSLock()
+    private var assetMetaCache: [String: (name: String, ext: String, sizeBytes: Int64)] = [:]
+    private var inFlightExports: [String: [(Result<URL, Error>) -> Void]] = [:]
 
     init() {
         let defaults = UserDefaults.standard
@@ -36,7 +53,7 @@ final class DeckVaultPeerServer: ObservableObject {
             defaults.set(String(fresh), forKey: "dv_host_id")
             self.hostId = String(fresh)
         }
-        self.deviceName = UIDevice.current.name
+        self.deviceName = Self.currentDeviceName()
         if let savedPin = defaults.string(forKey: "dv_pin"), savedPin.count == 6 {
             self.pin = savedPin
         } else {
@@ -49,22 +66,108 @@ final class DeckVaultPeerServer: ObservableObject {
         }
     }
 
+    static func currentDeviceName() -> String {
+        if let custom = UserDefaults.standard.string(forKey: customNameKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty {
+            return custom
+        }
+        return hardwareModelName()
+    }
+
+    func setDeviceName(_ newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.customNameKey)
+            DispatchQueue.main.async { self.deviceName = Self.hardwareModelName() }
+        } else {
+            UserDefaults.standard.set(trimmed, forKey: Self.customNameKey)
+            DispatchQueue.main.async { self.deviceName = trimmed }
+        }
+    }
+
+    static func hardwareModelName() -> String {
+        var uts = utsname()
+        uname(&uts)
+        let id = Mirror(reflecting: uts.machine).children.reduce(into: "") { acc, elem in
+            if let val = elem.value as? Int8, val != 0 {
+                acc.append(Character(UnicodeScalar(UInt8(val))))
+            }
+        }
+        let map: [String: String] = [
+            "iPhone12,1": "iPhone 11",
+            "iPhone12,3": "iPhone 11 Pro",
+            "iPhone12,5": "iPhone 11 Pro Max",
+            "iPhone12,8": "iPhone SE (2nd gen)",
+            "iPhone13,1": "iPhone 12 mini",
+            "iPhone13,2": "iPhone 12",
+            "iPhone13,3": "iPhone 12 Pro",
+            "iPhone13,4": "iPhone 12 Pro Max",
+            "iPhone14,2": "iPhone 13 Pro",
+            "iPhone14,3": "iPhone 13 Pro Max",
+            "iPhone14,4": "iPhone 13 mini",
+            "iPhone14,5": "iPhone 13",
+            "iPhone14,6": "iPhone SE (3rd gen)",
+            "iPhone14,7": "iPhone 14",
+            "iPhone14,8": "iPhone 14 Plus",
+            "iPhone15,2": "iPhone 14 Pro",
+            "iPhone15,3": "iPhone 14 Pro Max",
+            "iPhone15,4": "iPhone 15",
+            "iPhone15,5": "iPhone 15 Plus",
+            "iPhone16,1": "iPhone 15 Pro",
+            "iPhone16,2": "iPhone 15 Pro Max",
+            "iPhone17,1": "iPhone 16 Pro",
+            "iPhone17,2": "iPhone 16 Pro Max",
+            "iPhone17,3": "iPhone 16",
+            "iPhone17,4": "iPhone 16 Plus",
+            "iPhone17,5": "iPhone 16e",
+            "iPhone18,1": "iPhone 17 Pro",
+            "iPhone18,2": "iPhone 17 Pro Max",
+            "iPhone18,3": "iPhone 17",
+            "iPhone18,4": "iPhone 17 Air",
+            "iPad13,4": "iPad Pro 11 (3rd gen)",
+            "iPad13,8": "iPad Pro 12.9 (5th gen)",
+            "iPad14,3": "iPad Pro 11 (4th gen)",
+            "iPad14,5": "iPad Pro 12.9 (6th gen)",
+            "iPad16,3": "iPad Pro 11 (M4)",
+            "iPad16,5": "iPad Pro 13 (M4)"
+        ]
+        if let known = map[id] { return known }
+        if id == "x86_64" || id == "arm64" { return "iPhone Simulator" }
+        if !id.isEmpty { return "iPhone (\(id))" }
+        return UIDevice.current.model
+    }
+
     func rotatePin() {
         let freshPin = String(format: "%06d", Int.random(in: 0...999999))
         UserDefaults.standard.set(freshPin, forKey: "dv_pin")
         DispatchQueue.main.async { self.pin = freshPin }
     }
 
+    func refreshPhotosStats() {
+        let st = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let allowed = (st == .authorized || st == .limited)
+        let vCount = allowed ? PHAsset.fetchAssets(with: .video, options: nil).count : 0
+        let pCount = allowed ? PHAsset.fetchAssets(with: .image, options: nil).count : 0
+        DispatchQueue.main.async {
+            self.photosStatus = st
+            self.photosAuthorized = allowed
+            self.totalVideosCount = vCount
+            self.totalPhotosCount = pCount
+        }
+    }
+
     func requestPhotosPermission() {
-        PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
-            DispatchQueue.main.async {
-                self.photosAuthorized = (status == .authorized || status == .limited)
-            }
+        PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in
+            self.refreshPhotosStats()
         }
     }
 
     func start() {
-        guard tcpListener == nil else { return }
+        guard tcpListener == nil else {
+            refreshPhotosStats()
+            return
+        }
         requestPhotosPermission()
         ips = Self.localIPv4Addresses()
 
@@ -96,7 +199,7 @@ final class DeckVaultPeerServer: ObservableObject {
                         "service": "DeckVault",
                         "version": "1.5.10",
                         "hostId": self?.hostId ?? "",
-                        "deviceName": self?.deviceName ?? "iPhone",
+                        "deviceName": self?.deviceName ?? Self.currentDeviceName(),
                         "os": "iOS",
                         "port": Int(Self.httpPort),
                         "ips": Self.localIPv4Addresses(),
@@ -142,7 +245,7 @@ final class DeckVaultPeerServer: ObservableObject {
                 }
                 let lines = headerStr.components(separatedBy: "\r\n")
                 let requestParts = lines.first?.components(separatedBy: " ") ?? []
-                let method = requestParts.count > 0 ? requestParts[0] : "GET"
+                let method = requestParts.count > 0 ? requestParts[0].uppercased() : "GET"
                 let target = requestParts.count > 1 ? requestParts[1] : "/"
 
                 var headers: [String: String] = [:]
@@ -194,6 +297,7 @@ final class DeckVaultPeerServer: ObservableObject {
     private func dispatch(conn: NWConnection, method: String, target: String, headers: [String: String], body: Data) {
         let components = URLComponents(string: "http://localhost" + target)
         let route = components?.path ?? "/"
+        let headOnly = (method == "HEAD")
         var qs: [String: String] = [:]
         for item in (components?.queryItems ?? []) {
             qs[item.name] = item.value ?? ""
@@ -209,7 +313,7 @@ final class DeckVaultPeerServer: ObservableObject {
                 "ffmpeg": false,
                 "spaceSavedBytes": 0,
                 "indexer": ["scanning": false, "indexedDirs": 0, "lastScanEpoch": 0]
-            ])
+            ], headOnly: headOnly)
             return
         }
 
@@ -235,12 +339,11 @@ final class DeckVaultPeerServer: ObservableObject {
 
         let authToken = headers["x-deckvault-token"] ?? qs["token"] ?? ""
         guard tokens.contains(authToken) else {
-            sendJSON(conn: conn, status: 401, obj: ["error": "Unauthorized"])
+            sendJSON(conn: conn, status: 401, obj: ["error": "Unauthorized"], headOnly: headOnly)
             return
         }
 
-        switch route {
-        case "/api/roots":
+        if route == "/api/roots" {
             let docs = Self.documentsURL().path
             let free = Self.freeDiskBytes()
             let total = Self.totalDiskBytes()
@@ -252,8 +355,8 @@ final class DeckVaultPeerServer: ObservableObject {
                 "spaceSavedBytes": 0,
                 "indexer": ["scanning": false, "indexedDirs": 0, "lastScanEpoch": 0],
                 "drives": [[
-                    "name": "iPhone Storage",
-                    "path": docs,
+                    "name": "\(deviceName) Storage",
+                    "path": "/Photos Library/Videos",
                     "totalBytes": total,
                     "usedBytes": max(0, total - free),
                     "freeBytes": free,
@@ -262,56 +365,84 @@ final class DeckVaultPeerServer: ObservableObject {
                     "mediaCount": -1
                 ]],
                 "quickFolders": [
-                    ["name": "Photos Library", "path": "/Photos Library"],
+                    ["name": "All Videos", "path": "/Photos Library/Videos"],
+                    ["name": "Photo Albums", "path": "/Photos Library/Albums"],
+                    ["name": "All Photos & Videos", "path": "/Photos Library"],
                     ["name": "Files Documents", "path": docs]
                 ]
-            ])
+            ], headOnly: headOnly)
+            return
+        }
 
-        case "/api/tree":
+        if route == "/api/tree" {
             let reqPath = qs["path"] ?? Self.documentsURL().path
             let sortBy = qs["sort"] ?? "size"
             if reqPath == "/Photos Library" {
-                sendJSON(conn: conn, status: 200, obj: ["path": "/Photos Library", "sizeBytes": 0, "children": []])
+                var children: [[String: Any]] = [[
+                    "name": "All Videos",
+                    "path": "/Photos Library/Videos",
+                    "sizeBytes": Int64(-1),
+                    "modifiedMs": Int64(0),
+                    "percentOfParent": 0.0,
+                    "fileCount": totalVideosCount,
+                    "mediaCount": totalVideosCount,
+                    "hasSubfolders": false
+                ]]
+                children.append(contentsOf: fetchAlbumFolders(sortBy: sortBy))
+                sendJSON(conn: conn, status: 200, obj: ["path": "/Photos Library", "sizeBytes": 0, "children": children], headOnly: headOnly)
+            } else if reqPath == "/Photos Library/Albums" {
+                let children = fetchAlbumFolders(sortBy: sortBy)
+                sendJSON(conn: conn, status: 200, obj: ["path": "/Photos Library/Albums", "sizeBytes": 0, "children": children], headOnly: headOnly)
+            } else if reqPath == "/Photos Library/Videos" || reqPath.hasPrefix("/Photos Library/Album/") {
+                sendJSON(conn: conn, status: 200, obj: ["path": reqPath, "sizeBytes": 0, "children": []], headOnly: headOnly)
             } else {
-                handleTreeDocuments(conn: conn, path: reqPath, sortBy: sortBy)
+                handleTreeDocuments(conn: conn, path: reqPath, sortBy: sortBy, headOnly: headOnly)
             }
+            return
+        }
 
-        case "/api/list":
-            let reqPath = qs["path"] ?? "/Photos Library"
+        if route == "/api/list" {
+            let reqPath = qs["path"] ?? "/Photos Library/Videos"
             let sortBy = qs["sort"] ?? "size"
             let order = qs["order"] ?? "desc"
             let filter = qs["filter"] ?? "all"
             let query = (qs["q"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if reqPath == "/Photos Library" {
-                listPhotosLibrary(conn: conn, sortBy: sortBy, order: order, filter: filter, query: query)
+            if reqPath == "/Photos Library" || reqPath == "/Photos Library/Videos" || reqPath == "/Photos Library/Albums" || reqPath.hasPrefix("/Photos Library/Album/") {
+                listPhotosPath(conn: conn, reqPath: reqPath, sortBy: sortBy, order: order, filter: filter, query: query, headOnly: headOnly)
             } else {
-                listDocumentsFolder(conn: conn, path: reqPath, sortBy: sortBy, order: order, filter: filter, query: query)
+                listDocumentsFolder(conn: conn, path: reqPath, sortBy: sortBy, order: order, filter: filter, query: query, headOnly: headOnly)
             }
+            return
+        }
 
-        case "/api/image", "/api/video/thumbnail":
+        if route == "/api/image" || route == "/api/video/thumbnail" {
             let assetId = qs["path"] ?? ""
             if assetId.hasPrefix("ph://") {
-                servePhotoAssetThumbnail(conn: conn, localIdentifier: String(assetId.dropFirst(5)), width: Int(qs["w"] ?? "480") ?? 480)
+                servePhotoAssetThumbnail(conn: conn, localIdentifier: String(assetId.dropFirst(5)), width: Int(qs["w"] ?? "480") ?? 480, headOnly: headOnly)
             } else if let safeURL = resolveSafeDocumentURL(assetId) {
-                serveLocalFile(conn: conn, url: safeURL, rangeHeader: headers["range"])
+                serveLocalFile(conn: conn, url: safeURL, rangeHeader: headers["range"], headOnly: headOnly)
             } else {
-                sendJSON(conn: conn, status: 403, obj: ["error": "Invalid path"])
+                sendJSON(conn: conn, status: 403, obj: ["error": "Invalid path"], headOnly: headOnly)
             }
+            return
+        }
 
-        case "/api/stream":
+        if route == "/api/stream" || route.hasPrefix("/api/stream/") {
             let reqPath = qs["path"] ?? ""
             if reqPath.hasPrefix("ph://") {
-                servePhotoAssetOriginal(conn: conn, localIdentifier: String(reqPath.dropFirst(5)), rangeHeader: headers["range"])
+                servePhotoAssetOriginal(conn: conn, localIdentifier: String(reqPath.dropFirst(5)), rangeHeader: headers["range"], headOnly: headOnly)
             } else if let safeURL = resolveSafeDocumentURL(reqPath) {
-                serveLocalFile(conn: conn, url: safeURL, rangeHeader: headers["range"])
+                serveLocalFile(conn: conn, url: safeURL, rangeHeader: headers["range"], headOnly: headOnly)
             } else {
-                sendJSON(conn: conn, status: 403, obj: ["error": "Invalid path"])
+                sendJSON(conn: conn, status: 403, obj: ["error": "Invalid path"], headOnly: headOnly)
             }
+            return
+        }
 
-        case "/api/file/upload":
+        if route == "/api/file/upload" {
             let rawName = (qs["name"] ?? "upload.bin").replacingOccurrences(of: "/", with: "_")
             let dirParam = qs["dir"] ?? Self.documentsURL().path
-            if dirParam == "/Photos Library" {
+            if dirParam.hasPrefix("/Photos Library") {
                 saveUploadToPhotos(conn: conn, data: body, filename: rawName)
             } else {
                 let targetDir = resolveSafeDocumentURL(dirParam) ?? Self.documentsURL()
@@ -324,8 +455,10 @@ final class DeckVaultPeerServer: ObservableObject {
                     sendJSON(conn: conn, status: 500, obj: ["error": error.localizedDescription])
                 }
             }
+            return
+        }
 
-        case "/api/folder/create":
+        if route == "/api/folder/create" {
             let req = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
             let parentDir = (req["parentDir"] as? String) ?? Self.documentsURL().path
             let name = ((req["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -340,8 +473,10 @@ final class DeckVaultPeerServer: ObservableObject {
             } catch {
                 sendJSON(conn: conn, status: 500, obj: ["error": error.localizedDescription])
             }
+            return
+        }
 
-        case "/api/file/delete":
+        if route == "/api/file/delete" {
             let req = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
             let paths = (req["paths"] as? [String]) ?? []
             var deleted = 0
@@ -353,10 +488,10 @@ final class DeckVaultPeerServer: ObservableObject {
                 }
             }
             sendJSON(conn: conn, status: 200, obj: ["ok": true, "deletedCount": deleted])
-
-        default:
-            sendJSON(conn: conn, status: 404, obj: ["error": "Unsupported route"])
+            return
         }
+
+        sendJSON(conn: conn, status: 404, obj: ["error": "Unsupported route"], headOnly: headOnly)
     }
 
     private func resolveSafeDocumentURL(_ rawPath: String) -> URL? {
@@ -405,6 +540,7 @@ final class DeckVaultPeerServer: ObservableObject {
         }) { ok, err in
             try? FileManager.default.removeItem(at: temp)
             if ok {
+                self.refreshPhotosStats()
                 self.sendJSON(conn: conn, status: 200, obj: ["ok": true, "path": "/Photos Library", "name": filename, "sizeBytes": data.count])
             } else {
                 self.sendJSON(conn: conn, status: 500, obj: ["error": err?.localizedDescription ?? "Failed saving to Photos"])
@@ -446,7 +582,7 @@ final class DeckVaultPeerServer: ObservableObject {
         return (totalSize, filesCount, mediaCount, hasSub, latestModMs)
     }
 
-    private func handleTreeDocuments(conn: NWConnection, path: String, sortBy: String) {
+    private func handleTreeDocuments(conn: NWConnection, path: String, sortBy: String, headOnly: Bool) {
         let rootURL = resolveSafeDocumentURL(path) ?? Self.documentsURL()
         let contents = (try? FileManager.default.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         var rawChildren: [[String: Any]] = []
@@ -498,7 +634,7 @@ final class DeckVaultPeerServer: ObservableObject {
             "path": rootURL.path,
             "sizeBytes": totalSize,
             "children": children
-        ])
+        ], headOnly: headOnly)
     }
 
     private func matchesFilter(_ item: [String: Any], filter: String) -> Bool {
@@ -535,25 +671,142 @@ final class DeckVaultPeerServer: ObservableObject {
         }
     }
 
-    private func listPhotosLibrary(conn: NWConnection, sortBy: String, order: String, filter: String, query: String) {
+    private func preferredResource(for asset: PHAsset) -> PHAssetResource? {
+        let resources = PHAssetResource.assetResources(for: asset)
+        if asset.mediaType == .video {
+            return resources.first(where: { $0.type == .fullSizeVideo })
+                ?? resources.first(where: { $0.type == .video })
+                ?? resources.first(where: { $0.type == .pairedVideo })
+                ?? resources.first
+        }
+        if asset.mediaType == .image {
+            return resources.first(where: { $0.type == .fullSizePhoto })
+                ?? resources.first(where: { $0.type == .photo })
+                ?? resources.first
+        }
+        return resources.first
+    }
+
+    private func cachedAssetMeta(for asset: PHAsset) -> (name: String, ext: String, sizeBytes: Int64) {
+        let key = asset.localIdentifier
+        metaLock.lock()
+        let existing = assetMetaCache[key]
+        metaLock.unlock()
+        if let existing = existing {
+            return existing
+        }
+        let isVideo = asset.mediaType == .video
+        let resource = preferredResource(for: asset)
+        let rawName = resource?.originalFilename ?? "IMG_\(asset.localIdentifier.prefix(8)).\(isVideo ? "mov" : "jpg")"
+        let ext = (rawName as NSString).pathExtension.lowercased()
+        let size = (resource?.value(forKey: "fileSize") as? Int64) ?? 0
+        let val = (name: rawName, ext: ext, sizeBytes: size)
+        metaLock.lock()
+        assetMetaCache[key] = val
+        metaLock.unlock()
+        return val
+    }
+
+    private func encodeAlbumId(_ id: String) -> String {
+        Data(id.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private func decodeAlbumId(_ token: String) -> String? {
+        var b64 = token
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let rem = b64.count % 4
+        if rem > 0 {
+            b64 += String(repeating: "=", count: 4 - rem)
+        }
+        guard let data = Data(base64Encoded: b64) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func fetchAlbumFolders(sortBy: String) -> [[String: Any]] {
+        var seenIds = Set<String>()
+        var albums: [[String: Any]] = []
         let fetchOpts = PHFetchOptions()
         fetchOpts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        fetchOpts.fetchLimit = 300
-        let assets = PHAsset.fetchAssets(with: fetchOpts)
+
+        func collect(_ collections: PHFetchResult<PHAssetCollection>, isSmart: Bool) {
+            collections.enumerateObjects { col, _, _ in
+                if seenIds.contains(col.localIdentifier) { return }
+                if col.assetCollectionSubtype == .smartAlbumAllHidden || col.assetCollectionSubtype == .smartAlbumRecentlyDeleted {
+                    return
+                }
+                let assets = PHAsset.fetchAssets(in: col, options: fetchOpts)
+                let count = assets.count
+                guard count > 0 else { return }
+                seenIds.insert(col.localIdentifier)
+                let latestModMs = Int64(((assets.firstObject?.modificationDate ?? assets.firstObject?.creationDate)?.timeIntervalSince1970 ?? 0) * 1000)
+                let title = col.localizedTitle ?? "Album"
+                albums.append([
+                    "name": title,
+                    "path": "/Photos Library/Album/\(encodeAlbumId(col.localIdentifier))",
+                    "sizeBytes": Int64(-1),
+                    "modifiedMs": latestModMs,
+                    "percentOfParent": 0.0,
+                    "fileCount": count,
+                    "mediaCount": count,
+                    "hasSubfolders": false,
+                    "_isSmart": isSmart
+                ])
+            }
+        }
+
+        collect(PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .any, options: nil), isSmart: true)
+        collect(PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil), isSmart: false)
+
+        albums.sort { a, b in
+            let nA = (a["name"] as? String) ?? ""
+            let nB = (b["name"] as? String) ?? ""
+            if sortBy == "name" {
+                return nA.localizedCaseInsensitiveCompare(nB) == .orderedAscending
+            }
+            if sortBy == "date" {
+                let mA = (a["modifiedMs"] as? Int64) ?? 0
+                let mB = (b["modifiedMs"] as? Int64) ?? 0
+                if mA != mB { return mA > mB }
+                return nA.localizedCaseInsensitiveCompare(nB) == .orderedAscending
+            }
+            let cA = (a["fileCount"] as? Int) ?? 0
+            let cB = (b["fileCount"] as? Int) ?? 0
+            if cA != cB { return cA > cB }
+            return nA.localizedCaseInsensitiveCompare(nB) == .orderedAscending
+        }
+
+        return albums.map { item in
+            var copy = item
+            copy.removeValue(forKey: "_isSmart")
+            return copy
+        }
+    }
+
+    private func buildAssetEntries(_ assets: PHFetchResult<PHAsset>, filter: String, query: String) -> [[String: Any]] {
         var items: [[String: Any]] = []
+        items.reserveCapacity(min(assets.count, 4096))
         assets.enumerateObjects { asset, _, _ in
             let isVideo = asset.mediaType == .video
-            let resources = PHAssetResource.assetResources(for: asset)
-            let name = resources.first?.originalFilename ?? "IMG_\(asset.localIdentifier.prefix(8)).\(isVideo ? "mov" : "jpg")"
-            if !query.isEmpty && !name.lowercased().contains(query) { return }
-            let size = (resources.first?.value(forKey: "fileSize") as? Int64) ?? 0
+            let isImage = asset.mediaType == .image
+            if filter == "video" && !isVideo { return }
+            if filter == "image" && !isImage { return }
+            if filter == "audio" { return }
+
+            let meta = self.cachedAssetMeta(for: asset)
+            if !query.isEmpty && !meta.name.lowercased().contains(query) { return }
+
+            let modMs = Int64(((asset.modificationDate ?? asset.creationDate)?.timeIntervalSince1970 ?? 0) * 1000)
             let entry: [String: Any] = [
-                "name": name,
+                "name": meta.name,
                 "path": "ph://\(asset.localIdentifier)",
                 "mediaType": isVideo ? "video" : "image",
-                "extension": (name as NSString).pathExtension.lowercased(),
-                "sizeBytes": size,
-                "modifiedMs": Int64(((asset.modificationDate ?? asset.creationDate)?.timeIntervalSince1970 ?? 0) * 1000),
+                "extension": meta.ext,
+                "sizeBytes": meta.sizeBytes,
+                "modifiedMs": modMs,
                 "meta": isVideo ? [
                     "durationMs": Int64(asset.duration * 1000),
                     "width": asset.pixelWidth,
@@ -564,7 +817,116 @@ final class DeckVaultPeerServer: ObservableObject {
                 items.append(entry)
             }
         }
+        return items
+    }
+
+    private func listPhotosPath(conn: NWConnection, reqPath: String, sortBy: String, order: String, filter: String, query: String, headOnly: Bool) {
+        let fetchOpts = PHFetchOptions()
+        fetchOpts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+
+        if reqPath == "/Photos Library/Albums" {
+            var folders = fetchAlbumFolders(sortBy: sortBy)
+            if !query.isEmpty {
+                folders = folders.filter { (($0["name"] as? String) ?? "").lowercased().contains(query) }
+            }
+            sendJSON(conn: conn, status: 200, obj: [
+                "path": "/Photos Library/Albums",
+                "name": "Photo Albums",
+                "parentPath": "/Photos Library",
+                "totalSizeBytes": -1,
+                "fileCount": 0,
+                "mediaCount": 0,
+                "diskFreeBytes": Self.freeDiskBytes(),
+                "diskTotalBytes": Self.totalDiskBytes(),
+                "indexer": ["scanning": false, "indexedDirs": 0, "lastScanEpoch": 0],
+                "folders": folders,
+                "files": []
+            ], headOnly: headOnly)
+            return
+        }
+
+        if reqPath == "/Photos Library/Videos" {
+            let assets = PHAsset.fetchAssets(with: .video, options: fetchOpts)
+            var items = buildAssetEntries(assets, filter: filter == "all" ? "video" : filter, query: query)
+            items = sortFileList(items, sortBy: sortBy, order: order)
+            sendJSON(conn: conn, status: 200, obj: [
+                "path": "/Photos Library/Videos",
+                "name": "All Videos",
+                "parentPath": "/Photos Library",
+                "totalSizeBytes": -1,
+                "fileCount": items.count,
+                "mediaCount": items.count,
+                "diskFreeBytes": Self.freeDiskBytes(),
+                "diskTotalBytes": Self.totalDiskBytes(),
+                "indexer": ["scanning": false, "indexedDirs": 0, "lastScanEpoch": 0],
+                "folders": [],
+                "files": items
+            ], headOnly: headOnly)
+            return
+        }
+
+        if reqPath.hasPrefix("/Photos Library/Album/") {
+            let token = String(reqPath.dropFirst("/Photos Library/Album/".count))
+            guard let colId = decodeAlbumId(token),
+                  let col = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [colId], options: nil).firstObject else {
+                sendJSON(conn: conn, status: 404, obj: ["error": "Album not found"], headOnly: headOnly)
+                return
+            }
+            let assets = PHAsset.fetchAssets(in: col, options: fetchOpts)
+            var items = buildAssetEntries(assets, filter: filter, query: query)
+            items = sortFileList(items, sortBy: sortBy, order: order)
+            sendJSON(conn: conn, status: 200, obj: [
+                "path": reqPath,
+                "name": col.localizedTitle ?? "Album",
+                "parentPath": "/Photos Library/Albums",
+                "totalSizeBytes": -1,
+                "fileCount": items.count,
+                "mediaCount": items.count,
+                "diskFreeBytes": Self.freeDiskBytes(),
+                "diskTotalBytes": Self.totalDiskBytes(),
+                "indexer": ["scanning": false, "indexedDirs": 0, "lastScanEpoch": 0],
+                "folders": [],
+                "files": items
+            ], headOnly: headOnly)
+            return
+        }
+
+        // "/Photos Library" — return ALL assets (no 300-item cap) plus quick album folders
+        let assets: PHFetchResult<PHAsset>
+        if filter == "video" {
+            assets = PHAsset.fetchAssets(with: .video, options: fetchOpts)
+        } else if filter == "image" {
+            assets = PHAsset.fetchAssets(with: .image, options: fetchOpts)
+        } else {
+            assets = PHAsset.fetchAssets(with: fetchOpts)
+        }
+        var items = buildAssetEntries(assets, filter: filter, query: query)
         items = sortFileList(items, sortBy: sortBy, order: order)
+
+        var folders: [[String: Any]] = []
+        if query.isEmpty {
+            folders.append([
+                "name": "All Videos",
+                "path": "/Photos Library/Videos",
+                "sizeBytes": Int64(-1),
+                "modifiedMs": Int64(0),
+                "percentOfParent": 0.0,
+                "fileCount": totalVideosCount,
+                "mediaCount": totalVideosCount,
+                "hasSubfolders": false
+            ])
+            folders.append([
+                "name": "Photo Albums",
+                "path": "/Photos Library/Albums",
+                "sizeBytes": Int64(-1),
+                "modifiedMs": Int64(0),
+                "percentOfParent": 0.0,
+                "fileCount": -1,
+                "mediaCount": -1,
+                "hasSubfolders": true
+            ])
+        }
+
         sendJSON(conn: conn, status: 200, obj: [
             "path": "/Photos Library",
             "name": "Photos Library",
@@ -575,12 +937,12 @@ final class DeckVaultPeerServer: ObservableObject {
             "diskFreeBytes": Self.freeDiskBytes(),
             "diskTotalBytes": Self.totalDiskBytes(),
             "indexer": ["scanning": false, "indexedDirs": 0, "lastScanEpoch": 0],
-            "folders": [],
+            "folders": folders,
             "files": items
-        ])
+        ], headOnly: headOnly)
     }
 
-    private func listDocumentsFolder(conn: NWConnection, path: String, sortBy: String, order: String, filter: String, query: String) {
+    private func listDocumentsFolder(conn: NWConnection, path: String, sortBy: String, order: String, filter: String, query: String, headOnly: Bool) {
         let url = resolveSafeDocumentURL(path) ?? Self.documentsURL()
         let contents = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])) ?? []
         var folders: [[String: Any]] = []
@@ -658,96 +1020,273 @@ final class DeckVaultPeerServer: ObservableObject {
             "indexer": ["scanning": false, "indexedDirs": 0, "lastScanEpoch": 0],
             "folders": folders,
             "files": files
-        ])
+        ], headOnly: headOnly)
     }
 
-    private func servePhotoAssetThumbnail(conn: NWConnection, localIdentifier: String, width: Int) {
+    private func servePhotoAssetThumbnail(conn: NWConnection, localIdentifier: String, width: Int, headOnly: Bool) {
         let fetch = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
-        guard let asset = fetch.firstObject else { sendJSON(conn: conn, status: 404, obj: ["error": "Not found"]); return }
+        guard let asset = fetch.firstObject else { sendJSON(conn: conn, status: 404, obj: ["error": "Not found"], headOnly: headOnly); return }
         let opts = PHImageRequestOptions()
         opts.isSynchronous = false
         opts.isNetworkAccessAllowed = true
         opts.deliveryMode = .highQualityFormat
         PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: width, height: width), contentMode: .aspectFit, options: opts) { image, _ in
             guard let jpg = image?.jpegData(compressionQuality: 0.85) else {
-                self.sendJSON(conn: conn, status: 404, obj: ["error": "Thumbnail unavailable"])
+                self.sendJSON(conn: conn, status: 404, obj: ["error": "Thumbnail unavailable"], headOnly: headOnly)
                 return
             }
-            self.sendData(conn: conn, status: 200, contentType: "image/jpeg", data: jpg)
+            self.sendData(conn: conn, status: 200, contentType: "image/jpeg", data: jpg, headOnly: headOnly)
         }
     }
 
-    private func servePhotoAssetOriginal(conn: NWConnection, localIdentifier: String, rangeHeader: String?) {
+    private func photoExportCacheDir() -> URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let dir = caches.appendingPathComponent("dv_photo_cache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func pruneExportCache(preserving keepURL: URL) {
+        let dir = photoExportCacheDir()
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        var entries: [(url: URL, size: Int64, mod: Date)] = []
+        var total: Int64 = 0
+        for u in urls {
+            let vals = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            let sz = Int64(vals?.fileSize ?? 0)
+            let mod = vals?.contentModificationDate ?? Date.distantPast
+            total += sz
+            entries.append((u, sz, mod))
+        }
+        guard total > Self.maxExportCacheBytes else { return }
+        entries.sort { $0.mod < $1.mod }
+        for e in entries {
+            if total <= Self.maxExportCacheBytes { break }
+            if e.url.standardizedFileURL == keepURL.standardizedFileURL { continue }
+            if (try? FileManager.default.removeItem(at: e.url)) != nil {
+                total -= e.size
+            }
+        }
+    }
+
+    private func servePhotoAssetOriginal(conn: NWConnection, localIdentifier: String, rangeHeader: String?, headOnly: Bool) {
         let fetch = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
-        guard let asset = fetch.firstObject, let resource = PHAssetResource.assetResources(for: asset).first else {
-            sendJSON(conn: conn, status: 404, obj: ["error": "Not found"])
+        guard let asset = fetch.firstObject, let resource = preferredResource(for: asset) else {
+            sendJSON(conn: conn, status: 404, obj: ["error": "Not found"], headOnly: headOnly)
             return
         }
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("dv_ph_\(UUID().uuidString)_\(resource.originalFilename)")
-        let opts = PHAssetResourceRequestOptions()
-        opts.isNetworkAccessAllowed = true
-        PHAssetResourceManager.default().writeData(for: resource, toFile: temp, options: opts) { err in
-            if let err = err {
-                self.sendJSON(conn: conn, status: 500, obj: ["error": err.localizedDescription])
+
+        let safeKey = localIdentifier.replacingOccurrences(of: "/", with: "_")
+        let ext = (resource.originalFilename as NSString).pathExtension
+        let cacheName = ext.isEmpty ? safeKey : "\(safeKey).\(ext)"
+        let cacheURL = photoExportCacheDir().appendingPathComponent(cacheName)
+
+        exportQueue.async {
+            if FileManager.default.fileExists(atPath: cacheURL.path),
+               let attrs = try? FileManager.default.attributesOfItem(atPath: cacheURL.path),
+               let sz = (attrs[.size] as? NSNumber)?.int64Value,
+               sz > 0 {
+                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: cacheURL.path)
+                self.serveLocalFile(conn: conn, url: cacheURL, rangeHeader: rangeHeader, headOnly: headOnly)
                 return
             }
-            self.serveLocalFile(conn: conn, url: temp, rangeHeader: rangeHeader, deleteAfterSend: true)
+
+            let completion: (Result<URL, Error>) -> Void = { result in
+                switch result {
+                case .success(let exportedURL):
+                    self.serveLocalFile(conn: conn, url: exportedURL, rangeHeader: rangeHeader, headOnly: headOnly)
+                case .failure(let err):
+                    self.sendJSON(conn: conn, status: 500, obj: ["error": err.localizedDescription], headOnly: headOnly)
+                }
+            }
+
+            if self.inFlightExports[cacheName] != nil {
+                self.inFlightExports[cacheName]?.append(completion)
+                return
+            }
+            self.inFlightExports[cacheName] = [completion]
+
+            let finishExport: (Result<URL, Error>) -> Void = { result in
+                self.exportQueue.async {
+                    let callbacks = self.inFlightExports.removeValue(forKey: cacheName) ?? []
+                    if case .success(let url) = result {
+                        self.pruneExportCache(preserving: url)
+                    }
+                    for cb in callbacks {
+                        cb(result)
+                    }
+                }
+            }
+
+            let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("dv_exp_\(UUID().uuidString)_\(resource.originalFilename)")
+            let opts = PHAssetResourceRequestOptions()
+            opts.isNetworkAccessAllowed = true
+            PHAssetResourceManager.default().writeData(for: resource, toFile: tmpURL, options: opts) { err in
+                if let err = err {
+                    try? FileManager.default.removeItem(at: tmpURL)
+                    if asset.mediaType == .video {
+                        let vOpts = PHVideoRequestOptions()
+                        vOpts.isNetworkAccessAllowed = true
+                        vOpts.deliveryMode = .highQualityFormat
+                        PHImageManager.default().requestAVAsset(forVideo: asset, options: vOpts) { avAsset, _, _ in
+                            if let urlAsset = avAsset as? AVURLAsset {
+                                do {
+                                    try? FileManager.default.removeItem(at: cacheURL)
+                                    try FileManager.default.copyItem(at: urlAsset.url, to: cacheURL)
+                                    finishExport(.success(cacheURL))
+                                } catch {
+                                    finishExport(.failure(error))
+                                }
+                            } else {
+                                finishExport(.failure(err))
+                            }
+                        }
+                    } else {
+                        finishExport(.failure(err))
+                    }
+                    return
+                }
+                do {
+                    try? FileManager.default.removeItem(at: cacheURL)
+                    try FileManager.default.moveItem(at: tmpURL, to: cacheURL)
+                    finishExport(.success(cacheURL))
+                } catch {
+                    try? FileManager.default.removeItem(at: tmpURL)
+                    finishExport(.failure(error))
+                }
+            }
         }
     }
 
-    private func serveLocalFile(conn: NWConnection, url: URL, rangeHeader: String?, deleteAfterSend: Bool = false) {
+    static func mimeType(forFilename name: String) -> String {
+        let ext = (name as NSString).pathExtension.lowercased()
+        switch ext {
+        case "mp4": return "video/mp4"
+        case "m4v": return "video/x-m4v"
+        case "mov": return "video/quicktime"
+        case "mkv": return "video/x-matroska"
+        case "webm": return "video/webm"
+        case "avi": return "video/x-msvideo"
+        case "ts", "m2ts", "mts": return "video/mp2t"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "png": return "image/png"
+        case "heic": return "image/heic"
+        case "heif": return "image/heif"
+        case "webp": return "image/webp"
+        case "gif": return "image/gif"
+        case "mp3": return "audio/mpeg"
+        case "m4a": return "audio/mp4"
+        case "aac": return "audio/aac"
+        case "wav": return "audio/wav"
+        case "flac": return "audio/flac"
+        case "ogg": return "audio/ogg"
+        case "pdf": return "application/pdf"
+        default: return "application/octet-stream"
+        }
+    }
+
+    private func serveLocalFile(conn: NWConnection, url: URL, rangeHeader: String?, headOnly: Bool = false) {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let total = (attrs[.size] as? NSNumber)?.int64Value,
               let fh = try? FileHandle(forReadingFrom: url) else {
-            if deleteAfterSend { try? FileManager.default.removeItem(at: url) }
-            sendJSON(conn: conn, status: 404, obj: ["error": "File not found"])
+            sendJSON(conn: conn, status: 404, obj: ["error": "File not found"], headOnly: headOnly)
             return
         }
-        defer { try? fh.close() }
 
+        let contentType = Self.mimeType(forFilename: url.lastPathComponent)
+        var start: Int64 = 0
+        var end: Int64 = max(0, total - 1)
+        var isPartial = false
         let maxOpenChunk: Int64 = 4 * 1024 * 1024
+
         if let rangeHeader = rangeHeader, rangeHeader.hasPrefix("bytes="), total > 0 {
-            let spec = rangeHeader.dropFirst(6).split(separator: "-").map(String.init)
-            let start = max(Int64(0), Int64(spec.first ?? "0") ?? 0)
-            var end: Int64
-            if spec.count > 1, !spec[1].isEmpty, let explicitEnd = Int64(spec[1]) {
-                end = min(total - 1, explicitEnd)
-            } else {
-                end = total > 8 * 1024 * 1024 ? min(total - 1, start + maxOpenChunk - 1) : (total - 1)
+            let spec = rangeHeader.dropFirst(6).split(separator: ",", maxSplits: 1).first.map(String.init) ?? ""
+            let parts = spec.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+            if parts.count == 2 {
+                if !parts[0].isEmpty, let s = Int64(parts[0]) {
+                    start = max(0, min(s, total - 1))
+                    if !parts[1].isEmpty, let e = Int64(parts[1]) {
+                        end = max(start, min(e, total - 1))
+                    } else if (contentType.hasPrefix("video/") || contentType.hasPrefix("audio/")) && total > 8 * 1024 * 1024 {
+                        end = min(total - 1, start + maxOpenChunk - 1)
+                    } else {
+                        end = total - 1
+                    }
+                    isPartial = true
+                } else if !parts[1].isEmpty, let suffix = Int64(parts[1]) {
+                    start = max(0, total - suffix)
+                    end = total - 1
+                    isPartial = true
+                }
             }
-            let length = max(0, Int(end - start + 1))
-            try? fh.seek(toOffset: UInt64(start))
-            let slice = (try? fh.read(upToCount: length)) ?? Data()
-            let hdr = "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Range: bytes \(start)-\(end)/\(total)\r\nContent-Length: \(slice.count)\r\n\r\n"
-            var full = Data(hdr.utf8)
-            full.append(slice)
-            conn.send(content: full, completion: .contentProcessed { _ in
-                if deleteAfterSend { try? FileManager.default.removeItem(at: url) }
-                conn.cancel()
-            })
-        } else {
-            let readLen = Int(min(total, 64 * 1024 * 1024))
-            let data = (try? fh.read(upToCount: readLen)) ?? Data()
-            let header = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: \(data.count)\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\n\r\n"
-            var full = Data(header.utf8)
-            full.append(data)
-            conn.send(content: full, completion: .contentProcessed { _ in
-                if deleteAfterSend { try? FileManager.default.removeItem(at: url) }
-                conn.cancel()
-            })
         }
+
+        let length: Int64 = total > 0 ? max(0, end - start + 1) : 0
+        let header: String
+        if isPartial {
+            header = "HTTP/1.1 206 Partial Content\r\nContent-Type: \(contentType)\r\nAccept-Ranges: bytes\r\nContent-Range: bytes \(start)-\(end)/\(total)\r\nContent-Length: \(length)\r\nConnection: close\r\n\r\n"
+        } else {
+            header = "HTTP/1.1 200 OK\r\nContent-Type: \(contentType)\r\nAccept-Ranges: bytes\r\nContent-Length: \(length)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        }
+
+        if headOnly || length == 0 {
+            try? fh.close()
+            conn.send(content: Data(header.utf8), completion: .contentProcessed { _ in conn.cancel() })
+            return
+        }
+
+        try? fh.seek(toOffset: UInt64(start))
+        conn.send(content: Data(header.utf8), completion: .contentProcessed { err in
+            if err != nil {
+                try? fh.close()
+                conn.cancel()
+                return
+            }
+            self.streamFileChunk(conn: conn, fh: fh, remaining: length)
+        })
     }
 
-    private func sendJSON(conn: NWConnection, status: Int, obj: Any) {
+    private func streamFileChunk(conn: NWConnection, fh: FileHandle, remaining: Int64) {
+        if remaining <= 0 {
+            try? fh.close()
+            conn.cancel()
+            return
+        }
+        let chunkLimit = Int(min(Int64(256 * 1024), remaining))
+        let data = (try? fh.read(upToCount: chunkLimit)) ?? Data()
+        if data.isEmpty {
+            try? fh.close()
+            conn.cancel()
+            return
+        }
+        let nextRemaining = remaining - Int64(data.count)
+        conn.send(content: data, completion: .contentProcessed { err in
+            if err != nil || nextRemaining <= 0 {
+                try? fh.close()
+                conn.cancel()
+            } else {
+                self.streamFileChunk(conn: conn, fh: fh, remaining: nextRemaining)
+            }
+        })
+    }
+
+    private func sendJSON(conn: NWConnection, status: Int, obj: Any, headOnly: Bool = false) {
         let data = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8)
-        sendData(conn: conn, status: status, contentType: "application/json; charset=utf-8", data: data)
+        sendData(conn: conn, status: status, contentType: "application/json; charset=utf-8", data: data, headOnly: headOnly)
     }
 
-    private func sendData(conn: NWConnection, status: Int, contentType: String, data: Data) {
+    private func sendData(conn: NWConnection, status: Int, contentType: String, data: Data, headOnly: Bool = false) {
         let reason = status == 200 ? "OK" : (status == 401 ? "Unauthorized" : "Error")
-        let header = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(contentType)\r\nContent-Length: \(data.count)\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\n\r\n"
+        let header = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(contentType)\r\nContent-Length: \(data.count)\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         var full = Data(header.utf8)
-        full.append(data)
+        if !headOnly {
+            full.append(data)
+        }
         conn.send(content: full, completion: .contentProcessed { _ in conn.cancel() })
     }
 
