@@ -28,6 +28,9 @@ final class DeckVaultClientStore: ObservableObject {
     @Published var toastMessage: String = ""
     @Published var allSnapshots: [DriveSnapshotIOS] = []
 
+    @Published var isSelectMode = false
+    @Published var selectedPaths: Set<String> = []
+
     private let hostsKey = "dv_saved_hosts_v1"
     private let treeSortKey = "dv_ios_tree_sort"
     private var browseGen: Int = 0
@@ -152,14 +155,15 @@ final class DeckVaultClientStore: ObservableObject {
                 guard let hid = item["hostId"] as? String, !hid.isEmpty,
                       let ip = item["ip"] as? String, !ip.isEmpty,
                       let token = item["token"] as? String, !token.isEmpty else { continue }
+                let osStr = (item["os"] as? String) ?? "Device"
                 let synced = SavedHostIOS(
                     hostId: hid,
                     name: (item["label"] as? String) ?? (item["name"] as? String) ?? ip,
                     ip: ip,
                     port: (item["port"] as? Int) ?? 48720,
                     token: token,
-                    os: (item["os"] as? String) ?? "Device",
-                    ffmpeg: false
+                    os: osStr,
+                    ffmpeg: osStr.lowercased() == "windows"
                 )
                 savedHosts.removeAll { $0.hostId == hid }
                 savedHosts.append(synced)
@@ -202,7 +206,32 @@ final class DeckVaultClientStore: ObservableObject {
         files = []
         currentPath = ""
         parentPath = ""
+        isSelectMode = false
+        selectedPaths = []
         Task { await loadRoots(for: host) }
+    }
+
+    func toggleSelectMode() {
+        isSelectMode.toggle()
+        if !isSelectMode {
+            selectedPaths.removeAll()
+        }
+    }
+
+    func toggleSelection(_ path: String) {
+        if selectedPaths.contains(path) {
+            selectedPaths.remove(path)
+        } else {
+            selectedPaths.insert(path)
+        }
+    }
+
+    func selectAllFiles() {
+        selectedPaths = Set(files.map { $0.path })
+    }
+
+    func clearSelection() {
+        selectedPaths.removeAll()
     }
 
     private func authedRequest(host: SavedHostIOS, route: String, query: [URLQueryItem] = [], method: String = "GET", timeout: TimeInterval = 15) -> URLRequest? {
@@ -297,6 +326,7 @@ final class DeckVaultClientStore: ObservableObject {
             self.parentPath = list.parentPath
             self.listFolders = list.folders
             self.files = list.files
+            self.selectedPaths = self.selectedPaths.intersection(Set(list.files.map { $0.path }))
             self.isLoading = false
         } catch {
             if myGen == browseGen {
@@ -363,12 +393,184 @@ final class DeckVaultClientStore: ObservableObject {
     }
 
     func deleteItem(path: String, permanent: Bool) async {
-        guard let host = activeHost,
+        await deleteItems(paths: [path], permanent: permanent)
+    }
+
+    func deleteItems(paths: [String], permanent: Bool) async {
+        guard !paths.isEmpty, let host = activeHost,
               var req = authedRequest(host: host, route: "/api/file/delete", method: "POST") else { return }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["paths": [path], "permanent": permanent])
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["paths": paths, "recycle": !permanent])
         _ = try? await URLSession.shared.data(for: req)
-        await loadFolder(path: currentPath)
+        selectedPaths.subtract(paths)
+        if selectedPaths.isEmpty { isSelectMode = false }
+        showToast(permanent ? "Deleted \(paths.count) item(s)" : "Moved \(paths.count) item(s) to Recycle Bin")
+        if !currentPath.isEmpty {
+            await loadFolder(path: currentPath)
+        }
+    }
+
+    func deleteSelected(permanent: Bool) async {
+        let targets = Array(selectedPaths)
+        await deleteItems(paths: targets, permanent: permanent)
+    }
+
+    func saveSelectedToPhotos() async {
+        let chosen = files.filter { selectedPaths.contains($0.path) && ($0.mediaType == "image" || $0.mediaType == "video") }
+        guard !chosen.isEmpty else {
+            showToast("Select photos or videos to save")
+            return
+        }
+        var savedCount = 0
+        for (idx, file) in chosen.enumerated() {
+            uploadProgressText = "Saving \(idx + 1)/\(chosen.count)..."
+            if let localURL = await downloadToTemp(file: file) {
+                let isVideo = file.mediaType == "video"
+                do {
+                    try await PHPhotoLibrary.shared().performChanges {
+                        if isVideo {
+                            PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: localURL)
+                        } else {
+                            PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: localURL)
+                        }
+                    }
+                    savedCount += 1
+                } catch {}
+                try? FileManager.default.removeItem(at: localURL)
+            }
+        }
+        uploadProgressText = ""
+        clearSelection()
+        isSelectMode = false
+        showToast("Saved \(savedCount) item(s) to iPhone Photos")
+    }
+
+    func transferFiles(paths: [String], toHost: SavedHostIOS, destinationDir: String, move: Bool) async {
+        guard !paths.isEmpty, let srcHost = activeHost else { return }
+        if toHost.hostId == srcHost.hostId {
+            guard var req = authedRequest(host: srcHost, route: "/api/file/transfer", method: "POST", timeout: 120) else { return }
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: [
+                "paths": paths,
+                "destinationDir": destinationDir,
+                "mode": move ? "move" : "copy",
+                "conflict": "rename"
+            ])
+            uploadProgressText = "\(move ? "Moving" : "Copying") \(paths.count) item(s)..."
+            do {
+                let (_, resp) = try await URLSession.shared.data(for: req)
+                uploadProgressText = ""
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 500
+                if code == 200 {
+                    clearSelection()
+                    isSelectMode = false
+                    showToast("\(move ? "Moved" : "Copied") \(paths.count) item(s)")
+                    await loadFolder(path: currentPath)
+                } else {
+                    showToast("Transfer failed (HTTP \(code))")
+                }
+            } catch {
+                uploadProgressText = ""
+                showToast("Transfer failed: \(error.localizedDescription)")
+            }
+            return
+        }
+
+        var okPaths: [String] = []
+        for (idx, p) in paths.enumerated() {
+            let fname = files.first(where: { $0.path == p })?.name ?? URL(fileURLWithPath: p).lastPathComponent
+            uploadProgressText = "\(move ? "Moving" : "Copying") \(idx + 1)/\(paths.count): \(fname)"
+            guard let dlReq = authedRequest(host: srcHost, route: "/api/stream", query: [URLQueryItem(name: "path", value: p)], timeout: 300) else { continue }
+            do {
+                let (tmpURL, _) = try await URLSession.shared.download(for: dlReq)
+                defer { try? FileManager.default.removeItem(at: tmpURL) }
+                guard var upReq = authedRequest(
+                    host: toHost,
+                    route: "/api/file/upload",
+                    query: [
+                        URLQueryItem(name: "dir", value: destinationDir),
+                        URLQueryItem(name: "name", value: fname),
+                        URLQueryItem(name: "conflict", value: "rename")
+                    ],
+                    method: "POST",
+                    timeout: 600
+                ) else { continue }
+                upReq.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                let (_, upResp) = try await URLSession.shared.upload(for: upReq, fromFile: tmpURL)
+                if (upResp as? HTTPURLResponse)?.statusCode == 200 {
+                    okPaths.append(p)
+                }
+            } catch {}
+        }
+        if move && !okPaths.isEmpty {
+            if var delReq = authedRequest(host: srcHost, route: "/api/file/delete", method: "POST") {
+                delReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                delReq.httpBody = try? JSONSerialization.data(withJSONObject: ["paths": okPaths, "recycle": false])
+                _ = try? await URLSession.shared.data(for: delReq)
+            }
+        }
+        uploadProgressText = ""
+        clearSelection()
+        isSelectMode = false
+        showToast("\(move ? "Moved" : "Copied") \(okPaths.count)/\(paths.count) item(s) to \(toHost.name)")
+        if !currentPath.isEmpty {
+            await loadFolder(path: currentPath)
+        }
+    }
+
+    func fetchRootsAndFolders(host: SavedHostIOS, path: String?) async -> (drives: [DriveInfoIOS], quickFolders: [QuickFolderIOS], folders: [FolderItemIOS], currentPath: String, parentPath: String) {
+        var drivesOut: [DriveInfoIOS] = []
+        var qfOut: [QuickFolderIOS] = []
+        if let rReq = authedRequest(host: host, route: "/api/roots", timeout: 8),
+           let (rData, _) = try? await URLSession.shared.data(for: rReq),
+           let roots = try? JSONDecoder().decode(RootsResponseIOS.self, from: rData) {
+            drivesOut = roots.drives
+            qfOut = roots.quickFolders
+        }
+        let targetPath = path ?? qfOut.first?.path ?? drivesOut.first?.path ?? ""
+        guard !targetPath.isEmpty,
+              let lReq = authedRequest(
+                host: host,
+                route: "/api/list",
+                query: [
+                    URLQueryItem(name: "path", value: targetPath),
+                    URLQueryItem(name: "sort", value: "name"),
+                    URLQueryItem(name: "order", value: "asc"),
+                    URLQueryItem(name: "filter", value: "all")
+                ],
+                timeout: 10
+              ),
+              let (lData, _) = try? await URLSession.shared.data(for: lReq),
+              let list = try? JSONDecoder().decode(ListResponseIOS.self, from: lData) else {
+            return (drivesOut, qfOut, [], targetPath, "")
+        }
+        return (drivesOut, qfOut, list.folders, list.path.isEmpty ? targetPath : list.path, list.parentPath)
+    }
+
+    func registerThisIPhoneOnHost(_ host: SavedHostIOS, iphoneIP: String, iphonePin: String) async {
+        guard !iphoneIP.isEmpty,
+              var req = authedRequest(host: host, route: "/api/fleet/pair", method: "POST", timeout: 8) else {
+            showToast("iPhone Wi-Fi IP unavailable")
+            return
+        }
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "ip": iphoneIP,
+            "port": 48720,
+            "pin": iphonePin,
+            "label": UIDevice.current.name
+        ])
+        do {
+            let (_, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 500
+            if code == 200 {
+                showToast("Added this iPhone to \(host.name)")
+            } else {
+                showToast("Could not add iPhone to \(host.name) (HTTP \(code))")
+            }
+        } catch {
+            showToast("Failed: \(error.localizedDescription)")
+        }
     }
 
     func uploadFileURL(_ fileURL: URL, filename: String) async {
@@ -436,6 +638,21 @@ final class DeckVaultClientStore: ObservableObject {
         comps.path = route
         comps.queryItems = [
             URLQueryItem(name: "path", value: file.path),
+            URLQueryItem(name: "token", value: host.token)
+        ]
+        return comps.url
+    }
+
+    func playableFallbackURL(for file: FileItemIOS) -> URL? {
+        guard let host = activeHost, host.ffmpeg, file.mediaType == "video" else { return nil }
+        var comps = URLComponents()
+        comps.scheme = "http"
+        comps.host = host.ip
+        comps.port = host.port
+        comps.path = "/api/stream/playable"
+        comps.queryItems = [
+            URLQueryItem(name: "path", value: file.path),
+            URLQueryItem(name: "forceTranscode", value: "1"),
             URLQueryItem(name: "token", value: host.token)
         ]
         return comps.url

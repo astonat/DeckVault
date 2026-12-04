@@ -1,3 +1,4 @@
+import AVFoundation
 import AVKit
 import PhotosUI
 import SwiftUI
@@ -24,7 +25,7 @@ struct DeckVaultRootView: View {
                 AllDrivesTabView(store: store)
                     .tabItem { Label("All Drives", systemImage: "internaldrive.fill") }
 
-                ShareTabView(peerServer: peerServer)
+                ShareTabView(peerServer: peerServer, store: store)
                     .tabItem { Label("Share", systemImage: "antenna.radiowaves.left.and.right") }
             }
             .tint(OledTheme.primary)
@@ -63,6 +64,7 @@ private struct BrowseTabView: View {
     @State private var activeVideoItem: VideoPlayerItem?
     @State private var activeImageItem: FileItemIOS?
     @State private var shareURLItem: ShareURLItem?
+    @State private var showTransferSheet = false
 
     private let gridColumns = [GridItem(.adaptive(minimum: 155), spacing: 10)]
 
@@ -75,6 +77,9 @@ private struct BrowseTabView: View {
                     controlsBar
                 }
                 mainContent
+                if store.isSelectMode && !store.selectedPaths.isEmpty {
+                    selectionActionBar
+                }
             }
             .background(OledTheme.bg)
             .navigationBarHidden(true)
@@ -84,6 +89,9 @@ private struct BrowseTabView: View {
         }
         .sheet(isPresented: $showFoldersSheet) {
             FoldersDrawerSheet(store: store)
+        }
+        .sheet(isPresented: $showTransferSheet) {
+            TransferDestinationSheet(store: store)
         }
         .photosPicker(isPresented: $showPhotosPicker, selection: $pickerItems, matching: .any(of: [.images, .videos]))
         .onChange(of: pickerItems) { items in
@@ -133,7 +141,13 @@ private struct BrowseTabView: View {
             Button("Cancel", role: .cancel) { renameTarget = nil }
         }
         .sheet(item: $activeVideoItem) { item in
-            VideoPlayerSheet(url: item.url, title: item.title)
+            VideoPlayerSheet(
+                file: item.file,
+                url: item.url,
+                fallbackURL: item.fallbackURL,
+                token: item.token,
+                store: store
+            )
         }
         .sheet(item: $activeImageItem) { file in
             ImageViewerSheet(store: store, file: file)
@@ -352,6 +366,17 @@ private struct BrowseTabView: View {
                         .background(OledTheme.surface, in: RoundedRectangle(cornerRadius: 10))
                         .foregroundStyle(.white)
                 }
+
+                Button {
+                    store.toggleSelectMode()
+                } label: {
+                    Text(store.isSelectMode ? "Done" : "Select")
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(store.isSelectMode ? OledTheme.primary : OledTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                        .foregroundStyle(.white)
+                }
             }
             .padding(.horizontal, 12)
 
@@ -462,11 +487,20 @@ private struct BrowseTabView: View {
     }
 
     private func openFile(_ file: FileItemIOS) {
+        if store.isSelectMode {
+            store.toggleSelection(file.path)
+            return
+        }
         if file.mediaType == "image" {
             activeImageItem = file
         } else if file.mediaType == "video" || file.mediaType == "audio" {
             if let url = store.streamURL(for: file) {
-                activeVideoItem = VideoPlayerItem(url: url, title: file.name)
+                activeVideoItem = VideoPlayerItem(
+                    file: file,
+                    url: url,
+                    fallbackURL: store.playableFallbackURL(for: file),
+                    token: store.activeHost?.token ?? ""
+                )
             }
         } else {
             Task {
@@ -477,12 +511,71 @@ private struct BrowseTabView: View {
         }
     }
 
+    private var selectionActionBar: some View {
+        HStack(spacing: 10) {
+            Text("\(store.selectedPaths.count) selected")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+
+            Button("All") {
+                store.selectAllFiles()
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(OledTheme.primary)
+
+            Spacer()
+
+            Button {
+                showTransferSheet = true
+            } label: {
+                Label("Move / Copy", systemImage: "folder.badge.plus")
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(OledTheme.primary, in: Capsule())
+                    .foregroundStyle(.white)
+            }
+
+            Button {
+                Task { await store.saveSelectedToPhotos() }
+            } label: {
+                Image(systemName: "square.and.arrow.down")
+                    .font(.caption.weight(.bold))
+                    .padding(8)
+                    .background(OledTheme.elevated, in: Circle())
+                    .foregroundStyle(.white)
+            }
+
+            Button {
+                Task { await store.deleteSelected(permanent: false) }
+            } label: {
+                Image(systemName: "trash")
+                    .font(.caption.weight(.bold))
+                    .padding(8)
+                    .background(Color.red.opacity(0.25), in: Circle())
+                    .foregroundStyle(.red)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(OledTheme.surface)
+        .overlay(Rectangle().frame(height: 1).foregroundStyle(OledTheme.border), alignment: .top)
+    }
+
     @ViewBuilder
     private func fileContextMenu(_ file: FileItemIOS) -> some View {
         Button {
             openFile(file)
         } label: {
             Label("Open", systemImage: "play.circle")
+        }
+        Button {
+            store.isSelectMode = true
+            store.selectedPaths = [file.path]
+            showTransferSheet = true
+        } label: {
+            Label("Move / Copy...", systemImage: "folder.badge.plus")
         }
         if file.mediaType == "image" || file.mediaType == "video" {
             Button {
@@ -514,7 +607,8 @@ private struct BrowseTabView: View {
     }
 
     private func fileGridCard(_ file: FileItemIOS) -> some View {
-        Button {
+        let isSel = store.selectedPaths.contains(file.path)
+        return Button {
             openFile(file)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
@@ -544,6 +638,20 @@ private struct BrowseTabView: View {
                             .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
                             .padding(5)
                     }
+
+                    if store.isSelectMode {
+                        VStack {
+                            HStack {
+                                Image(systemName: isSel ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(isSel ? OledTheme.primary : .white.opacity(0.8))
+                                    .background(Color.black.opacity(0.45), in: Circle())
+                                    .padding(6)
+                                Spacer()
+                            }
+                            Spacer()
+                        }
+                    }
                 }
                 .background(Color.black)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -564,16 +672,22 @@ private struct BrowseTabView: View {
             }
             .padding(8)
             .background(OledTheme.surface, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(OledTheme.border, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(isSel ? OledTheme.primary : OledTheme.border, lineWidth: isSel ? 2 : 1))
         }
         .contextMenu { fileContextMenu(file) }
     }
 
     private func fileListRow(_ file: FileItemIOS) -> some View {
-        Button {
+        let isSel = store.selectedPaths.contains(file.path)
+        return Button {
             openFile(file)
         } label: {
             HStack(spacing: 10) {
+                if store.isSelectMode {
+                    Image(systemName: isSel ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSel ? OledTheme.primary : .secondary)
+                }
                 if (file.mediaType == "video" || file.mediaType == "image"),
                    let thumbURL = store.thumbnailURL(for: file, width: 180) {
                     AuthedAsyncImage(url: thumbURL, token: store.activeHost?.token ?? "")
@@ -603,7 +717,7 @@ private struct BrowseTabView: View {
             }
             .padding(10)
             .background(OledTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(OledTheme.border, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(isSel ? OledTheme.primary : OledTheme.border, lineWidth: isSel ? 2 : 1))
         }
         .contextMenu { fileContextMenu(file) }
     }
@@ -833,16 +947,45 @@ private struct AllDrivesTabView: View {
 
 private struct ShareTabView: View {
     @ObservedObject var peerServer: DeckVaultPeerServer
+    @ObservedObject var store: DeckVaultClientStore
+    @AppStorage("dv_keep_awake") private var keepAwake = false
 
     var body: some View {
         NavigationStack {
             List {
-                Section("Share This iPhone With PC, Fold & Tab") {
+                Section {
                     LabeledContent("Status", value: peerServer.isRunning ? "Online (:48720)" : "Starting...")
                     LabeledContent("LAN IP", value: peerServer.ips.first ?? "Wi-Fi IP unavailable")
                     LabeledContent("6-Digit PIN", value: peerServer.pin)
                     Button("Generate New PIN") {
                         peerServer.rotatePin()
+                    }
+                    Toggle("Keep Screen Awake While Sharing", isOn: $keepAwake)
+                        .onChange(of: keepAwake) { val in
+                            UIApplication.shared.isIdleTimerDisabled = val
+                        }
+                } header: {
+                    Text("Share This iPhone With PC, Fold & Tab")
+                } footer: {
+                    Text("Your paired devices stay saved permanently. However, Apple pauses background servers when an iPhone app is minimized or locked—keep DeckVault open on screen when browsing your iPhone from your PC.")
+                }
+
+                let pcHosts = store.savedHosts.filter { $0.os.lowercased() == "windows" }
+                if !pcHosts.isEmpty {
+                    Section("One-Tap Add iPhone to PC") {
+                        ForEach(pcHosts) { host in
+                            Button {
+                                Task {
+                                    await store.registerThisIPhoneOnHost(
+                                        host,
+                                        iphoneIP: peerServer.ips.first ?? "",
+                                        iphonePin: peerServer.pin
+                                    )
+                                }
+                            } label: {
+                                Label("Add This iPhone to \(host.name)", systemImage: "desktopcomputer.and.arrow.down")
+                            }
+                        }
                     }
                 }
 
@@ -856,7 +999,130 @@ private struct ShareTabView: View {
                 }
             }
             .navigationTitle("iPhone Server")
+            .onAppear {
+                UIApplication.shared.isIdleTimerDisabled = keepAwake
+            }
         }
+    }
+}
+
+private struct TransferDestinationSheet: View {
+    @ObservedObject var store: DeckVaultClientStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var targetHost: SavedHostIOS?
+    @State private var drives: [DriveInfoIOS] = []
+    @State private var quickFolders: [QuickFolderIOS] = []
+    @State private var folders: [FolderItemIOS] = []
+    @State private var destPath: String = ""
+    @State private var parentPath: String = ""
+    @State private var moveMode = true
+    @State private var isLoading = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Destination Device") {
+                    Picker("Device", selection: Binding(
+                        get: { targetHost?.hostId ?? "" },
+                        set: { newId in
+                            if let found = store.savedHosts.first(where: { $0.hostId == newId }) {
+                                targetHost = found
+                                Task { await loadDest(host: found, path: nil) }
+                            }
+                        }
+                    )) {
+                        ForEach(store.savedHosts) { h in
+                            Text("\(h.name) (\(h.os))").tag(h.hostId)
+                        }
+                    }
+                    Picker("Action", selection: $moveMode) {
+                        Text("Move").tag(true)
+                        Text("Copy").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                if !drives.isEmpty || !quickFolders.isEmpty {
+                    Section("Drives & Quick Folders") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(drives) { dr in
+                                    Button(dr.name) {
+                                        if let h = targetHost { Task { await loadDest(host: h, path: dr.path) } }
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                                ForEach(quickFolders) { qf in
+                                    Button(qf.name) {
+                                        if let h = targetHost { Task { await loadDest(host: h, path: qf.path) } }
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("Folder: \(destPath.isEmpty ? "—" : destPath)") {
+                    if !parentPath.isEmpty {
+                        Button {
+                            if let h = targetHost { Task { await loadDest(host: h, path: parentPath) } }
+                        } label: {
+                            Label("↑ Above Folder", systemImage: "arrow.up")
+                        }
+                    }
+                    if isLoading {
+                        ProgressView()
+                    } else {
+                        ForEach(folders) { f in
+                            Button {
+                                if let h = targetHost { Task { await loadDest(host: h, path: f.path) } }
+                            } label: {
+                                Label(f.name, systemImage: "folder")
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("\(moveMode ? "Move" : "Copy") \(store.selectedPaths.count) File(s)")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(moveMode ? "Move Here" : "Copy Here") {
+                        guard let h = targetHost, !destPath.isEmpty else { return }
+                        let paths = Array(store.selectedPaths)
+                        let doMove = moveMode
+                        let dest = destPath
+                        dismiss()
+                        Task { await store.transferFiles(paths: paths, toHost: h, destinationDir: dest, move: doMove) }
+                    }
+                    .disabled(targetHost == nil || destPath.isEmpty)
+                    .fontWeight(.bold)
+                }
+            }
+            .onAppear {
+                let initial = store.activeHost ?? store.savedHosts.first
+                targetHost = initial
+                if let h = initial {
+                    Task { await loadDest(host: h, path: h.hostId == store.activeHost?.hostId ? store.currentPath : nil) }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func loadDest(host: SavedHostIOS, path: String?) async {
+        isLoading = true
+        let res = await store.fetchRootsAndFolders(host: host, path: path)
+        drives = res.drives
+        quickFolders = res.quickFolders
+        folders = res.folders
+        destPath = res.currentPath
+        parentPath = res.parentPath
+        isLoading = false
     }
 }
 
@@ -892,10 +1158,19 @@ private struct AuthedAsyncImage: View {
 }
 
 private struct VideoPlayerSheet: View {
+    let file: FileItemIOS
     let url: URL
-    let title: String
+    let fallbackURL: URL?
+    let token: String
+    @ObservedObject var store: DeckVaultClientStore
+
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
+    @State private var playerItem: AVPlayerItem?
+    @State private var attemptTag = 0
+    @State private var triedFallback = false
+    @State private var errorMsg = ""
+    @State private var isDownloadingLocal = false
 
     var body: some View {
         NavigationStack {
@@ -905,8 +1180,39 @@ private struct VideoPlayerSheet: View {
                     VideoPlayer(player: player)
                         .ignoresSafeArea()
                 }
+                if !errorMsg.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.largeTitle)
+                            .foregroundStyle(.yellow)
+                        Text(errorMsg)
+                            .font(.caption)
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                        if isDownloadingLocal {
+                            ProgressView("Downloading to iPhone...")
+                                .tint(OledTheme.primary)
+                        } else {
+                            Button("Download & Play Locally") {
+                                isDownloadingLocal = true
+                                Task {
+                                    if let localURL = await store.downloadToTemp(file: file) {
+                                        errorMsg = ""
+                                        startPlayer(with: localURL, isLocal: true)
+                                    }
+                                    isDownloadingLocal = false
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(OledTheme.primary)
+                        }
+                    }
+                    .padding()
+                    .background(OledTheme.surface.opacity(0.95), in: RoundedRectangle(cornerRadius: 16))
+                }
             }
-            .navigationTitle(title)
+            .navigationTitle(file.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -917,15 +1223,53 @@ private struct VideoPlayerSheet: View {
                 }
             }
             .onAppear {
-                let p = AVPlayer(url: url)
-                player = p
-                p.play()
+                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+                try? AVAudioSession.sharedInstance().setActive(true)
+                startPlayer(with: url, isLocal: false)
+            }
+            .task(id: attemptTag) {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard let item = playerItem else { continue }
+                    if item.status == .failed {
+                        if !triedFallback, let fb = fallbackURL {
+                            triedFallback = true
+                            startPlayer(with: fb, isLocal: false)
+                        } else {
+                            errorMsg = item.error?.localizedDescription ?? "Unable to stream this video format."
+                        }
+                        break
+                    } else if item.status == .readyToPlay {
+                        errorMsg = ""
+                        break
+                    }
+                }
             }
             .onDisappear {
                 player?.pause()
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func startPlayer(with targetURL: URL, isLocal: Bool) {
+        let item: AVPlayerItem
+        if isLocal || token.isEmpty {
+            item = AVPlayerItem(url: targetURL)
+        } else {
+            let asset = AVURLAsset(url: targetURL, options: ["AVURLAssetHTTPHeaderFieldsKey": ["X-DeckVault-Token": token]])
+            item = AVPlayerItem(asset: asset)
+        }
+        playerItem = item
+        if let existing = player {
+            existing.replaceCurrentItem(with: item)
+            existing.play()
+        } else {
+            let p = AVPlayer(playerItem: item)
+            player = p
+            p.play()
+        }
+        attemptTag += 1
     }
 }
 
@@ -990,8 +1334,10 @@ private struct ActivityShareSheet: UIViewControllerRepresentable {
 
 private struct VideoPlayerItem: Identifiable {
     let id = UUID()
+    let file: FileItemIOS
     let url: URL
-    let title: String
+    let fallbackURL: URL?
+    let token: String
 }
 
 private struct ShareURLItem: Identifiable {
