@@ -1206,7 +1206,7 @@ final class DeckVaultClientStore: ObservableObject {
             guard let peer = peerServer else { return }
             uploadProgressText = "Importing \(safeName)..."
             do {
-                _ = try await peer.localTransfer(paths: [fileURL.path], destinationDir: currentPath, move: false)
+                try await peer.localImportFile(from: fileURL, filename: safeName, destinationDir: currentPath)
                 uploadProgressText = ""
                 showToast("Saved \(safeName)")
                 await loadFolder(path: currentPath)

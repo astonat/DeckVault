@@ -1906,4 +1906,27 @@ final class DeckVaultPeerServer: ObservableObject {
         }
         return count
     }
+
+    func localImportFile(from sourceURL: URL, filename: String, destinationDir: String) async throws {
+        let safeName = MediaSaverIOS.sanitizeFilename(filename)
+        if destinationDir.hasPrefix("/Photos Library") {
+            let ext = "." + (safeName as NSString).pathExtension.lowercased()
+            if Self.videoExts.contains(ext) {
+                _ = try await MediaSaverIOS.saveVideoToPhotos(
+                    localURL: sourceURL,
+                    filename: safeName,
+                    sourceHost: nil,
+                    remotePath: nil
+                )
+            } else {
+                try await MediaSaverIOS.saveImageToPhotos(localURL: sourceURL)
+            }
+            refreshPhotosStats()
+        } else {
+            let targetDir = resolveSafeDocumentURL(destinationDir) ?? Self.documentsURL()
+            try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+            let destURL = uniqueDestinationURL(in: targetDir, filename: safeName, conflict: "rename")
+            try FileManager.default.copyItem(at: sourceURL, to: destURL)
+        }
+    }
 }
