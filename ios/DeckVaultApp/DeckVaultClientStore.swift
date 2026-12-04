@@ -351,7 +351,7 @@ final class DeckVaultClientStore: ObservableObject {
         throw lastErr
     }
 
-    static func sanitizeDrives(_ raw: [DriveInfoIOS]) -> [DriveInfoIOS] {
+    nonisolated static func sanitizeDrives(_ raw: [DriveInfoIOS]) -> [DriveInfoIOS] {
         var seen = Set<String>()
         var out: [DriveInfoIOS] = []
         let hasWindowsRoot = raw.contains { d in
