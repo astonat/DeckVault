@@ -26,6 +26,8 @@ final class DeckVaultClientStore: ObservableObject {
     @Published var searchQuery: String = ""
 
     @Published var isLoading = false
+    @Published var loadingStatusText: String = "Loading..."
+    @Published var connectionError: String? = nil
     @Published var uploadProgressText: String = ""
     @Published var transferProgressFraction: Double = 0
     @Published var toastMessage: String = ""
@@ -40,8 +42,21 @@ final class DeckVaultClientStore: ObservableObject {
 
     private let hostsKey = "dv_saved_hosts_v1"
     private let activeHostKey = "dv_active_host_id_v1"
+    private var hasBootstrapped = false
+    private var hostGen: Int = 0
     private var browseGen: Int = 0
     private var treeGen: Int = 0
+    private var activeLoadTask: Task<Void, Never>?
+    private var activeTreeTask: Task<Void, Never>?
+
+    private lazy var apiSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 6
+        cfg.timeoutIntervalForResource = 12
+        cfg.waitsForConnectivity = false
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: cfg)
+    }()
 
     func attach(peerServer: DeckVaultPeerServer, prefs: DeckVaultPrefsIOS) {
         self.peerServer = peerServer
@@ -61,6 +76,8 @@ final class DeckVaultClientStore: ObservableObject {
     }
 
     func loadSavedHosts() {
+        guard !hasBootstrapped else { return }
+        hasBootstrapped = true
         var loaded: [SavedHostIOS] = []
         if let raw = UserDefaults.standard.data(forKey: hostsKey),
            let list = try? JSONDecoder().decode([SavedHostIOS].self, from: raw) {
@@ -228,6 +245,10 @@ final class DeckVaultClientStore: ObservableObject {
     }
 
     func selectHost(_ host: SavedHostIOS, initialPath: String? = nil) {
+        hostGen += 1
+        let myHostGen = hostGen
+        activeLoadTask?.cancel()
+        activeTreeTask?.cancel()
         activeHost = host
         UserDefaults.standard.set(host.hostId, forKey: activeHostKey)
         drives = []
@@ -237,12 +258,45 @@ final class DeckVaultClientStore: ObservableObject {
         files = []
         currentPath = ""
         parentPath = ""
-        currentFolderName = host.name
+        currentFolderName = host.isLocalDevice ? "This iPhone" : host.name
         currentFolderSizeBytes = -1
         isSpaceHogsMode = false
         isSelectMode = false
         selectedPaths = []
-        Task { await loadRoots(for: host, initialPath: initialPath) }
+        connectionError = nil
+        isLoading = true
+        loadingStatusText = host.isLocalDevice
+            ? "Loading iPhone storage..."
+            : "Connecting to \(host.name) (\(host.ip))..."
+        activeLoadTask = Task { [weak self] in
+            await self?.loadRoots(for: host, initialPath: initialPath, gen: myHostGen)
+        }
+    }
+
+    func retryActiveHost() {
+        guard let host = activeHost else { return }
+        selectHost(host, initialPath: currentPath.isEmpty ? nil : currentPath)
+    }
+
+    func healAndRetryActiveHost() async {
+        guard let host = activeHost, !host.isLocalDevice else {
+            retryActiveHost()
+            return
+        }
+        connectionError = nil
+        isLoading = true
+        loadingStatusText = "Scanning Wi-Fi for \(host.name)..."
+        let found = await LanDiscoveryIOS.discover()
+        if let match = found.first(where: { $0.hostId == host.hostId || $0.deviceName.caseInsensitiveCompare(host.name) == .orderedSame }),
+           let newIp = match.ips.first, !newIp.isEmpty {
+            updateHostIp(host, goodIp: newIp, extraIps: match.ips)
+            if let updated = activeHost {
+                selectHost(updated)
+                return
+            }
+        }
+        isLoading = false
+        connectionError = "Could not find \(host.name) on current Wi-Fi. Make sure DeckVault is running on that device or tap Re-Pair."
     }
 
     func toggleSelectMode() {
@@ -310,17 +364,20 @@ final class DeckVaultClientStore: ObservableObject {
         method: String = "GET",
         body: Data? = nil,
         contentType: String? = nil,
-        timeout: TimeInterval = 15
+        timeout: TimeInterval = 8,
+        allowHeal: Bool = true
     ) async throws -> (Data, HTTPURLResponse) {
+        try Task.checkCancellation()
         let candidates = host.candidateIps()
         var lastErr: Error = URLError(.cannotConnectToHost)
 
         for ip in candidates {
+            try Task.checkCancellation()
             guard var req = authedRequest(host: host, ipOverride: ip, route: route, query: query, method: method, timeout: timeout) else { continue }
             if let ct = contentType { req.setValue(ct, forHTTPHeaderField: "Content-Type") }
             if let body = body { req.httpBody = body }
             do {
-                let (data, resp) = try await URLSession.shared.data(for: req)
+                let (data, resp) = try await apiSession.data(for: req)
                 if let http = resp as? HTTPURLResponse {
                     if ip != host.ip {
                         updateHostIp(host, goodIp: ip)
@@ -328,23 +385,33 @@ final class DeckVaultClientStore: ObservableObject {
                     return (data, http)
                 }
             } catch {
+                if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    throw error
+                }
                 lastErr = error
             }
         }
 
-        // Try UDP LAN re-discovery if all saved IPs failed
+        guard allowHeal else { throw lastErr }
+        try Task.checkCancellation()
+
+        // Try UDP + HTTP subnet sweep LAN re-discovery if all saved IPs failed
         let healedIps = await LanDiscoveryIOS.resolveHostIPs(hostId: host.hostId, timeoutSeconds: 1.0)
         for ip in healedIps where !candidates.contains(ip) {
+            try Task.checkCancellation()
             guard var req = authedRequest(host: host, ipOverride: ip, route: route, query: query, method: method, timeout: timeout) else { continue }
             if let ct = contentType { req.setValue(ct, forHTTPHeaderField: "Content-Type") }
             if let body = body { req.httpBody = body }
             do {
-                let (data, resp) = try await URLSession.shared.data(for: req)
+                let (data, resp) = try await apiSession.data(for: req)
                 if let http = resp as? HTTPURLResponse {
                     updateHostIp(host, goodIp: ip, extraIps: healedIps)
                     return (data, http)
                 }
             } catch {
+                if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    throw error
+                }
                 lastErr = error
             }
         }
@@ -371,32 +438,58 @@ final class DeckVaultClientStore: ObservableObject {
         return out.sorted { $0.path.localizedCaseInsensitiveCompare($1.path) == .orderedAscending }
     }
 
-    func loadRoots(for host: SavedHostIOS, initialPath: String? = nil) async {
+    func loadRoots(for host: SavedHostIOS, initialPath: String? = nil, gen: Int? = nil) async {
+        let activeGen = gen ?? hostGen
         if host.isLocalDevice {
-            guard let peer = peerServer else { return }
+            guard let peer = peerServer else {
+                isLoading = false
+                return
+            }
+            isLoading = true
+            connectionError = nil
+            loadingStatusText = "Loading iPhone storage..."
+            if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined {
+                _ = await withCheckedContinuation { cont in
+                    PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
+                        cont.resume(returning: status)
+                    }
+                }
+            }
+            peer.refreshPhotosStats()
             let roots = peer.localRoots()
-            guard activeHost?.hostId == host.hostId else { return }
+            guard activeGen == hostGen, activeHost?.hostId == host.hostId, !Task.isCancelled else { return }
             self.drives = roots.drives
             self.quickFolders = roots.quickFolders
             if let target = initialPath ?? roots.quickFolders.first?.path ?? roots.drives.first?.path {
+                self.currentPath = target
                 await loadFolder(path: target)
+            } else {
+                isLoading = false
             }
             return
         }
 
         isLoading = true
+        connectionError = nil
+        loadingStatusText = "Connecting to \(host.name) (\(host.ip):\(host.port))..."
         do {
-            let (data, resp) = try await authedDataWithHeal(host: host, route: "/api/roots", timeout: 10)
+            let (data, resp) = try await authedDataWithHeal(host: host, route: "/api/roots", timeout: 7, allowHeal: true)
+            guard activeGen == hostGen, activeHost?.hostId == host.hostId, !Task.isCancelled else { return }
             guard resp.statusCode == 200 else {
                 isLoading = false
-                showToast("Cannot reach \(host.name) (HTTP \(resp.statusCode))")
+                if resp.statusCode == 401 {
+                    connectionError = "Session expired or PIN changed on \(host.name) (HTTP 401). Tap Re-Pair to reconnect."
+                } else {
+                    connectionError = "Server error from \(host.name) (HTTP \(resp.statusCode))."
+                }
                 return
             }
             let roots = try JSONDecoder().decode(RootsResponseIOS.self, from: data)
-            guard activeHost?.hostId == host.hostId else { return }
+            guard activeGen == hostGen, activeHost?.hostId == host.hostId, !Task.isCancelled else { return }
             let cleanDrives = Self.sanitizeDrives(roots.drives)
             self.drives = cleanDrives
             self.quickFolders = roots.quickFolders
+            self.connectionError = nil
             if let ff = roots.ffmpeg, var cur = self.activeHost, cur.ffmpeg != ff {
                 cur.ffmpeg = ff
                 self.activeHost = cur
@@ -406,13 +499,18 @@ final class DeckVaultClientStore: ObservableObject {
                 }
             }
             if let firstPath = initialPath ?? roots.quickFolders.first?.path ?? cleanDrives.first?.path {
+                self.currentPath = firstPath
                 await loadFolder(path: firstPath)
             } else {
                 isLoading = false
             }
         } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                return
+            }
+            guard activeGen == hostGen, activeHost?.hostId == host.hostId else { return }
             isLoading = false
-            showToast("Cannot reach \(host.name)")
+            connectionError = "Could not reach \(host.name) at \(host.ip):\(host.port) — \(error.localizedDescription). Make sure DeckVault is running and Local Network access is enabled in iPhone Settings."
         }
     }
 
@@ -435,9 +533,12 @@ final class DeckVaultClientStore: ObservableObject {
 
     func loadFolder(path: String) async {
         guard let host = activeHost else { return }
+        activeTreeTask?.cancel()
         isSpaceHogsMode = false
+        connectionError = nil
         browseGen += 1
         let myGen = browseGen
+        let myHostGen = hostGen
         let mainSort = prefs?.mainSortMode ?? "size:desc"
         let parts = mainSort.split(separator: ":").map(String.init)
         let sortBy = parts.first ?? "size"
@@ -445,13 +546,22 @@ final class DeckVaultClientStore: ObservableObject {
         let filter = prefs?.mediaFilter ?? "all"
         let trimmedQ = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        self.currentPath = path
+        self.loadingStatusText = "Loading \(URL(fileURLWithPath: path).lastPathComponent.isEmpty ? path : URL(fileURLWithPath: path).lastPathComponent)..."
+
         if host.isLocalDevice {
-            guard let peer = peerServer else { return }
+            guard let peer = peerServer else {
+                isLoading = false
+                return
+            }
             isLoading = true
             let treeSort = prefs?.treeSortMode ?? "size"
-            let list = peer.localList(path: path, sortBy: sortBy, order: order, filter: filter, query: trimmedQ)
-            let tree = peer.localTree(path: path, sortBy: treeSort)
-            guard myGen == browseGen, activeHost?.hostId == host.hostId else { return }
+            let (list, tree) = await Task.detached(priority: .userInitiated) {
+                let l = peer.localList(path: path, sortBy: sortBy, order: order, filter: filter, query: trimmedQ)
+                let t = peer.localTree(path: path, sortBy: treeSort)
+                return (l, t)
+            }.value
+            guard myGen == browseGen, myHostGen == hostGen, activeHost?.hostId == host.hostId, !Task.isCancelled else { return }
             self.currentPath = list.path.isEmpty ? path : list.path
             self.currentFolderName = list.name.isEmpty ? path : list.name
             self.parentPath = list.parentPath
@@ -480,19 +590,21 @@ final class DeckVaultClientStore: ObservableObject {
         }
 
         isLoading = true
-        async let treeTask: Void = loadTree(path: path)
+        activeTreeTask = Task { [weak self] in
+            await self?.loadTree(path: path)
+        }
         do {
-            let (data, resp) = try await authedDataWithHeal(host: host, route: "/api/list", query: qItems, timeout: 18)
+            let (data, resp) = try await authedDataWithHeal(host: host, route: "/api/list", query: qItems, timeout: 12, allowHeal: false)
+            guard myGen == browseGen, myHostGen == hostGen, activeHost?.hostId == host.hostId, !Task.isCancelled else { return }
             guard resp.statusCode == 200 else {
-                if myGen == browseGen {
-                    isLoading = false
-                    showToast("Load failed (HTTP \(resp.statusCode))")
-                }
-                _ = await treeTask
+                isLoading = false
+                connectionError = resp.statusCode == 401
+                    ? "Session expired on \(host.name) (HTTP 401). Tap Re-Pair to reconnect."
+                    : "Failed to load folder (HTTP \(resp.statusCode))."
                 return
             }
             let list = try JSONDecoder().decode(ListResponseIOS.self, from: data)
-            guard myGen == browseGen, activeHost?.hostId == host.hostId else { return }
+            guard myGen == browseGen, myHostGen == hostGen, activeHost?.hostId == host.hostId, !Task.isCancelled else { return }
             self.currentPath = list.path.isEmpty ? path : list.path
             self.currentFolderName = list.name.isEmpty ? URL(fileURLWithPath: path).lastPathComponent : list.name
             self.parentPath = list.parentPath
@@ -502,12 +614,14 @@ final class DeckVaultClientStore: ObservableObject {
             self.selectedPaths = self.selectedPaths.intersection(Set(list.files.map { $0.path }))
             self.isLoading = false
         } catch {
-            if myGen == browseGen {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                return
+            }
+            if myGen == browseGen, myHostGen == hostGen {
                 self.isLoading = false
-                showToast("Load failed: \(error.localizedDescription)")
+                self.connectionError = "Load failed for \(host.name): \(error.localizedDescription)"
             }
         }
-        _ = await treeTask
     }
 
     private func performRecursiveSearch(host: SavedHostIOS, path: String, query: String, gen: Int) async {
@@ -587,7 +701,10 @@ final class DeckVaultClientStore: ObservableObject {
         let reqSort = prefs?.treeSortMode ?? "size"
         if host.isLocalDevice {
             if let peer = peerServer {
-                let tree = peer.localTree(path: path, sortBy: reqSort)
+                let tree = await Task.detached(priority: .userInitiated) {
+                    peer.localTree(path: path, sortBy: reqSort)
+                }.value
+                guard activeHost?.hostId == host.hostId, !Task.isCancelled else { return }
                 self.treeFolders = sortTreeFolders(tree.children, mode: reqSort)
             }
             return
@@ -598,7 +715,8 @@ final class DeckVaultClientStore: ObservableObject {
             host: host,
             route: "/api/tree",
             query: [URLQueryItem(name: "path", value: path), URLQueryItem(name: "sort", value: reqSort)],
-            timeout: 18
+            timeout: 10,
+            allowHeal: false
         ), resp.statusCode == 200,
            let tree = try? JSONDecoder().decode(TreeResponseIOS.self, from: data) {
             guard myGen == treeGen, activeHost?.hostId == host.hostId else { return }
@@ -1446,7 +1564,7 @@ final class DeckVaultClientStore: ObservableObject {
             for (idx, host) in remotes.enumerated() {
                 group.addTask {
                     do {
-                        let (data, resp) = try await self.authedDataWithHeal(host: host, route: "/api/roots", timeout: 6)
+                        let (data, resp) = try await self.authedDataWithHeal(host: host, route: "/api/roots", timeout: 5, allowHeal: false)
                         guard resp.statusCode == 200 else {
                             return (idx, DriveSnapshotIOS(
                                 host: host,

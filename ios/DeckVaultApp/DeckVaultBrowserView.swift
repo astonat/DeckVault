@@ -403,15 +403,14 @@ private struct BrowseTabView: View {
                                             .font(.caption2)
                                             .foregroundStyle(theme.textSecondary)
                                     }
-                                    GeometryReader { geo in
-                                        ZStack(alignment: .leading) {
-                                            Capsule().fill(theme.elevatedSurface)
-                                            Capsule()
-                                                .fill(usedFrac > 0.90 ? theme.dangerMuted : theme.primary)
-                                                .frame(width: max(2, geo.size.width * usedFrac))
-                                        }
+                                    ZStack(alignment: .leading) {
+                                        Capsule()
+                                            .fill(theme.elevatedSurface)
+                                            .frame(width: 96, height: 3)
+                                        Capsule()
+                                            .fill(usedFrac > 0.90 ? theme.dangerMuted : theme.primary)
+                                            .frame(width: max(2, 96 * usedFrac), height: 3)
                                     }
-                                    .frame(height: 3)
                                 }
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
@@ -691,12 +690,60 @@ private struct BrowseTabView: View {
                     .tint(theme.primary)
                 Spacer()
             }
-        } else if store.isLoading && store.files.isEmpty && store.listFolders.isEmpty {
-            VStack {
+        } else if let err = store.connectionError, store.files.isEmpty && store.listFolders.isEmpty {
+            VStack(spacing: 14) {
                 Spacer()
-                ProgressView("Loading...")
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 42))
+                    .foregroundStyle(theme.warningMuted)
+                Text("Couldn't connect to \(store.activeHost?.name ?? "Device")")
+                    .font(.headline)
+                    .foregroundStyle(theme.textPrimary)
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(theme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+                HStack(spacing: 10) {
+                    Button("Retry") {
+                        store.retryActiveHost()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.primary)
+
+                    if store.activeHost?.isLocalDevice != true {
+                        Button("Find New IP") {
+                            Task { await store.healAndRetryActiveHost() }
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(theme.secondary)
+
+                        Button("Re-Pair") {
+                            showPairSheet = true
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(theme.textPrimary)
+                    }
+                }
+                Spacer()
+            }
+        } else if store.isLoading && store.files.isEmpty && store.listFolders.isEmpty {
+            VStack(spacing: 12) {
+                Spacer()
+                ProgressView(store.loadingStatusText)
                     .tint(theme.primary)
                     .foregroundStyle(theme.textSecondary)
+                if let host = store.activeHost, !host.isLocalDevice {
+                    Text("\(host.ip):\(host.port)")
+                        .font(.caption2)
+                        .foregroundStyle(theme.textSecondary)
+                }
+                Button("Retry") {
+                    store.retryActiveHost()
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.bordered)
+                .tint(theme.primary)
                 Spacer()
             }
         } else if store.files.isEmpty && store.listFolders.isEmpty {
@@ -1236,54 +1283,92 @@ private struct FoldersDrawerSheet: View {
                 Divider().overlay(theme.hairlineBorder)
 
                 List {
-                    if store.treeFolders.isEmpty {
-                        Text("No subfolders")
-                            .foregroundStyle(theme.textSecondary)
-                            .listRowBackground(theme.background)
-                    } else {
-                        ForEach(store.treeFolders) { folder in
-                            Button {
-                                if !prefs.keepDrawerOpenOnNavigate {
-                                    dismiss()
-                                }
-                                Task { await store.loadFolder(path: folder.path) }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 5) {
+                    if !store.drives.isEmpty || !store.quickFolders.isEmpty {
+                        Section("Drives & Quick Folders") {
+                            ForEach(store.drives) { dr in
+                                Button {
+                                    if !prefs.keepDrawerOpenOnNavigate { dismiss() }
+                                    Task { await store.loadFolder(path: dr.path) }
+                                } label: {
                                     HStack {
-                                        Image(systemName: "folder.fill")
+                                        Image(systemName: "internaldrive.fill")
                                             .foregroundStyle(theme.primary)
-                                        Text(folder.name)
+                                        Text(dr.name)
                                             .foregroundStyle(theme.textPrimary)
-                                            .lineLimit(1)
                                         Spacer()
-                                        Text(prefs.treeSortMode == "date"
-                                             ? (folder.modifiedMs > 0 ? DeckVaultFormatters.formatDateTime(folder.modifiedMs) : "—")
-                                             : (folder.sizeBytes >= 0
-                                                ? DeckVaultFormatters.formatBytes(folder.sizeBytes)
-                                                : (folder.fileCount >= 0 ? "\(folder.fileCount) items" : "—")))
+                                        Text("\(DeckVaultFormatters.formatBytes(dr.freeBytes)) free")
                                             .font(.caption)
                                             .foregroundStyle(theme.textSecondary)
                                     }
-                                    if prefs.showSubfolderCounts && folder.fileCount >= 0 {
-                                        Text("\(folder.fileCount) files")
-                                            .font(.caption2)
-                                            .foregroundStyle(theme.textSecondary)
-                                    }
-                                    if folder.percentOfParent > 0 {
-                                        GeometryReader { geo in
-                                            ZStack(alignment: .leading) {
-                                                Capsule().fill(theme.elevatedSurface)
-                                                Capsule()
-                                                    .fill(theme.primary)
-                                                    .frame(width: max(3, geo.size.width * min(1.0, folder.percentOfParent / 100.0)))
-                                            }
-                                        }
-                                        .frame(height: 3)
+                                }
+                                .listRowBackground(theme.cardSurface)
+                            }
+                            ForEach(store.quickFolders) { qf in
+                                Button {
+                                    if !prefs.keepDrawerOpenOnNavigate { dismiss() }
+                                    Task { await store.loadFolder(path: qf.path) }
+                                } label: {
+                                    HStack {
+                                        Image(systemName: "bolt.fill")
+                                            .foregroundStyle(theme.secondary)
+                                        Text(qf.name)
+                                            .foregroundStyle(theme.textPrimary)
                                     }
                                 }
-                                .padding(.vertical, 2)
+                                .listRowBackground(theme.cardSurface)
                             }
-                            .listRowBackground(theme.cardSurface)
+                        }
+                    }
+                    Section("Subfolders") {
+                        if store.treeFolders.isEmpty {
+                            Text("No subfolders")
+                                .foregroundStyle(theme.textSecondary)
+                                .listRowBackground(theme.background)
+                        } else {
+                            ForEach(store.treeFolders) { folder in
+                                Button {
+                                    if !prefs.keepDrawerOpenOnNavigate {
+                                        dismiss()
+                                    }
+                                    Task { await store.loadFolder(path: folder.path) }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        HStack {
+                                            Image(systemName: "folder.fill")
+                                                .foregroundStyle(theme.primary)
+                                            Text(folder.name)
+                                                .foregroundStyle(theme.textPrimary)
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Text(prefs.treeSortMode == "date"
+                                                 ? (folder.modifiedMs > 0 ? DeckVaultFormatters.formatDateTime(folder.modifiedMs) : "—")
+                                                 : (folder.sizeBytes >= 0
+                                                    ? DeckVaultFormatters.formatBytes(folder.sizeBytes)
+                                                    : (folder.fileCount >= 0 ? "\(folder.fileCount) items" : "—")))
+                                                .font(.caption)
+                                                .foregroundStyle(theme.textSecondary)
+                                        }
+                                        if prefs.showSubfolderCounts && folder.fileCount >= 0 {
+                                            Text("\(folder.fileCount) files")
+                                                .font(.caption2)
+                                                .foregroundStyle(theme.textSecondary)
+                                        }
+                                        if folder.percentOfParent > 0 {
+                                            GeometryReader { geo in
+                                                ZStack(alignment: .leading) {
+                                                    Capsule().fill(theme.elevatedSurface)
+                                                    Capsule()
+                                                        .fill(theme.primary)
+                                                        .frame(width: max(3, geo.size.width * min(1.0, folder.percentOfParent / 100.0)))
+                                                }
+                                            }
+                                            .frame(height: 3)
+                                        }
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                                .listRowBackground(theme.cardSurface)
+                            }
                         }
                     }
                 }

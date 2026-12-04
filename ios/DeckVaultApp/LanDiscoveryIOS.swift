@@ -52,7 +52,11 @@ enum LanDiscoveryIOS {
             return "\(parts[0]).\(parts[1]).\(parts[2])"
         }))
         let found = await udpBroadcastDiscover(prefixes: subnetPrefixes, timeoutSeconds: timeoutSeconds)
-        return found.first(where: { $0.hostId == hostId })?.ips ?? []
+        if let ips = found.first(where: { $0.hostId == hostId })?.ips, !ips.isEmpty {
+            return ips
+        }
+        let swept = await httpSubnetSweep(prefixes: subnetPrefixes, localIPs: Set(localIPs))
+        return swept.first(where: { $0.hostId == hostId })?.ips ?? []
     }
 
     private static func udpBroadcastDiscover(prefixes: [String], timeoutSeconds: TimeInterval) async -> [DiscoveredDeviceIOS] {
