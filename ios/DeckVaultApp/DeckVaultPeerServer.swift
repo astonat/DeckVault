@@ -256,18 +256,44 @@ final class DeckVaultPeerServer: ObservableObject {
                         headers[k] = v
                     }
                 }
-                let contentLength = Int(headers["content-length"] ?? "0") ?? 0
-                if bodyAlreadyRead.count < contentLength && !isEOF && error == nil {
+                let contentLength = Int64(headers["content-length"] ?? "0") ?? 0
+                let routePath = URLComponents(string: "http://localhost" + target)?.path ?? "/"
+                if method == "POST" && routePath == "/api/file/upload" && contentLength > 0 {
+                    let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("dv_http_up_\(UUID().uuidString).bin")
+                    FileManager.default.createFile(atPath: tempURL.path, contents: nil)
+                    if let fh = try? FileHandle(forWritingTo: tempURL) {
+                        let initialData = Data(bodyAlreadyRead)
+                        if !initialData.isEmpty {
+                            try? fh.write(contentsOf: initialData)
+                        }
+                        let remaining = max(Int64(0), contentLength - Int64(initialData.count))
+                        if remaining > 0 && !isEOF && error == nil {
+                            self.receiveUploadToFile(
+                                on: conn,
+                                target: target,
+                                headers: headers,
+                                fileHandle: fh,
+                                tempURL: tempURL,
+                                remaining: remaining
+                            )
+                        } else {
+                            try? fh.close()
+                            self.dispatch(conn: conn, method: method, target: target, headers: headers, body: Data(), uploadedFileURL: tempURL)
+                        }
+                        return
+                    }
+                }
+                if bodyAlreadyRead.count < Int(contentLength) && !isEOF && error == nil {
                     self.receiveBody(
                         on: conn,
                         method: method,
                         target: target,
                         headers: headers,
                         body: Data(bodyAlreadyRead),
-                        remaining: contentLength - bodyAlreadyRead.count
+                        remaining: Int(contentLength) - bodyAlreadyRead.count
                     )
                 } else {
-                    self.dispatch(conn: conn, method: method, target: target, headers: headers, body: Data(bodyAlreadyRead))
+                    self.dispatch(conn: conn, method: method, target: target, headers: headers, body: Data(bodyAlreadyRead), uploadedFileURL: nil)
                 }
             } else if !isEOF && error == nil && acc.count < 65536 {
                 self.receiveHTTPRequest(on: conn, buffer: acc)
@@ -289,12 +315,56 @@ final class DeckVaultPeerServer: ObservableObject {
             if rem > 0 && !isEOF && error == nil {
                 self.receiveBody(on: conn, method: method, target: target, headers: headers, body: next, remaining: rem)
             } else {
-                self.dispatch(conn: conn, method: method, target: target, headers: headers, body: next)
+                self.dispatch(conn: conn, method: method, target: target, headers: headers, body: next, uploadedFileURL: nil)
             }
         }
     }
 
-    private func dispatch(conn: NWConnection, method: String, target: String, headers: [String: String], body: Data) {
+    private func receiveUploadToFile(
+        on conn: NWConnection,
+        target: String,
+        headers: [String: String],
+        fileHandle: FileHandle,
+        tempURL: URL,
+        remaining: Int64
+    ) {
+        let maxRead = Int(min(remaining, 262_144))
+        conn.receive(minimumIncompleteLength: 1, maximumLength: maxRead) { [weak self] chunk, _, isEOF, error in
+            guard let self = self else {
+                try? fileHandle.close()
+                try? FileManager.default.removeItem(at: tempURL)
+                conn.cancel()
+                return
+            }
+            var rem = remaining
+            if let chunk = chunk, !chunk.isEmpty {
+                do {
+                    try fileHandle.write(contentsOf: chunk)
+                } catch {
+                    try? fileHandle.close()
+                    try? FileManager.default.removeItem(at: tempURL)
+                    self.sendJSON(conn: conn, status: 500, obj: ["error": error.localizedDescription])
+                    return
+                }
+                rem = max(Int64(0), remaining - Int64(chunk.count))
+            }
+            if rem > 0 && !isEOF && error == nil {
+                self.receiveUploadToFile(
+                    on: conn,
+                    target: target,
+                    headers: headers,
+                    fileHandle: fileHandle,
+                    tempURL: tempURL,
+                    remaining: rem
+                )
+            } else {
+                try? fileHandle.close()
+                self.dispatch(conn: conn, method: "POST", target: target, headers: headers, body: Data(), uploadedFileURL: tempURL)
+            }
+        }
+    }
+
+    private func dispatch(conn: NWConnection, method: String, target: String, headers: [String: String], body: Data, uploadedFileURL: URL? = nil) {
         let components = URLComponents(string: "http://localhost" + target)
         let route = components?.path ?? "/"
         let headOnly = (method == "HEAD")
@@ -440,19 +510,70 @@ final class DeckVaultPeerServer: ObservableObject {
         }
 
         if route == "/api/file/upload" {
-            let rawName = (qs["name"] ?? "upload.bin").replacingOccurrences(of: "/", with: "_")
+            let rawName = MediaSaverIOS.sanitizeFilename(qs["name"] ?? "upload.bin")
             let dirParam = qs["dir"] ?? Self.documentsURL().path
             if dirParam.hasPrefix("/Photos Library") {
-                saveUploadToPhotos(conn: conn, data: body, filename: rawName)
+                if let upURL = uploadedFileURL {
+                    let attrs = try? FileManager.default.attributesOfItem(atPath: upURL.path)
+                    let sz = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+                    saveUploadFileToPhotos(conn: conn, fileURL: upURL, filename: rawName, sizeBytes: sz)
+                } else {
+                    saveUploadToPhotos(conn: conn, data: body, filename: rawName)
+                }
             } else {
                 let targetDir = resolveSafeDocumentURL(dirParam) ?? Self.documentsURL()
                 try? FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
                 let targetURL = uniqueDestinationURL(in: targetDir, filename: rawName, conflict: qs["conflict"] ?? "rename")
                 do {
-                    try body.write(to: targetURL)
-                    sendJSON(conn: conn, status: 200, obj: ["ok": true, "path": targetURL.path, "name": targetURL.lastPathComponent, "sizeBytes": body.count])
+                    if let upURL = uploadedFileURL {
+                        if FileManager.default.fileExists(atPath: targetURL.path) {
+                            try? FileManager.default.removeItem(at: targetURL)
+                        }
+                        try FileManager.default.moveItem(at: upURL, to: targetURL)
+                        let attrs = try? FileManager.default.attributesOfItem(atPath: targetURL.path)
+                        let sz = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+                        sendJSON(conn: conn, status: 200, obj: ["ok": true, "path": targetURL.path, "name": targetURL.lastPathComponent, "sizeBytes": sz])
+                    } else {
+                        try body.write(to: targetURL)
+                        sendJSON(conn: conn, status: 200, obj: ["ok": true, "path": targetURL.path, "name": targetURL.lastPathComponent, "sizeBytes": body.count])
+                    }
                 } catch {
+                    if let upURL = uploadedFileURL { try? FileManager.default.removeItem(at: upURL) }
                     sendJSON(conn: conn, status: 500, obj: ["error": error.localizedDescription])
+                }
+            }
+            return
+        }
+
+        if route == "/api/file/rename" {
+            let req = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+            let rawPath = (req["path"] as? String) ?? ""
+            let newName = ((req["newName"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !newName.isEmpty, !newName.contains("/"), let srcURL = resolveSafeDocumentURL(rawPath) else {
+                sendJSON(conn: conn, status: 400, obj: ["error": "Invalid path or new name"])
+                return
+            }
+            let dstURL = srcURL.deletingLastPathComponent().appendingPathComponent(newName)
+            do {
+                try FileManager.default.moveItem(at: srcURL, to: dstURL)
+                sendJSON(conn: conn, status: 200, obj: ["ok": true, "path": dstURL.path, "name": newName])
+            } catch {
+                sendJSON(conn: conn, status: 500, obj: ["error": error.localizedDescription])
+            }
+            return
+        }
+
+        if route == "/api/file/transfer" {
+            let req = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+            let paths = (req["paths"] as? [String]) ?? []
+            let destDir = (req["destinationDir"] as? String) ?? ""
+            let move = ((req["mode"] as? String) ?? "move") == "move"
+            Task {
+                do {
+                    let count = try await self.localTransfer(paths: paths, destinationDir: destDir, move: move)
+                    self.sendJSON(conn: conn, status: 200, obj: ["ok": true, "transferredCount": count, "transferredBytes": 0, "results": [], "errors": []])
+                } catch {
+                    self.sendJSON(conn: conn, status: 500, obj: ["error": error.localizedDescription])
                 }
             }
             return
@@ -529,21 +650,36 @@ final class DeckVaultPeerServer: ObservableObject {
             sendJSON(conn: conn, status: 500, obj: ["error": error.localizedDescription])
             return
         }
+        saveUploadFileToPhotos(conn: conn, fileURL: temp, filename: filename, sizeBytes: Int64(data.count))
+    }
+
+    private func saveUploadFileToPhotos(conn: NWConnection, fileURL: URL, filename: String, sizeBytes: Int64) {
         let ext = "." + (filename as NSString).pathExtension.lowercased()
         let isVideo = Self.videoExts.contains(ext)
-        PHPhotoLibrary.shared().performChanges({
-            if isVideo {
-                PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: temp)
-            } else {
-                PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: temp)
-            }
-        }) { ok, err in
-            try? FileManager.default.removeItem(at: temp)
-            if ok {
-                self.refreshPhotosStats()
-                self.sendJSON(conn: conn, status: 200, obj: ["ok": true, "path": "/Photos Library", "name": filename, "sizeBytes": data.count])
-            } else {
-                self.sendJSON(conn: conn, status: 500, obj: ["error": err?.localizedDescription ?? "Failed saving to Photos"])
+        Task {
+            defer { try? FileManager.default.removeItem(at: fileURL) }
+            do {
+                if isVideo {
+                    let outcome = try await MediaSaverIOS.saveVideoToPhotos(
+                        localURL: fileURL,
+                        filename: filename,
+                        sourceHost: nil,
+                        remotePath: nil
+                    )
+                    self.refreshPhotosStats()
+                    switch outcome {
+                    case .savedToPhotos:
+                        self.sendJSON(conn: conn, status: 200, obj: ["ok": true, "path": "/Photos Library", "name": filename, "sizeBytes": sizeBytes])
+                    case .savedToFiles(let savedURL, _):
+                        self.sendJSON(conn: conn, status: 200, obj: ["ok": true, "path": savedURL.path, "name": savedURL.lastPathComponent, "sizeBytes": sizeBytes])
+                    }
+                } else {
+                    try await MediaSaverIOS.saveImageToPhotos(localURL: fileURL)
+                    self.refreshPhotosStats()
+                    self.sendJSON(conn: conn, status: 200, obj: ["ok": true, "path": "/Photos Library", "name": filename, "sizeBytes": sizeBytes])
+                }
+            } catch {
+                self.sendJSON(conn: conn, status: 500, obj: ["error": error.localizedDescription])
             }
         }
     }
@@ -644,6 +780,7 @@ final class DeckVaultPeerServer: ObservableObject {
         case "video": return mtype == "video"
         case "image": return mtype == "image"
         case "audio": return mtype == "audio"
+        case "media": return mtype == "video" || mtype == "image"
         case "large": return size >= 100 * 1024 * 1024
         default: return true
         }
@@ -662,6 +799,21 @@ final class DeckVaultPeerServer: ObservableObject {
                 let mA = (a["modifiedMs"] as? Int64) ?? 0
                 let mB = (b["modifiedMs"] as? Int64) ?? 0
                 if mA != mB { return desc ? (mA > mB) : (mA < mB) }
+                return nameA.localizedCaseInsensitiveCompare(nameB) == .orderedAscending
+            }
+            if sortBy == "duration" {
+                let dA = ((a["meta"] as? [String: Any])?["durationMs"] as? Int64) ?? 0
+                let dB = ((b["meta"] as? [String: Any])?["durationMs"] as? Int64) ?? 0
+                if dA != dB { return desc ? (dA > dB) : (dA < dB) }
+                return nameA.localizedCaseInsensitiveCompare(nameB) == .orderedAscending
+            }
+            if sortBy == "type" {
+                let tA = (a["extension"] as? String) ?? ""
+                let tB = (b["extension"] as? String) ?? ""
+                let cmp = tA.localizedCaseInsensitiveCompare(tB)
+                if cmp != .orderedSame {
+                    return desc ? (cmp == .orderedDescending) : (cmp == .orderedAscending)
+                }
                 return nameA.localizedCaseInsensitiveCompare(nameB) == .orderedAscending
             }
             let sA = (a["sizeBytes"] as? Int64) ?? 0
@@ -1322,5 +1474,436 @@ final class DeckVaultPeerServer: ObservableObject {
             freeifaddrs(ifaddr)
         }
         return result
+    }
+
+    // MARK: - Direct In-Process Local iPhone Storage APIs
+
+    func localRoots() -> RootsResponseIOS {
+        let docs = Self.documentsURL().path
+        let free = Self.freeDiskBytes()
+        let total = Self.totalDiskBytes()
+        return RootsResponseIOS(
+            deviceName: deviceName,
+            hostId: SavedHostIOS.localDeviceId,
+            os: "iOS",
+            ffmpeg: false,
+            drives: [
+                DriveInfoIOS(
+                    name: "iPhone Storage",
+                    path: "/Photos Library/Videos",
+                    totalBytes: total,
+                    usedBytes: max(0, total - free),
+                    freeBytes: free
+                )
+            ],
+            quickFolders: [
+                QuickFolderIOS(name: "All Videos", path: "/Photos Library/Videos"),
+                QuickFolderIOS(name: "Photo Albums", path: "/Photos Library/Albums"),
+                QuickFolderIOS(name: "All Photos & Videos", path: "/Photos Library"),
+                QuickFolderIOS(name: "Files Documents", path: docs)
+            ]
+        )
+    }
+
+    private func makeFolderItem(from dict: [String: Any]) -> FolderItemIOS {
+        FolderItemIOS(
+            name: (dict["name"] as? String) ?? "Folder",
+            path: (dict["path"] as? String) ?? "",
+            sizeBytes: (dict["sizeBytes"] as? Int64) ?? -1,
+            modifiedMs: (dict["modifiedMs"] as? Int64) ?? 0,
+            percentOfParent: (dict["percentOfParent"] as? Double) ?? 0,
+            fileCount: (dict["fileCount"] as? Int) ?? -1,
+            mediaCount: (dict["mediaCount"] as? Int) ?? -1,
+            hasSubfolders: (dict["hasSubfolders"] as? Bool) ?? true
+        )
+    }
+
+    private func makeFileItem(from dict: [String: Any]) -> FileItemIOS {
+        let metaDict = dict["meta"] as? [String: Any]
+        let meta = metaDict.map {
+            VideoMetaIOS(
+                durationMs: ($0["durationMs"] as? Int64) ?? 0,
+                width: ($0["width"] as? Int) ?? 0,
+                height: ($0["height"] as? Int) ?? 0
+            )
+        }
+        return FileItemIOS(
+            name: (dict["name"] as? String) ?? "File",
+            path: (dict["path"] as? String) ?? "",
+            sizeBytes: (dict["sizeBytes"] as? Int64) ?? 0,
+            modifiedMs: (dict["modifiedMs"] as? Int64) ?? 0,
+            mediaType: (dict["mediaType"] as? String) ?? "other",
+            extension: (dict["extension"] as? String) ?? "",
+            meta: meta
+        )
+    }
+
+    func localTree(path: String, sortBy: String) -> TreeResponseIOS {
+        if path == "/Photos Library" {
+            var children = [
+                FolderItemIOS(
+                    name: "All Videos",
+                    path: "/Photos Library/Videos",
+                    sizeBytes: -1,
+                    modifiedMs: 0,
+                    percentOfParent: 0,
+                    fileCount: totalVideosCount,
+                    mediaCount: totalVideosCount,
+                    hasSubfolders: false
+                )
+            ]
+            children.append(contentsOf: fetchAlbumFolders(sortBy: sortBy).map { makeFolderItem(from: $0) })
+            return TreeResponseIOS(path: path, sizeBytes: 0, children: children)
+        }
+        if path == "/Photos Library/Albums" {
+            return TreeResponseIOS(path: path, sizeBytes: 0, children: fetchAlbumFolders(sortBy: sortBy).map { makeFolderItem(from: $0) })
+        }
+        if path == "/Photos Library/Videos" || path.hasPrefix("/Photos Library/Album/") {
+            return TreeResponseIOS(path: path, sizeBytes: 0, children: [])
+        }
+
+        let rootURL = resolveSafeDocumentURL(path) ?? Self.documentsURL()
+        let contents = (try? FileManager.default.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        var rawChildren: [(url: URL, st: (sizeBytes: Int64, fileCount: Int, mediaCount: Int, hasSubfolders: Bool, latestModMs: Int64))] = []
+        var totalSize: Int64 = 0
+        for item in contents where !item.lastPathComponent.hasPrefix(".") {
+            let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            guard isDir else { continue }
+            let st = folderStats(at: item)
+            totalSize += st.sizeBytes
+            rawChildren.append((item, st))
+        }
+        let denom = max(Int64(1), totalSize)
+        var children = rawChildren.map { entry -> FolderItemIOS in
+            let pct = min(100.0, Double(entry.st.sizeBytes) * 100.0 / Double(denom))
+            return FolderItemIOS(
+                name: entry.url.lastPathComponent,
+                path: entry.url.path,
+                sizeBytes: entry.st.sizeBytes,
+                modifiedMs: entry.st.latestModMs,
+                percentOfParent: pct,
+                fileCount: entry.st.fileCount,
+                mediaCount: entry.st.mediaCount,
+                hasSubfolders: entry.st.hasSubfolders
+            )
+        }
+        children.sort { a, b in
+            if sortBy == "name" { return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending }
+            if sortBy == "date" {
+                if a.modifiedMs != b.modifiedMs { return a.modifiedMs > b.modifiedMs }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+            if a.sizeBytes != b.sizeBytes { return a.sizeBytes > b.sizeBytes }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+        return TreeResponseIOS(path: rootURL.path, sizeBytes: totalSize, children: children)
+    }
+
+    func localList(path: String, sortBy: String, order: String, filter: String, query: String) -> ListResponseIOS {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let fetchOpts = PHFetchOptions()
+        fetchOpts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+
+        if path == "/Photos Library/Albums" {
+            var folders = fetchAlbumFolders(sortBy: sortBy).map { makeFolderItem(from: $0) }
+            if !q.isEmpty {
+                folders = folders.filter { $0.name.lowercased().contains(q) }
+            }
+            return ListResponseIOS(path: path, name: "Photo Albums", parentPath: "/Photos Library", totalSizeBytes: -1, folders: folders, files: [])
+        }
+        if path == "/Photos Library/Videos" {
+            let assets = PHAsset.fetchAssets(with: .video, options: fetchOpts)
+            let raw = buildAssetEntries(assets, filter: filter == "all" ? "video" : filter, query: q)
+            let files = sortFileList(raw, sortBy: sortBy, order: order).map { makeFileItem(from: $0) }
+            return ListResponseIOS(path: path, name: "All Videos", parentPath: "/Photos Library", totalSizeBytes: -1, folders: [], files: files)
+        }
+        if path.hasPrefix("/Photos Library/Album/") {
+            let token = String(path.dropFirst("/Photos Library/Album/".count))
+            guard let colId = decodeAlbumId(token),
+                  let col = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [colId], options: nil).firstObject else {
+                return ListResponseIOS(path: path, name: "Album", parentPath: "/Photos Library/Albums", totalSizeBytes: -1, folders: [], files: [])
+            }
+            let assets = PHAsset.fetchAssets(in: col, options: fetchOpts)
+            let raw = buildAssetEntries(assets, filter: filter, query: q)
+            let files = sortFileList(raw, sortBy: sortBy, order: order).map { makeFileItem(from: $0) }
+            return ListResponseIOS(path: path, name: col.localizedTitle ?? "Album", parentPath: "/Photos Library/Albums", totalSizeBytes: -1, folders: [], files: files)
+        }
+        if path == "/Photos Library" {
+            let assets: PHFetchResult<PHAsset>
+            if filter == "video" {
+                assets = PHAsset.fetchAssets(with: .video, options: fetchOpts)
+            } else if filter == "image" {
+                assets = PHAsset.fetchAssets(with: .image, options: fetchOpts)
+            } else {
+                assets = PHAsset.fetchAssets(with: fetchOpts)
+            }
+            let raw = buildAssetEntries(assets, filter: filter, query: q)
+            let files = sortFileList(raw, sortBy: sortBy, order: order).map { makeFileItem(from: $0) }
+            var folders: [FolderItemIOS] = []
+            if q.isEmpty {
+                folders.append(FolderItemIOS(name: "All Videos", path: "/Photos Library/Videos", sizeBytes: -1, modifiedMs: 0, percentOfParent: 0, fileCount: totalVideosCount, mediaCount: totalVideosCount, hasSubfolders: false))
+                folders.append(FolderItemIOS(name: "Photo Albums", path: "/Photos Library/Albums", sizeBytes: -1, modifiedMs: 0, percentOfParent: 0, fileCount: -1, mediaCount: -1, hasSubfolders: true))
+            }
+            return ListResponseIOS(path: path, name: "Photos Library", parentPath: "", totalSizeBytes: -1, folders: folders, files: files)
+        }
+
+        let url = resolveSafeDocumentURL(path) ?? Self.documentsURL()
+        let contents = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])) ?? []
+        var folders: [FolderItemIOS] = []
+        var rawFiles: [[String: Any]] = []
+        var totalSize: Int64 = 0
+
+        for item in contents {
+            let name = item.lastPathComponent
+            if name.hasPrefix(".") { continue }
+            if !q.isEmpty && !name.lowercased().contains(q) { continue }
+            let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
+            if vals?.isDirectory == true {
+                let st = folderStats(at: item)
+                totalSize += st.sizeBytes
+                folders.append(FolderItemIOS(
+                    name: name,
+                    path: item.path,
+                    sizeBytes: st.sizeBytes,
+                    modifiedMs: st.latestModMs,
+                    percentOfParent: 0,
+                    fileCount: st.fileCount,
+                    mediaCount: st.mediaCount,
+                    hasSubfolders: st.hasSubfolders
+                ))
+            } else {
+                let ext = "." + item.pathExtension.lowercased()
+                let mtype = Self.videoExts.contains(ext) ? "video" :
+                    (Self.imageExts.contains(ext) ? "image" :
+                    (Self.audioExts.contains(ext) ? "audio" : "other"))
+                let sz = Int64(vals?.fileSize ?? 0)
+                totalSize += sz
+                let entry: [String: Any] = [
+                    "name": name,
+                    "path": item.path,
+                    "mediaType": mtype,
+                    "extension": item.pathExtension.lowercased(),
+                    "sizeBytes": sz,
+                    "modifiedMs": Int64((vals?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000)
+                ]
+                if matchesFilter(entry, filter: filter) {
+                    rawFiles.append(entry)
+                }
+            }
+        }
+        let desc = order != "asc"
+        folders.sort { a, b in
+            if sortBy == "date" {
+                if a.modifiedMs != b.modifiedMs { return desc ? (a.modifiedMs > b.modifiedMs) : (a.modifiedMs < b.modifiedMs) }
+            } else if sortBy == "size" {
+                if a.sizeBytes != b.sizeBytes { return desc ? (a.sizeBytes > b.sizeBytes) : (a.sizeBytes < b.sizeBytes) }
+            }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+        let files = sortFileList(rawFiles, sortBy: sortBy, order: order).map { makeFileItem(from: $0) }
+        let docsRoot = Self.documentsURL().standardizedFileURL.path
+        let parentPath = url.standardizedFileURL.path == docsRoot ? "" : url.deletingLastPathComponent().path
+        return ListResponseIOS(path: url.path, name: url.lastPathComponent, parentPath: parentPath, totalSizeBytes: totalSize, folders: folders, files: files)
+    }
+
+    func localLargestFiles(path: String, limit: Int = 80) -> [FileItemIOS] {
+        if path.hasPrefix("/Photos Library") {
+            let list = localList(path: path, sortBy: "size", order: "desc", filter: "all", query: "")
+            return Array(list.files.prefix(limit))
+        }
+        let rootURL = resolveSafeDocumentURL(path) ?? Self.documentsURL()
+        var found: [FileItemIOS] = []
+        if let enumerator = FileManager.default.enumerator(
+            at: rootURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let item as URL in enumerator {
+                let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
+                if vals?.isDirectory == true { continue }
+                let ext = "." + item.pathExtension.lowercased()
+                let mtype = Self.videoExts.contains(ext) ? "video" :
+                    (Self.imageExts.contains(ext) ? "image" :
+                    (Self.audioExts.contains(ext) ? "audio" : "other"))
+                found.append(FileItemIOS(
+                    name: item.lastPathComponent,
+                    path: item.path,
+                    sizeBytes: Int64(vals?.fileSize ?? 0),
+                    modifiedMs: Int64((vals?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000),
+                    mediaType: mtype,
+                    extension: item.pathExtension.lowercased()
+                ))
+            }
+        }
+        found.sort { $0.sizeBytes > $1.sizeBytes }
+        return Array(found.prefix(limit))
+    }
+
+    func localSearchRecursive(path: String, query: String) -> [FileItemIOS] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return [] }
+        if path.hasPrefix("/Photos Library") {
+            return localList(path: path, sortBy: "size", order: "desc", filter: "all", query: q).files
+        }
+        let rootURL = resolveSafeDocumentURL(path) ?? Self.documentsURL()
+        var matches: [FileItemIOS] = []
+        if let enumerator = FileManager.default.enumerator(
+            at: rootURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let item as URL in enumerator {
+                let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
+                if vals?.isDirectory == true { continue }
+                let name = item.lastPathComponent
+                if !name.lowercased().contains(q) { continue }
+                let ext = "." + item.pathExtension.lowercased()
+                let mtype = Self.videoExts.contains(ext) ? "video" :
+                    (Self.imageExts.contains(ext) ? "image" :
+                    (Self.audioExts.contains(ext) ? "audio" : "other"))
+                matches.append(FileItemIOS(
+                    name: name,
+                    path: item.path,
+                    sizeBytes: Int64(vals?.fileSize ?? 0),
+                    modifiedMs: Int64((vals?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000),
+                    mediaType: mtype,
+                    extension: item.pathExtension.lowercased()
+                ))
+                if matches.count >= 120 { break }
+            }
+        }
+        matches.sort { $0.sizeBytes > $1.sizeBytes }
+        return matches
+    }
+
+    func localCreateFolder(parentDir: String, name: String) throws -> String {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !clean.contains("/"), let parentURL = resolveSafeDocumentURL(parentDir) else {
+            throw NSError(domain: "DeckVault", code: 400, userInfo: [NSLocalizedDescriptionKey: "Select a folder inside Files Documents to create a subfolder"])
+        }
+        let target = parentURL.appendingPathComponent(clean)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        return target.path
+    }
+
+    func localRename(path: String, newName: String) throws {
+        let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !clean.contains("/"), let srcURL = resolveSafeDocumentURL(path) else {
+            throw NSError(domain: "DeckVault", code: 400, userInfo: [NSLocalizedDescriptionKey: "Only Files Documents items can be renamed"])
+        }
+        let dstURL = srcURL.deletingLastPathComponent().appendingPathComponent(clean)
+        try FileManager.default.moveItem(at: srcURL, to: dstURL)
+    }
+
+    func localDelete(paths: [String]) async throws -> Int {
+        var deleted = 0
+        var photoIds: [String] = []
+        for p in paths {
+            if p.hasPrefix("ph://") {
+                photoIds.append(String(p.dropFirst(5)))
+            } else if let url = resolveSafeDocumentURL(p), url.standardizedFileURL != Self.documentsURL().standardizedFileURL {
+                if (try? FileManager.default.removeItem(at: url)) != nil {
+                    deleted += 1
+                }
+            }
+        }
+        if !photoIds.isEmpty {
+            let assets = PHAsset.fetchAssets(withLocalIdentifiers: photoIds, options: nil)
+            if assets.count > 0 {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.deleteAssets(assets)
+                }
+                deleted += assets.count
+                refreshPhotosStats()
+            }
+        }
+        return deleted
+    }
+
+    func localExportAssetToTemp(localIdentifier: String) async throws -> (url: URL, filename: String) {
+        let fetch = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
+        guard let asset = fetch.firstObject, let resource = preferredResource(for: asset) else {
+            throw NSError(domain: "DeckVault", code: 404, userInfo: [NSLocalizedDescriptionKey: "Photo asset not found"])
+        }
+        let rawName = MediaSaverIOS.sanitizeFilename(resource.originalFilename)
+        let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("dv_loc_\(UUID().uuidString)_\(rawName)")
+        try? FileManager.default.removeItem(at: tmpURL)
+
+        let opts = PHAssetResourceRequestOptions()
+        opts.isNetworkAccessAllowed = true
+        do {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                PHAssetResourceManager.default().writeData(for: resource, toFile: tmpURL, options: opts) { err in
+                    if let err = err {
+                        cont.resume(throwing: err)
+                    } else {
+                        cont.resume()
+                    }
+                }
+            }
+            return (tmpURL, rawName)
+        } catch {
+            if asset.mediaType == .video {
+                let vOpts = PHVideoRequestOptions()
+                vOpts.isNetworkAccessAllowed = true
+                vOpts.deliveryMode = .highQualityFormat
+                let avAsset: AVAsset? = await withCheckedContinuation { cont in
+                    PHImageManager.default().requestAVAsset(forVideo: asset, options: vOpts) { av, _, _ in
+                        cont.resume(returning: av)
+                    }
+                }
+                if let urlAsset = avAsset as? AVURLAsset {
+                    try FileManager.default.copyItem(at: urlAsset.url, to: tmpURL)
+                    return (tmpURL, rawName)
+                }
+            }
+            throw error
+        }
+    }
+
+    func localTransfer(paths: [String], destinationDir: String, move: Bool) async throws -> Int {
+        var count = 0
+        var photoDeletes: [String] = []
+        let destIsPhotos = destinationDir.hasPrefix("/Photos Library")
+
+        for p in paths {
+            if p.hasPrefix("ph://") {
+                if destIsPhotos {
+                    continue
+                }
+                let targetDir = resolveSafeDocumentURL(destinationDir) ?? Self.documentsURL()
+                try? FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                let exported = try await localExportAssetToTemp(localIdentifier: String(p.dropFirst(5)))
+                let destURL = uniqueDestinationURL(in: targetDir, filename: exported.filename, conflict: "rename")
+                try FileManager.default.moveItem(at: exported.url, to: destURL)
+                count += 1
+                if move { photoDeletes.append(p) }
+            } else if let srcURL = resolveSafeDocumentURL(p) {
+                if destIsPhotos {
+                    let ext = "." + srcURL.pathExtension.lowercased()
+                    if Self.videoExts.contains(ext) {
+                        _ = try await MediaSaverIOS.saveVideoToPhotos(localURL: srcURL, filename: srcURL.lastPathComponent, sourceHost: nil, remotePath: nil)
+                    } else {
+                        try await MediaSaverIOS.saveImageToPhotos(localURL: srcURL)
+                    }
+                    count += 1
+                    if move { try? FileManager.default.removeItem(at: srcURL) }
+                } else {
+                    let targetDir = resolveSafeDocumentURL(destinationDir) ?? Self.documentsURL()
+                    try? FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                    let destURL = uniqueDestinationURL(in: targetDir, filename: srcURL.lastPathComponent, conflict: "rename")
+                    if move {
+                        try FileManager.default.moveItem(at: srcURL, to: destURL)
+                    } else {
+                        try FileManager.default.copyItem(at: srcURL, to: destURL)
+                    }
+                    count += 1
+                }
+            }
+        }
+        if move && !photoDeletes.isEmpty {
+            _ = try? await localDelete(paths: photoDeletes)
+        }
+        return count
     }
 }

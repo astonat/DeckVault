@@ -1,9 +1,11 @@
+import AVFoundation
 import Foundation
 import Photos
 import SwiftUI
 
 @MainActor
 final class DeckVaultClientStore: ObservableObject {
+    @Published var selectedTab: Int = 0
     @Published var savedHosts: [SavedHostIOS] = []
     @Published var activeHost: SavedHostIOS?
     @Published var discoveredDevices: [DiscoveredDeviceIOS] = []
@@ -17,49 +19,77 @@ final class DeckVaultClientStore: ObservableObject {
 
     @Published var currentPath: String = ""
     @Published var parentPath: String = ""
-    @Published var treeSortMode: String = "size"
-    @Published var mainSortMode: String = "size:desc"
-    @Published var mediaFilter: String = "all"
+    @Published var currentFolderName: String = ""
+    @Published var currentFolderSizeBytes: Int64 = -1
+    @Published var isSpaceHogsMode: Bool = false
+    @Published var recursiveSearch: Bool = false
     @Published var searchQuery: String = ""
-    @Published var viewMode: String = "grid"
 
     @Published var isLoading = false
     @Published var uploadProgressText: String = ""
+    @Published var transferProgressFraction: Double = 0
     @Published var toastMessage: String = ""
     @Published var allSnapshots: [DriveSnapshotIOS] = []
+    @Published var isRefreshingAllDrives = false
 
     @Published var isSelectMode = false
     @Published var selectedPaths: Set<String> = []
 
+    weak var peerServer: DeckVaultPeerServer?
+    weak var prefs: DeckVaultPrefsIOS?
+
     private let hostsKey = "dv_saved_hosts_v1"
-    private let treeSortKey = "dv_ios_tree_sort"
+    private let activeHostKey = "dv_active_host_id_v1"
     private var browseGen: Int = 0
     private var treeGen: Int = 0
 
-    init() {
-        let savedSort = UserDefaults.standard.string(forKey: treeSortKey) ?? "size"
-        self.treeSortMode = ["size", "date", "name"].contains(savedSort) ? savedSort : "size"
+    func attach(peerServer: DeckVaultPeerServer, prefs: DeckVaultPrefsIOS) {
+        self.peerServer = peerServer
+        self.prefs = prefs
+        ensureLocalDeviceHost()
+    }
+
+    func ensureLocalDeviceHost() {
+        let localName = peerServer?.deviceName ?? DeckVaultPeerServer.currentDeviceName()
+        let local = SavedHostIOS.localDevice(name: "\(localName) (This iPhone)")
+        var updated = savedHosts.filter { !$0.isLocalDevice && !($0.ip == "127.0.0.1" && !$0.isLocalDevice) }
+        updated.insert(local, at: 0)
+        savedHosts = updated
+        if let cur = activeHost, cur.isLocalDevice {
+            activeHost = local
+        }
     }
 
     func loadSavedHosts() {
-        guard let raw = UserDefaults.standard.data(forKey: hostsKey),
-              let list = try? JSONDecoder().decode([SavedHostIOS].self, from: raw) else { return }
-        savedHosts = list
-        if activeHost == nil, let first = list.first {
-            selectHost(first)
+        var loaded: [SavedHostIOS] = []
+        if let raw = UserDefaults.standard.data(forKey: hostsKey),
+           let list = try? JSONDecoder().decode([SavedHostIOS].self, from: raw) {
+            loaded = list.filter { !$0.isLocalDevice && $0.ip != "127.0.0.1" }
+        }
+        let localName = peerServer?.deviceName ?? DeckVaultPeerServer.currentDeviceName()
+        let local = SavedHostIOS.localDevice(name: "\(localName) (This iPhone)")
+        savedHosts = [local] + loaded
+
+        let savedActiveId = UserDefaults.standard.string(forKey: activeHostKey)
+        if let target = savedHosts.first(where: { $0.hostId == savedActiveId }) ?? savedHosts.dropFirst().first ?? savedHosts.first {
+            selectHost(target)
         }
     }
 
     private func persistHosts() {
-        if let encoded = try? JSONEncoder().encode(savedHosts) {
+        let remotes = savedHosts.filter { !$0.isLocalDevice }
+        if let encoded = try? JSONEncoder().encode(remotes) {
             UserDefaults.standard.set(encoded, forKey: hostsKey)
+        }
+        if let activeId = activeHost?.hostId {
+            UserDefaults.standard.set(activeId, forKey: activeHostKey)
         }
     }
 
     func showToast(_ msg: String) {
         toastMessage = msg
         Task {
-            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            try? await Task.sleep(nanoseconds: 3_200_000_000)
             if self.toastMessage == msg {
                 self.toastMessage = ""
             }
@@ -68,8 +98,9 @@ final class DeckVaultClientStore: ObservableObject {
 
     func scanLanDevices() async {
         isScanningLAN = true
+        let selfId = peerServer?.hostId ?? ""
         let found = await LanDiscoveryIOS.discover()
-        discoveredDevices = found
+        discoveredDevices = found.filter { $0.hostId != selfId }
         isScanningLAN = false
     }
 
@@ -94,6 +125,8 @@ final class DeckVaultClientStore: ObservableObject {
                 return false
             }
             let obj = try JSONDecoder().decode(PairResponseIOS.self, from: data)
+            let extraIps = discoveredDevices.first(where: { $0.hostId == obj.hostId || $0.ips.contains(cleanIP) })?
+                .ips.filter { $0 != cleanIP && !$0.isEmpty && $0 != "127.0.0.1" } ?? []
             let host = SavedHostIOS(
                 hostId: obj.hostId ?? UUID().uuidString,
                 name: obj.deviceName ?? cleanIP,
@@ -101,10 +134,12 @@ final class DeckVaultClientStore: ObservableObject {
                 port: port,
                 token: obj.token,
                 os: obj.os ?? "Windows",
-                ffmpeg: obj.ffmpeg ?? false
+                ffmpeg: obj.ffmpeg ?? false,
+                alternateIps: extraIps
             )
-            savedHosts.removeAll { $0.hostId == host.hostId }
-            savedHosts.insert(host, at: 0)
+            savedHosts.removeAll { $0.hostId == host.hostId || (!$0.isLocalDevice && $0.ip == cleanIP && $0.port == port) }
+            let insertIdx = savedHosts.first?.isLocalDevice == true ? 1 : 0
+            savedHosts.insert(host, at: insertIdx)
             persistHosts()
             selectHost(host)
             let syncedCount = await syncFleet(from: host)
@@ -144,61 +179,57 @@ final class DeckVaultClientStore: ObservableObject {
 
     @discardableResult
     func syncFleet(from host: SavedHostIOS) async -> Int {
-        guard let req = authedRequest(host: host, route: "/api/fleet/sync", timeout: 8) else { return 0 }
-        do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let arr = obj["fleetHosts"] as? [[String: Any]] else { return 0 }
-            var addedOrUpdated = 0
-            for item in arr {
-                guard let hid = item["hostId"] as? String, !hid.isEmpty,
-                      let ip = item["ip"] as? String, !ip.isEmpty,
-                      let token = item["token"] as? String, !token.isEmpty else { continue }
-                let osStr = (item["os"] as? String) ?? "Device"
-                let synced = SavedHostIOS(
-                    hostId: hid,
-                    name: (item["label"] as? String) ?? (item["name"] as? String) ?? ip,
-                    ip: ip,
-                    port: (item["port"] as? Int) ?? 48720,
-                    token: token,
-                    os: osStr,
-                    ffmpeg: osStr.lowercased() == "windows"
-                )
-                savedHosts.removeAll { $0.hostId == hid }
-                savedHosts.append(synced)
-                addedOrUpdated += 1
-            }
-            if addedOrUpdated > 0 {
-                persistHosts()
-            }
-            return addedOrUpdated
-        } catch {
-            return 0
+        guard !host.isLocalDevice else { return 0 }
+        guard let (data, resp) = try? await authedDataWithHeal(host: host, route: "/api/fleet/sync", timeout: 8),
+              resp.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = obj["fleetHosts"] as? [[String: Any]] else { return 0 }
+
+        let selfPeerId = peerServer?.hostId ?? ""
+        var addedOrUpdated = 0
+        for item in arr {
+            guard let hid = item["hostId"] as? String, !hid.isEmpty,
+                  hid != selfPeerId, hid != SavedHostIOS.localDeviceId,
+                  let ip = item["ip"] as? String, !ip.isEmpty, ip != "127.0.0.1",
+                  let token = item["token"] as? String, !token.isEmpty else { continue }
+            let osStr = (item["os"] as? String) ?? "Device"
+            let altIps = (item["alternateIps"] as? [String]) ?? []
+            let synced = SavedHostIOS(
+                hostId: hid,
+                name: (item["label"] as? String) ?? (item["name"] as? String) ?? ip,
+                ip: ip,
+                port: (item["port"] as? Int) ?? 48720,
+                token: token,
+                os: osStr,
+                ffmpeg: osStr.lowercased() == "windows",
+                alternateIps: altIps
+            )
+            savedHosts.removeAll { $0.hostId == hid }
+            savedHosts.append(synced)
+            addedOrUpdated += 1
         }
+        if addedOrUpdated > 0 {
+            ensureLocalDeviceHost()
+            persistHosts()
+        }
+        return addedOrUpdated
     }
 
     func removeHost(_ host: SavedHostIOS) {
+        guard !host.isLocalDevice else { return }
         savedHosts.removeAll { $0.hostId == host.hostId }
-        persistHosts()
         if activeHost?.hostId == host.hostId {
-            activeHost = savedHosts.first
-            if let next = activeHost {
+            let next = savedHosts.dropFirst().first ?? savedHosts.first
+            if let next = next {
                 selectHost(next)
-            } else {
-                drives = []
-                quickFolders = []
-                treeFolders = []
-                listFolders = []
-                files = []
-                currentPath = ""
-                parentPath = ""
             }
         }
+        persistHosts()
     }
 
-    func selectHost(_ host: SavedHostIOS) {
+    func selectHost(_ host: SavedHostIOS, initialPath: String? = nil) {
         activeHost = host
+        UserDefaults.standard.set(host.hostId, forKey: activeHostKey)
         drives = []
         quickFolders = []
         treeFolders = []
@@ -206,9 +237,12 @@ final class DeckVaultClientStore: ObservableObject {
         files = []
         currentPath = ""
         parentPath = ""
+        currentFolderName = host.name
+        currentFolderSizeBytes = -1
+        isSpaceHogsMode = false
         isSelectMode = false
         selectedPaths = []
-        Task { await loadRoots(for: host) }
+        Task { await loadRoots(for: host, initialPath: initialPath) }
     }
 
     func toggleSelectMode() {
@@ -234,10 +268,17 @@ final class DeckVaultClientStore: ObservableObject {
         selectedPaths.removeAll()
     }
 
-    private func authedRequest(host: SavedHostIOS, route: String, query: [URLQueryItem] = [], method: String = "GET", timeout: TimeInterval = 15) -> URLRequest? {
+    private func authedRequest(
+        host: SavedHostIOS,
+        ipOverride: String? = nil,
+        route: String,
+        query: [URLQueryItem] = [],
+        method: String = "GET",
+        timeout: TimeInterval = 15
+    ) -> URLRequest? {
         var comps = URLComponents()
         comps.scheme = "http"
-        comps.host = host.ip
+        comps.host = ipOverride ?? host.ip
         comps.port = host.port
         comps.path = route
         if !query.isEmpty {
@@ -251,14 +292,110 @@ final class DeckVaultClientStore: ObservableObject {
         return req
     }
 
-    func loadRoots(for host: SavedHostIOS) async {
-        guard let req = authedRequest(host: host, route: "/api/roots", timeout: 10) else { return }
-        isLoading = true
-        do {
-            let (data, _) = try await URLSession.shared.data(for: req)
-            let roots = try JSONDecoder().decode(RootsResponseIOS.self, from: data)
+    private func updateHostIp(_ host: SavedHostIOS, goodIp: String, extraIps: [String] = []) {
+        let healed = host.withPrimaryIp(goodIp, extraIps: extraIps)
+        if let idx = savedHosts.firstIndex(where: { $0.hostId == host.hostId }) {
+            savedHosts[idx] = healed
+            persistHosts()
+        }
+        if activeHost?.hostId == host.hostId {
+            activeHost = healed
+        }
+    }
+
+    private func authedDataWithHeal(
+        host: SavedHostIOS,
+        route: String,
+        query: [URLQueryItem] = [],
+        method: String = "GET",
+        body: Data? = nil,
+        contentType: String? = nil,
+        timeout: TimeInterval = 15
+    ) async throws -> (Data, HTTPURLResponse) {
+        let candidates = host.candidateIps()
+        var lastErr: Error = URLError(.cannotConnectToHost)
+
+        for ip in candidates {
+            guard var req = authedRequest(host: host, ipOverride: ip, route: route, query: query, method: method, timeout: timeout) else { continue }
+            if let ct = contentType { req.setValue(ct, forHTTPHeaderField: "Content-Type") }
+            if let body = body { req.httpBody = body }
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                if let http = resp as? HTTPURLResponse {
+                    if ip != host.ip {
+                        updateHostIp(host, goodIp: ip)
+                    }
+                    return (data, http)
+                }
+            } catch {
+                lastErr = error
+            }
+        }
+
+        // Try UDP LAN re-discovery if all saved IPs failed
+        let healedIps = await LanDiscoveryIOS.resolveHostIPs(hostId: host.hostId, timeoutSeconds: 1.0)
+        for ip in healedIps where !candidates.contains(ip) {
+            guard var req = authedRequest(host: host, ipOverride: ip, route: route, query: query, method: method, timeout: timeout) else { continue }
+            if let ct = contentType { req.setValue(ct, forHTTPHeaderField: "Content-Type") }
+            if let body = body { req.httpBody = body }
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                if let http = resp as? HTTPURLResponse {
+                    updateHostIp(host, goodIp: ip, extraIps: healedIps)
+                    return (data, http)
+                }
+            } catch {
+                lastErr = error
+            }
+        }
+        throw lastErr
+    }
+
+    static func sanitizeDrives(_ raw: [DriveInfoIOS]) -> [DriveInfoIOS] {
+        var seen = Set<String>()
+        var out: [DriveInfoIOS] = []
+        let hasWindowsRoot = raw.contains { d in
+            let p = d.path.trimmingCharacters(in: .whitespacesAndNewlines)
+            return p.count == 3 && p.dropFirst().hasPrefix(":\\")
+        }
+        for d in raw {
+            let p = d.path.trimmingCharacters(in: .whitespacesAndNewlines)
+            if hasWindowsRoot && p.count > 3 && p.dropFirst().hasPrefix(":\\") {
+                continue
+            }
+            let key = p.lowercased()
+            if seen.insert(key).inserted {
+                out.append(d)
+            }
+        }
+        return out.sorted { $0.path.localizedCaseInsensitiveCompare($1.path) == .orderedAscending }
+    }
+
+    func loadRoots(for host: SavedHostIOS, initialPath: String? = nil) async {
+        if host.isLocalDevice {
+            guard let peer = peerServer else { return }
+            let roots = peer.localRoots()
             guard activeHost?.hostId == host.hostId else { return }
             self.drives = roots.drives
+            self.quickFolders = roots.quickFolders
+            if let target = initialPath ?? roots.quickFolders.first?.path ?? roots.drives.first?.path {
+                await loadFolder(path: target)
+            }
+            return
+        }
+
+        isLoading = true
+        do {
+            let (data, resp) = try await authedDataWithHeal(host: host, route: "/api/roots", timeout: 10)
+            guard resp.statusCode == 200 else {
+                isLoading = false
+                showToast("Cannot reach \(host.name) (HTTP \(resp.statusCode))")
+                return
+            }
+            let roots = try JSONDecoder().decode(RootsResponseIOS.self, from: data)
+            guard activeHost?.hostId == host.hostId else { return }
+            let cleanDrives = Self.sanitizeDrives(roots.drives)
+            self.drives = cleanDrives
             self.quickFolders = roots.quickFolders
             if let ff = roots.ffmpeg, var cur = self.activeHost, cur.ffmpeg != ff {
                 cur.ffmpeg = ff
@@ -268,7 +405,7 @@ final class DeckVaultClientStore: ObservableObject {
                     persistHosts()
                 }
             }
-            if let firstPath = roots.quickFolders.first?.path ?? roots.drives.first?.path {
+            if let firstPath = initialPath ?? roots.quickFolders.first?.path ?? cleanDrives.first?.path {
                 await loadFolder(path: firstPath)
             } else {
                 isLoading = false
@@ -298,32 +435,68 @@ final class DeckVaultClientStore: ObservableObject {
 
     func loadFolder(path: String) async {
         guard let host = activeHost else { return }
+        isSpaceHogsMode = false
         browseGen += 1
         let myGen = browseGen
-        let parts = mainSortMode.split(separator: ":").map(String.init)
+        let mainSort = prefs?.mainSortMode ?? "size:desc"
+        let parts = mainSort.split(separator: ":").map(String.init)
         let sortBy = parts.first ?? "size"
         let order = parts.count > 1 ? parts[1] : "desc"
+        let filter = prefs?.mediaFilter ?? "all"
+        let trimmedQ = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if host.isLocalDevice {
+            guard let peer = peerServer else { return }
+            isLoading = true
+            let treeSort = prefs?.treeSortMode ?? "size"
+            let list = peer.localList(path: path, sortBy: sortBy, order: order, filter: filter, query: trimmedQ)
+            let tree = peer.localTree(path: path, sortBy: treeSort)
+            guard myGen == browseGen, activeHost?.hostId == host.hostId else { return }
+            self.currentPath = list.path.isEmpty ? path : list.path
+            self.currentFolderName = list.name.isEmpty ? path : list.name
+            self.parentPath = list.parentPath
+            self.currentFolderSizeBytes = list.totalSizeBytes
+            self.listFolders = list.folders
+            self.files = list.files
+            self.treeFolders = sortTreeFolders(tree.children, mode: treeSort)
+            self.selectedPaths = self.selectedPaths.intersection(Set(list.files.map { $0.path }))
+            self.isLoading = false
+            return
+        }
+
+        if recursiveSearch && !trimmedQ.isEmpty {
+            await performRecursiveSearch(host: host, path: path, query: trimmedQ, gen: myGen)
+            return
+        }
 
         var qItems = [
             URLQueryItem(name: "path", value: path),
             URLQueryItem(name: "sort", value: sortBy),
             URLQueryItem(name: "order", value: order),
-            URLQueryItem(name: "filter", value: mediaFilter)
+            URLQueryItem(name: "filter", value: filter)
         ]
-        let trimmedQ = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedQ.isEmpty {
             qItems.append(URLQueryItem(name: "q", value: trimmedQ))
         }
 
-        guard let listReq = authedRequest(host: host, route: "/api/list", query: qItems, timeout: 18) else { return }
         isLoading = true
         async let treeTask: Void = loadTree(path: path)
         do {
-            let (data, _) = try await URLSession.shared.data(for: listReq)
+            let (data, resp) = try await authedDataWithHeal(host: host, route: "/api/list", query: qItems, timeout: 18)
+            guard resp.statusCode == 200 else {
+                if myGen == browseGen {
+                    isLoading = false
+                    showToast("Load failed (HTTP \(resp.statusCode))")
+                }
+                _ = await treeTask
+                return
+            }
             let list = try JSONDecoder().decode(ListResponseIOS.self, from: data)
             guard myGen == browseGen, activeHost?.hostId == host.hostId else { return }
             self.currentPath = list.path.isEmpty ? path : list.path
+            self.currentFolderName = list.name.isEmpty ? URL(fileURLWithPath: path).lastPathComponent : list.name
             self.parentPath = list.parentPath
+            self.currentFolderSizeBytes = list.totalSizeBytes
             self.listFolders = list.folders
             self.files = list.files
             self.selectedPaths = self.selectedPaths.intersection(Set(list.files.map { $0.path }))
@@ -337,33 +510,126 @@ final class DeckVaultClientStore: ObservableObject {
         _ = await treeTask
     }
 
+    private func performRecursiveSearch(host: SavedHostIOS, path: String, query: String, gen: Int) async {
+        isLoading = true
+        do {
+            let (data, resp) = try await authedDataWithHeal(
+                host: host,
+                route: "/api/search",
+                query: [URLQueryItem(name: "path", value: path), URLQueryItem(name: "q", value: query)],
+                timeout: 25
+            )
+            guard resp.statusCode == 200 else {
+                if gen == browseGen { isLoading = false }
+                return
+            }
+            let res = try JSONDecoder().decode(SearchResponseIOS.self, from: data)
+            guard gen == browseGen, activeHost?.hostId == host.hostId else { return }
+            self.listFolders = []
+            self.files = res.files
+            self.isLoading = false
+        } catch {
+            if gen == browseGen {
+                self.isLoading = false
+                showToast("Search failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func loadSpaceHogs() async {
+        guard let host = activeHost, !currentPath.isEmpty else { return }
+        isLoading = true
+        if host.isLocalDevice {
+            guard let peer = peerServer else { isLoading = false; return }
+            let largest = peer.localLargestFiles(path: currentPath, limit: 80)
+            self.isSpaceHogsMode = true
+            self.listFolders = []
+            self.files = largest
+            self.isLoading = false
+            return
+        }
+        do {
+            let (data, resp) = try await authedDataWithHeal(
+                host: host,
+                route: "/api/largest",
+                query: [
+                    URLQueryItem(name: "path", value: currentPath),
+                    URLQueryItem(name: "filter", value: "all"),
+                    URLQueryItem(name: "limit", value: "80")
+                ],
+                timeout: 30
+            )
+            guard resp.statusCode == 200 else {
+                isLoading = false
+                showToast("Space Hogs scan failed (HTTP \(resp.statusCode))")
+                return
+            }
+            let largest = try JSONDecoder().decode(LargestResponseIOS.self, from: data)
+            self.isSpaceHogsMode = true
+            self.listFolders = []
+            self.files = largest.files
+            self.isLoading = false
+        } catch {
+            isLoading = false
+            showToast("Space Hogs scan failed: \(error.localizedDescription)")
+        }
+    }
+
+    func exitSpaceHogs() {
+        isSpaceHogsMode = false
+        if !currentPath.isEmpty {
+            Task { await loadFolder(path: currentPath) }
+        }
+    }
+
     func loadTree(path: String) async {
         guard let host = activeHost else { return }
+        let reqSort = prefs?.treeSortMode ?? "size"
+        if host.isLocalDevice {
+            if let peer = peerServer {
+                let tree = peer.localTree(path: path, sortBy: reqSort)
+                self.treeFolders = sortTreeFolders(tree.children, mode: reqSort)
+            }
+            return
+        }
         treeGen += 1
         let myGen = treeGen
-        let reqSort = treeSortMode
-        guard let req = authedRequest(
+        if let (data, resp) = try? await authedDataWithHeal(
             host: host,
             route: "/api/tree",
             query: [URLQueryItem(name: "path", value: path), URLQueryItem(name: "sort", value: reqSort)],
             timeout: 18
-        ) else { return }
-        if let (data, _) = try? await URLSession.shared.data(for: req),
+        ), resp.statusCode == 200,
            let tree = try? JSONDecoder().decode(TreeResponseIOS.self, from: data) {
-            guard myGen == treeGen, activeHost?.hostId == host.hostId, treeSortMode == reqSort else { return }
+            guard myGen == treeGen, activeHost?.hostId == host.hostId else { return }
             self.treeFolders = sortTreeFolders(tree.children, mode: reqSort)
         }
     }
 
     func toggleTreeSort() {
+        let cur = prefs?.treeSortMode ?? "size"
         let order = ["size", "date", "name"]
-        let idx = order.firstIndex(of: treeSortMode) ?? 0
+        let idx = order.firstIndex(of: cur) ?? 0
         let next = order[(idx + 1) % order.count]
-        treeSortMode = next
-        UserDefaults.standard.set(next, forKey: treeSortKey)
+        prefs?.treeSortMode = next
         treeFolders = sortTreeFolders(treeFolders, mode: next)
         if !currentPath.isEmpty {
             Task { await loadTree(path: currentPath) }
+        }
+    }
+
+    func rescanDisks() async {
+        guard let host = activeHost else { return }
+        if host.isLocalDevice {
+            peerServer?.refreshPhotosStats()
+            await loadRoots(for: host, initialPath: currentPath.isEmpty ? nil : currentPath)
+            showToast("Refreshed iPhone storage")
+            return
+        }
+        if let (_, resp) = try? await authedDataWithHeal(host: host, route: "/api/rescan", method: "POST", timeout: 10),
+           resp.statusCode == 200 {
+            showToast("Rescanning drives on \(host.name)...")
+            await loadRoots(for: host, initialPath: currentPath.isEmpty ? nil : currentPath)
         }
     }
 
@@ -374,21 +640,56 @@ final class DeckVaultClientStore: ObservableObject {
 
     func createFolder(name: String) async {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, let host = activeHost, !currentPath.isEmpty,
-              var req = authedRequest(host: host, route: "/api/folder/create", method: "POST") else { return }
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["parentDir": currentPath, "name": clean])
-        _ = try? await URLSession.shared.data(for: req)
+        guard !clean.isEmpty, let host = activeHost, !currentPath.isEmpty else { return }
+        _ = try? await createFolderOnHost(host: host, parentDir: currentPath, name: clean)
         await loadFolder(path: currentPath)
+    }
+
+    func createFolderOnHost(host: SavedHostIOS, parentDir: String, name: String) async throws -> String {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { throw NSError(domain: "DeckVault", code: 400, userInfo: [NSLocalizedDescriptionKey: "Folder name cannot be empty"]) }
+        if host.isLocalDevice {
+            guard let peer = peerServer else { throw NSError(domain: "DeckVault", code: 500, userInfo: [NSLocalizedDescriptionKey: "Local server unavailable"]) }
+            return try peer.localCreateFolder(parentDir: parentDir, name: clean)
+        }
+        let body = try JSONSerialization.data(withJSONObject: ["parentDir": parentDir, "name": clean])
+        let (data, resp) = try await authedDataWithHeal(
+            host: host,
+            route: "/api/folder/create",
+            method: "POST",
+            body: body,
+            contentType: "application/json",
+            timeout: 15
+        )
+        guard resp.statusCode == 200 else {
+            throw NSError(domain: "DeckVault", code: resp.statusCode, userInfo: [NSLocalizedDescriptionKey: "Create folder failed (HTTP \(resp.statusCode))"])
+        }
+        let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        return (obj["path"] as? String) ?? parentDir
     }
 
     func renameItem(path: String, newName: String) async {
         let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, let host = activeHost,
-              var req = authedRequest(host: host, route: "/api/file/rename", method: "POST") else { return }
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["path": path, "newName": clean])
-        _ = try? await URLSession.shared.data(for: req)
+        guard !clean.isEmpty, let host = activeHost else { return }
+        if host.isLocalDevice {
+            do {
+                try peerServer?.localRename(path: path, newName: clean)
+                showToast("Renamed to \(clean)")
+            } catch {
+                showToast(error.localizedDescription)
+            }
+            await loadFolder(path: currentPath)
+            return
+        }
+        let body = try? JSONSerialization.data(withJSONObject: ["path": path, "newName": clean])
+        _ = try? await authedDataWithHeal(
+            host: host,
+            route: "/api/file/rename",
+            method: "POST",
+            body: body,
+            contentType: "application/json",
+            timeout: 15
+        )
         await loadFolder(path: currentPath)
     }
 
@@ -397,11 +698,24 @@ final class DeckVaultClientStore: ObservableObject {
     }
 
     func deleteItems(paths: [String], permanent: Bool) async {
-        guard !paths.isEmpty, let host = activeHost,
-              var req = authedRequest(host: host, route: "/api/file/delete", method: "POST") else { return }
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["paths": paths, "recycle": !permanent])
-        _ = try? await URLSession.shared.data(for: req)
+        guard !paths.isEmpty, let host = activeHost else { return }
+        if host.isLocalDevice {
+            let deleted = (try? await peerServer?.localDelete(paths: paths)) ?? 0
+            selectedPaths.subtract(paths)
+            if selectedPaths.isEmpty { isSelectMode = false }
+            showToast("Deleted \(deleted) item(s)")
+            if !currentPath.isEmpty { await loadFolder(path: currentPath) }
+            return
+        }
+        let body = try? JSONSerialization.data(withJSONObject: ["paths": paths, "recycle": !permanent])
+        _ = try? await authedDataWithHeal(
+            host: host,
+            route: "/api/file/delete",
+            method: "POST",
+            body: body,
+            contentType: "application/json",
+            timeout: 30
+        )
         selectedPaths.subtract(paths)
         if selectedPaths.isEmpty { isSelectMode = false }
         showToast(permanent ? "Deleted \(paths.count) item(s)" : "Moved \(paths.count) item(s) to Recycle Bin")
@@ -415,59 +729,167 @@ final class DeckVaultClientStore: ObservableObject {
         await deleteItems(paths: targets, permanent: permanent)
     }
 
+    func saveFileToPhotos(file: FileItemIOS) async {
+        guard let host = activeHost else { return }
+        if host.isLocalDevice && file.path.hasPrefix("ph://") {
+            showToast("Already in iPhone Photos")
+            return
+        }
+        let localURL: URL?
+        if host.isLocalDevice {
+            localURL = URL(fileURLWithPath: file.path)
+        } else {
+            localURL = await downloadToTemp(file: file)
+        }
+        guard let url = localURL else { return }
+        defer { if !host.isLocalDevice { try? FileManager.default.removeItem(at: url) } }
+
+        do {
+            if file.isVideo {
+                uploadProgressText = "Saving \(file.name) to Photos..."
+                let outcome = try await MediaSaverIOS.saveVideoToPhotos(
+                    localURL: url,
+                    filename: file.name,
+                    sourceHost: host,
+                    remotePath: file.path
+                ) { status in
+                    self.uploadProgressText = status
+                }
+                uploadProgressText = ""
+                switch outcome {
+                case .savedToPhotos(let converted):
+                    showToast(converted ? "Converted & saved to iPhone Photos" : "Saved to iPhone Photos")
+                case .savedToFiles(_, let reason):
+                    showToast(reason)
+                }
+            } else {
+                try await MediaSaverIOS.saveImageToPhotos(localURL: url)
+                showToast("Saved to iPhone Photos")
+            }
+            peerServer?.refreshPhotosStats()
+        } catch {
+            uploadProgressText = ""
+            showToast("Save to Photos failed: \(error.localizedDescription)")
+        }
+    }
+
     func saveSelectedToPhotos() async {
-        let chosen = files.filter { selectedPaths.contains($0.path) && ($0.mediaType == "image" || $0.mediaType == "video") }
+        let chosen = files.filter { selectedPaths.contains($0.path) && ($0.isImage || $0.isVideo) }
         guard !chosen.isEmpty else {
             showToast("Select photos or videos to save")
             return
         }
-        var savedCount = 0
+        guard let host = activeHost else { return }
+        var savedToPhotos = 0
+        var savedToFiles = 0
+        var lastError = ""
+
         for (idx, file) in chosen.enumerated() {
-            uploadProgressText = "Saving \(idx + 1)/\(chosen.count)..."
-            if let localURL = await downloadToTemp(file: file) {
-                let isVideo = file.mediaType == "video"
-                do {
-                    try await PHPhotoLibrary.shared().performChanges {
-                        if isVideo {
-                            PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: localURL)
-                        } else {
-                            PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: localURL)
-                        }
+            transferProgressFraction = Double(idx) / Double(max(1, chosen.count))
+            uploadProgressText = "Saving \(idx + 1)/\(chosen.count): \(file.name)"
+
+            if host.isLocalDevice && file.path.hasPrefix("ph://") {
+                savedToPhotos += 1
+                continue
+            }
+            let localURL: URL?
+            if host.isLocalDevice {
+                localURL = URL(fileURLWithPath: file.path)
+            } else {
+                localURL = await downloadToTemp(file: file, showStatus: false)
+            }
+            guard let url = localURL else {
+                lastError = "Download failed for \(file.name)"
+                continue
+            }
+            defer { if !host.isLocalDevice { try? FileManager.default.removeItem(at: url) } }
+
+            do {
+                if file.isVideo {
+                    let outcome = try await MediaSaverIOS.saveVideoToPhotos(
+                        localURL: url,
+                        filename: file.name,
+                        sourceHost: host,
+                        remotePath: file.path
+                    ) { status in
+                        self.uploadProgressText = "\(idx + 1)/\(chosen.count): \(status)"
                     }
-                    savedCount += 1
-                } catch {}
-                try? FileManager.default.removeItem(at: localURL)
+                    switch outcome {
+                    case .savedToPhotos: savedToPhotos += 1
+                    case .savedToFiles: savedToFiles += 1
+                    }
+                } else {
+                    try await MediaSaverIOS.saveImageToPhotos(localURL: url)
+                    savedToPhotos += 1
+                }
+            } catch {
+                lastError = error.localizedDescription
             }
         }
+        transferProgressFraction = 0
         uploadProgressText = ""
         clearSelection()
         isSelectMode = false
-        showToast("Saved \(savedCount) item(s) to iPhone Photos")
+        peerServer?.refreshPhotosStats()
+
+        if savedToPhotos > 0 && savedToFiles == 0 {
+            showToast("Saved \(savedToPhotos)/\(chosen.count) item(s) to iPhone Photos")
+        } else if savedToFiles > 0 {
+            showToast("Saved \(savedToPhotos) to Photos, \(savedToFiles) to Files → Saved Videos")
+        } else if !lastError.isEmpty {
+            showToast("Save to Photos failed: \(lastError)")
+        }
     }
 
     func transferFiles(paths: [String], toHost: SavedHostIOS, destinationDir: String, move: Bool) async {
         guard !paths.isEmpty, let srcHost = activeHost else { return }
-        if toHost.hostId == srcHost.hostId {
-            guard var req = authedRequest(host: srcHost, route: "/api/file/transfer", method: "POST", timeout: 120) else { return }
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try? JSONSerialization.data(withJSONObject: [
+        let useRecycle = prefs?.recycleByDefault ?? true
+        let verb = move ? "Moving" : "Copying"
+
+        // Case 1: Local iPhone -> Local iPhone
+        if srcHost.isLocalDevice && toHost.isLocalDevice {
+            guard let peer = peerServer else { return }
+            uploadProgressText = "\(verb) \(paths.count) item(s)..."
+            do {
+                let count = try await peer.localTransfer(paths: paths, destinationDir: destinationDir, move: move)
+                uploadProgressText = ""
+                clearSelection()
+                isSelectMode = false
+                showToast("\(move ? "Moved" : "Copied") \(count) item(s)")
+                if !currentPath.isEmpty { await loadFolder(path: currentPath) }
+            } catch {
+                uploadProgressText = ""
+                showToast("Transfer failed: \(error.localizedDescription)")
+            }
+            return
+        }
+
+        // Case 4: Same Remote Host -> Same Remote Host
+        if !srcHost.isLocalDevice && srcHost.hostId == toHost.hostId {
+            uploadProgressText = "\(verb) \(paths.count) item(s)..."
+            let body = try? JSONSerialization.data(withJSONObject: [
                 "paths": paths,
                 "destinationDir": destinationDir,
                 "mode": move ? "move" : "copy",
                 "conflict": "rename"
             ])
-            uploadProgressText = "\(move ? "Moving" : "Copying") \(paths.count) item(s)..."
             do {
-                let (_, resp) = try await URLSession.shared.data(for: req)
+                let (_, resp) = try await authedDataWithHeal(
+                    host: srcHost,
+                    route: "/api/file/transfer",
+                    method: "POST",
+                    body: body,
+                    contentType: "application/json",
+                    timeout: 120
+                )
                 uploadProgressText = ""
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 500
-                if code == 200 {
+                if resp.statusCode == 200 {
                     clearSelection()
                     isSelectMode = false
                     showToast("\(move ? "Moved" : "Copied") \(paths.count) item(s)")
-                    await loadFolder(path: currentPath)
+                    if !currentPath.isEmpty { await loadFolder(path: currentPath) }
                 } else {
-                    showToast("Transfer failed (HTTP \(code))")
+                    showToast("Transfer failed (HTTP \(resp.statusCode))")
                 }
             } catch {
                 uploadProgressText = ""
@@ -476,39 +898,191 @@ final class DeckVaultClientStore: ObservableObject {
             return
         }
 
-        var okPaths: [String] = []
-        for (idx, p) in paths.enumerated() {
-            let fname = files.first(where: { $0.path == p })?.name ?? URL(fileURLWithPath: p).lastPathComponent
-            uploadProgressText = "\(move ? "Moving" : "Copying") \(idx + 1)/\(paths.count): \(fname)"
-            guard let dlReq = authedRequest(host: srcHost, route: "/api/stream", query: [URLQueryItem(name: "path", value: p)], timeout: 300) else { continue }
-            do {
-                let (tmpURL, _) = try await URLSession.shared.download(for: dlReq)
-                defer { try? FileManager.default.removeItem(at: tmpURL) }
-                guard var upReq = authedRequest(
-                    host: toHost,
-                    route: "/api/file/upload",
-                    query: [
-                        URLQueryItem(name: "dir", value: destinationDir),
-                        URLQueryItem(name: "name", value: fname),
-                        URLQueryItem(name: "conflict", value: "rename")
-                    ],
-                    method: "POST",
-                    timeout: 600
-                ) else { continue }
-                upReq.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-                let (_, upResp) = try await URLSession.shared.upload(for: upReq, fromFile: tmpURL)
-                if (upResp as? HTTPURLResponse)?.statusCode == 200 {
+        // Case 2: Local iPhone -> Remote Host
+        if srcHost.isLocalDevice && !toHost.isLocalDevice {
+            guard let peer = peerServer else { return }
+            var okPaths: [String] = []
+            for (idx, p) in paths.enumerated() {
+                transferProgressFraction = Double(idx) / Double(max(1, paths.count))
+                var tempToClean: URL?
+                let fileURL: URL
+                let fname: String
+                if p.hasPrefix("ph://") {
+                    let localId = String(p.dropFirst(5))
+                    do {
+                        let exp = try await peer.localExportAssetToTemp(localIdentifier: localId)
+                        fileURL = exp.url
+                        fname = exp.filename
+                        tempToClean = exp.url
+                    } catch {
+                        continue
+                    }
+                } else {
+                    fileURL = URL(fileURLWithPath: p)
+                    fname = fileURL.lastPathComponent
+                }
+                defer { if let t = tempToClean { try? FileManager.default.removeItem(at: t) } }
+                uploadProgressText = "Sending \(idx + 1)/\(paths.count): \(fname)"
+                if await uploadFileDirect(toHost: toHost, fileURL: fileURL, filename: fname, destDir: destinationDir) {
                     okPaths.append(p)
                 }
-            } catch {}
+            }
+            if move && !okPaths.isEmpty {
+                _ = try? await peer.localDelete(paths: okPaths)
+            }
+            transferProgressFraction = 0
+            uploadProgressText = ""
+            clearSelection()
+            isSelectMode = false
+            showToast("\(move ? "Moved" : "Sent") \(okPaths.count)/\(paths.count) item(s) to \(toHost.name)")
+            if !currentPath.isEmpty { await loadFolder(path: currentPath) }
+            return
         }
-        if move && !okPaths.isEmpty {
-            if var delReq = authedRequest(host: srcHost, route: "/api/file/delete", method: "POST") {
-                delReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                delReq.httpBody = try? JSONSerialization.data(withJSONObject: ["paths": okPaths, "recycle": false])
-                _ = try? await URLSession.shared.data(for: delReq)
+
+        // Case 3: Remote Host -> Local iPhone
+        if !srcHost.isLocalDevice && toHost.isLocalDevice {
+            let destIsPhotos = destinationDir.hasPrefix("/Photos Library")
+            let targetDir = DeckVaultPeerServer.documentsURL()
+            let chosenDirURL = destIsPhotos ? targetDir : URL(fileURLWithPath: destinationDir)
+            if !destIsPhotos {
+                try? FileManager.default.createDirectory(at: chosenDirURL, withIntermediateDirectories: true)
+            }
+            var okPaths: [String] = []
+            var convertedCount = 0
+            var filesFallbackCount = 0
+
+            for (idx, p) in paths.enumerated() {
+                transferProgressFraction = Double(idx) / Double(max(1, paths.count))
+                let fileObj = files.first(where: { $0.path == p })
+                let fname = MediaSaverIOS.sanitizeFilename(fileObj?.name ?? URL(fileURLWithPath: p).lastPathComponent)
+                uploadProgressText = "Downloading \(idx + 1)/\(paths.count): \(fname)"
+
+                guard let dlReq = authedRequest(host: srcHost, route: "/api/stream", query: [URLQueryItem(name: "path", value: p)], timeout: 300),
+                      let (tmpURL, dlResp) = try? await URLSession.shared.download(for: dlReq),
+                      (dlResp as? HTTPURLResponse)?.statusCode == 200 else {
+                    continue
+                }
+                let localTmp = FileManager.default.temporaryDirectory.appendingPathComponent("dv_pull_\(UUID().uuidString)_\(fname)")
+                try? FileManager.default.removeItem(at: localTmp)
+                do {
+                    try FileManager.default.moveItem(at: tmpURL, to: localTmp)
+                } catch {
+                    try? FileManager.default.removeItem(at: tmpURL)
+                    continue
+                }
+                defer { try? FileManager.default.removeItem(at: localTmp) }
+
+                if destIsPhotos {
+                    let ext = "." + (fname as NSString).pathExtension.lowercased()
+                    let isVideo = fileObj?.isVideo ?? DeckVaultPeerServer.videoExts.contains(ext)
+                    do {
+                        if isVideo {
+                            let outcome = try await MediaSaverIOS.saveVideoToPhotos(
+                                localURL: localTmp,
+                                filename: fname,
+                                sourceHost: srcHost,
+                                remotePath: p
+                            ) { status in
+                                self.uploadProgressText = "\(idx + 1)/\(paths.count): \(status)"
+                            }
+                            switch outcome {
+                            case .savedToPhotos(let converted):
+                                if converted { convertedCount += 1 }
+                            case .savedToFiles:
+                                filesFallbackCount += 1
+                            }
+                        } else {
+                            try await MediaSaverIOS.saveImageToPhotos(localURL: localTmp)
+                        }
+                        okPaths.append(p)
+                    } catch {}
+                } else {
+                    let destURL = uniqueLocalFileURL(in: chosenDirURL, filename: fname)
+                    if (try? FileManager.default.moveItem(at: localTmp, to: destURL)) != nil {
+                        okPaths.append(p)
+                    }
+                }
+            }
+
+            if move && !okPaths.isEmpty {
+                let delBody = try? JSONSerialization.data(withJSONObject: ["paths": okPaths, "recycle": useRecycle])
+                _ = try? await authedDataWithHeal(
+                    host: srcHost,
+                    route: "/api/file/delete",
+                    method: "POST",
+                    body: delBody,
+                    contentType: "application/json",
+                    timeout: 30
+                )
+            }
+            peerServer?.refreshPhotosStats()
+            transferProgressFraction = 0
+            uploadProgressText = ""
+            clearSelection()
+            isSelectMode = false
+
+            if filesFallbackCount > 0 {
+                showToast("\(move ? "Moved" : "Saved") \(okPaths.count)/\(paths.count) (\(filesFallbackCount) to Files → Saved Videos)")
+            } else if convertedCount > 0 {
+                showToast("\(move ? "Moved" : "Saved") \(okPaths.count)/\(paths.count) to iPhone Photos (converted \(convertedCount))")
+            } else {
+                showToast("\(move ? "Moved" : "Saved") \(okPaths.count)/\(paths.count) item(s) to iPhone")
+            }
+            if !currentPath.isEmpty { await loadFolder(path: currentPath) }
+            return
+        }
+
+        // Case 5: Remote Host A -> Remote Host B (try fast /api/file/pull first, relay fallback)
+        var okPaths: [String] = []
+        uploadProgressText = "\(verb) \(paths.count) item(s) to \(toHost.name)..."
+        if let pullBody = try? JSONSerialization.data(withJSONObject: [
+            "sourceBaseUrl": "http://\(srcHost.ip):\(srcHost.port)",
+            "sourceToken": srcHost.token,
+            "paths": paths,
+            "destinationDir": destinationDir,
+            "conflict": "rename"
+        ]),
+           let (pullData, pullResp) = try? await authedDataWithHeal(
+            host: toHost,
+            route: "/api/file/pull",
+            method: "POST",
+            body: pullBody,
+            contentType: "application/json",
+            timeout: 300
+           ),
+           pullResp.statusCode == 200,
+           let parsed = try? JSONDecoder().decode(TransferResponseIOS.self, from: pullData) {
+            for r in parsed.results ?? [] {
+                if let s = r.src, !s.isEmpty { okPaths.append(s) }
             }
         }
+
+        let remaining = paths.filter { !okPaths.contains($0) }
+        for (idx, p) in remaining.enumerated() {
+            transferProgressFraction = Double(idx) / Double(max(1, remaining.count))
+            let fname = MediaSaverIOS.sanitizeFilename(files.first(where: { $0.path == p })?.name ?? URL(fileURLWithPath: p).lastPathComponent)
+            uploadProgressText = "Relaying \(idx + 1)/\(remaining.count): \(fname)"
+            guard let dlReq = authedRequest(host: srcHost, route: "/api/stream", query: [URLQueryItem(name: "path", value: p)], timeout: 300),
+                  let (tmpURL, dlResp) = try? await URLSession.shared.download(for: dlReq),
+                  (dlResp as? HTTPURLResponse)?.statusCode == 200 else { continue }
+            defer { try? FileManager.default.removeItem(at: tmpURL) }
+            if await uploadFileDirect(toHost: toHost, fileURL: tmpURL, filename: fname, destDir: destinationDir) {
+                okPaths.append(p)
+            }
+        }
+
+        if move && !okPaths.isEmpty {
+            let delBody = try? JSONSerialization.data(withJSONObject: ["paths": okPaths, "recycle": useRecycle])
+            _ = try? await authedDataWithHeal(
+                host: srcHost,
+                route: "/api/file/delete",
+                method: "POST",
+                body: delBody,
+                contentType: "application/json",
+                timeout: 30
+            )
+        }
+        transferProgressFraction = 0
         uploadProgressText = ""
         clearSelection()
         isSelectMode = false
@@ -518,18 +1092,63 @@ final class DeckVaultClientStore: ObservableObject {
         }
     }
 
+    private func uploadFileDirect(toHost: SavedHostIOS, fileURL: URL, filename: String, destDir: String) async -> Bool {
+        guard var upReq = authedRequest(
+            host: toHost,
+            route: "/api/file/upload",
+            query: [
+                URLQueryItem(name: "dir", value: destDir),
+                URLQueryItem(name: "name", value: filename),
+                URLQueryItem(name: "conflict", value: "rename")
+            ],
+            method: "POST",
+            timeout: 600
+        ) else { return false }
+        upReq.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        guard let (_, upResp) = try? await URLSession.shared.upload(for: upReq, fromFile: fileURL),
+              (upResp as? HTTPURLResponse)?.statusCode == 200 else {
+            return false
+        }
+        return true
+    }
+
+    private func uniqueLocalFileURL(in dir: URL, filename: String) -> URL {
+        let base = dir.appendingPathComponent(filename)
+        if !FileManager.default.fileExists(atPath: base.path) {
+            return base
+        }
+        let stem = (filename as NSString).deletingPathExtension
+        let ext = (filename as NSString).pathExtension
+        for idx in 1...999 {
+            let nextName = ext.isEmpty ? "\(stem) (\(idx))" : "\(stem) (\(idx)).\(ext)"
+            let candidate = dir.appendingPathComponent(nextName)
+            if !FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+        }
+        return dir.appendingPathComponent("\(UUID().uuidString)_\(filename)")
+    }
+
     func fetchRootsAndFolders(host: SavedHostIOS, path: String?) async -> (drives: [DriveInfoIOS], quickFolders: [QuickFolderIOS], folders: [FolderItemIOS], currentPath: String, parentPath: String) {
+        if host.isLocalDevice {
+            guard let peer = peerServer else { return ([], [], [], "", "") }
+            let roots = peer.localRoots()
+            let target = (path?.isEmpty == false) ? path! : "/Photos Library"
+            let list = peer.localList(path: target, sortBy: "name", order: "asc", filter: "all", query: "")
+            return (roots.drives, roots.quickFolders, list.folders, list.path.isEmpty ? target : list.path, list.parentPath)
+        }
+
         var drivesOut: [DriveInfoIOS] = []
         var qfOut: [QuickFolderIOS] = []
-        if let rReq = authedRequest(host: host, route: "/api/roots", timeout: 8),
-           let (rData, _) = try? await URLSession.shared.data(for: rReq),
+        if let (rData, rResp) = try? await authedDataWithHeal(host: host, route: "/api/roots", timeout: 8),
+           rResp.statusCode == 200,
            let roots = try? JSONDecoder().decode(RootsResponseIOS.self, from: rData) {
-            drivesOut = roots.drives
+            drivesOut = Self.sanitizeDrives(roots.drives)
             qfOut = roots.quickFolders
         }
-        let targetPath = path ?? qfOut.first?.path ?? drivesOut.first?.path ?? ""
+        let targetPath = (path?.isEmpty == false) ? path! : (qfOut.first?.path ?? drivesOut.first?.path ?? "")
         guard !targetPath.isEmpty,
-              let lReq = authedRequest(
+              let (lData, lResp) = try? await authedDataWithHeal(
                 host: host,
                 route: "/api/list",
                 query: [
@@ -540,7 +1159,7 @@ final class DeckVaultClientStore: ObservableObject {
                 ],
                 timeout: 10
               ),
-              let (lData, _) = try? await URLSession.shared.data(for: lReq),
+              lResp.statusCode == 200,
               let list = try? JSONDecoder().decode(ListResponseIOS.self, from: lData) else {
             return (drivesOut, qfOut, [], targetPath, "")
         }
@@ -548,28 +1167,32 @@ final class DeckVaultClientStore: ObservableObject {
     }
 
     func registerThisIPhoneOnHost(_ host: SavedHostIOS, iphoneIP: String, iphonePin: String, deviceName: String? = nil) async {
-        guard !iphoneIP.isEmpty,
-              var req = authedRequest(host: host, route: "/api/fleet/pair", method: "POST", timeout: 8) else {
+        guard !host.isLocalDevice, !iphoneIP.isEmpty else {
             showToast("iPhone Wi-Fi IP unavailable")
             return
         }
         let label = (deviceName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedLabel = label.isEmpty ? DeckVaultPeerServer.currentDeviceName() : label
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+        let body = try? JSONSerialization.data(withJSONObject: [
             "ip": iphoneIP,
             "port": 48720,
             "pin": iphonePin,
             "label": resolvedLabel
         ])
         do {
-            let (_, resp) = try await URLSession.shared.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 500
-            if code == 200 {
+            let (_, resp) = try await authedDataWithHeal(
+                host: host,
+                route: "/api/fleet/pair",
+                method: "POST",
+                body: body,
+                contentType: "application/json",
+                timeout: 8
+            )
+            if resp.statusCode == 200 {
                 _ = await syncFleet(from: host)
                 showToast("Added \(resolvedLabel) to \(host.name)")
             } else {
-                showToast("Could not add iPhone to \(host.name) (HTTP \(code))")
+                showToast("Could not add iPhone to \(host.name) (HTTP \(resp.statusCode))")
             }
         } catch {
             showToast("Failed: \(error.localizedDescription)")
@@ -577,25 +1200,44 @@ final class DeckVaultClientStore: ObservableObject {
     }
 
     func uploadFileURL(_ fileURL: URL, filename: String) async {
-        guard let host = activeHost, !currentPath.isEmpty,
-              var req = authedRequest(
-                host: host,
-                route: "/api/file/upload",
-                query: [
-                    URLQueryItem(name: "dir", value: currentPath),
-                    URLQueryItem(name: "name", value: filename),
-                    URLQueryItem(name: "conflict", value: "rename")
-                ],
-                method: "POST",
-                timeout: 600
-              ) else { return }
+        guard let host = activeHost, !currentPath.isEmpty else { return }
+        let safeName = MediaSaverIOS.sanitizeFilename(filename)
+        if host.isLocalDevice {
+            guard let peer = peerServer else { return }
+            uploadProgressText = "Importing \(safeName)..."
+            do {
+                _ = try await peer.localTransfer(paths: [fileURL.path], destinationDir: currentPath, move: false)
+                uploadProgressText = ""
+                showToast("Saved \(safeName)")
+                await loadFolder(path: currentPath)
+            } catch {
+                uploadProgressText = ""
+                showToast("Import failed: \(error.localizedDescription)")
+            }
+            return
+        }
+        guard var req = authedRequest(
+            host: host,
+            route: "/api/file/upload",
+            query: [
+                URLQueryItem(name: "dir", value: currentPath),
+                URLQueryItem(name: "name", value: safeName),
+                URLQueryItem(name: "conflict", value: "rename")
+            ],
+            method: "POST",
+            timeout: 600
+        ) else { return }
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        uploadProgressText = "Uploading \(filename)..."
+        uploadProgressText = "Uploading \(safeName)..."
         do {
-            _ = try await URLSession.shared.upload(for: req, fromFile: fileURL)
+            let (_, resp) = try await URLSession.shared.upload(for: req, fromFile: fileURL)
             uploadProgressText = ""
-            showToast("Uploaded \(filename)")
-            await loadFolder(path: currentPath)
+            if (resp as? HTTPURLResponse)?.statusCode == 200 {
+                showToast("Uploaded \(safeName)")
+                await loadFolder(path: currentPath)
+            } else {
+                showToast("Upload failed")
+            }
         } catch {
             uploadProgressText = ""
             showToast("Upload failed: \(error.localizedDescription)")
@@ -603,7 +1245,7 @@ final class DeckVaultClientStore: ObservableObject {
     }
 
     func uploadData(_ data: Data, filename: String) async {
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dv_up_\(UUID().uuidString)_\(filename)")
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dv_up_\(UUID().uuidString)_\(MediaSaverIOS.sanitizeFilename(filename))")
         do {
             try data.write(to: tmp)
             defer { try? FileManager.default.removeItem(at: tmp) }
@@ -614,8 +1256,8 @@ final class DeckVaultClientStore: ObservableObject {
     }
 
     func thumbnailURL(for file: FileItemIOS, width: Int = 360) -> URL? {
-        guard let host = activeHost else { return nil }
-        let route = file.mediaType == "video" ? "/api/video/thumbnail" : "/api/image"
+        guard let host = activeHost, !host.isLocalDevice else { return nil }
+        let route = file.isVideo ? "/api/video/thumbnail" : "/api/image"
         var comps = URLComponents()
         comps.scheme = "http"
         comps.host = host.ip
@@ -660,10 +1302,7 @@ final class DeckVaultClientStore: ObservableObject {
         if host.os.lowercased() == "android" {
             comps.path = "/api/stream"
         } else {
-            let cleanName = file.name
-                .replacingOccurrences(of: "/", with: "_")
-                .replacingOccurrences(of: "\\", with: "_")
-            let safeName = cleanName.isEmpty ? "media.\(file.extension.isEmpty ? "mp4" : file.extension)" : cleanName
+            let safeName = MediaSaverIOS.sanitizeFilename(file.name, fallbackExt: file.extension.isEmpty ? "mp4" : file.extension)
             comps.path = "/api/stream/\(safeName)"
         }
         comps.queryItems = [
@@ -675,8 +1314,12 @@ final class DeckVaultClientStore: ObservableObject {
 
     func streamURL(for file: FileItemIOS) -> URL? {
         guard let host = activeHost else { return nil }
+        if host.isLocalDevice {
+            if file.path.hasPrefix("ph://") { return nil }
+            return URL(fileURLWithPath: file.path)
+        }
         let ext = file.extension.lowercased()
-        let needsHls = file.mediaType == "video" && host.ffmpeg && ["mkv", "avi", "ts", "m2ts", "mts", "webm", "flv", "wmv", "mpg", "mpeg", "vob"].contains(ext)
+        let needsHls = file.isVideo && host.ffmpeg && ["mkv", "avi", "ts", "m2ts", "mts", "webm", "flv", "wmv", "mpg", "mpeg", "vob"].contains(ext)
         if needsHls {
             return hlsURL(for: file, host: host)
         }
@@ -684,7 +1327,7 @@ final class DeckVaultClientStore: ObservableObject {
     }
 
     func playableFallbackURL(for file: FileItemIOS) -> URL? {
-        guard let host = activeHost, host.ffmpeg, file.mediaType == "video" else { return nil }
+        guard let host = activeHost, !host.isLocalDevice, host.ffmpeg, file.isVideo else { return nil }
         let ext = file.extension.lowercased()
         let alreadyHls = ["mkv", "avi", "ts", "m2ts", "mts", "webm", "flv", "wmv", "mpg", "mpeg", "vob"].contains(ext)
         if alreadyHls {
@@ -693,72 +1336,173 @@ final class DeckVaultClientStore: ObservableObject {
         return hlsURL(for: file, host: host)
     }
 
-    func downloadToTemp(file: FileItemIOS) async -> URL? {
-        guard let host = activeHost,
-              let req = authedRequest(
-                host: host,
-                route: "/api/stream",
-                query: [URLQueryItem(name: "path", value: file.path)],
-                timeout: 300
-              ) else { return nil }
-        uploadProgressText = "Downloading \(file.name)..."
+    func loadLocalVideoPlayerItem(for file: FileItemIOS) async -> AVPlayerItem? {
+        if file.path.hasPrefix("ph://") {
+            let localId = String(file.path.dropFirst(5))
+            let fetch = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil)
+            guard let asset = fetch.firstObject else { return nil }
+            let opts = PHVideoRequestOptions()
+            opts.isNetworkAccessAllowed = true
+            opts.deliveryMode = .automatic
+            return await withCheckedContinuation { cont in
+                PHImageManager.default().requestPlayerItem(forVideo: asset, options: opts) { item, _ in
+                    cont.resume(returning: item)
+                }
+            }
+        }
+        return AVPlayerItem(url: URL(fileURLWithPath: file.path))
+    }
+
+    func downloadToTemp(file: FileItemIOS, showStatus: Bool = true) async -> URL? {
+        guard let host = activeHost else { return nil }
+        if host.isLocalDevice {
+            if file.path.hasPrefix("ph://"), let peer = peerServer {
+                return try? await peer.localExportAssetToTemp(localIdentifier: String(file.path.dropFirst(5))).url
+            }
+            let local = URL(fileURLWithPath: file.path)
+            return FileManager.default.fileExists(atPath: local.path) ? local : nil
+        }
+
+        guard let req = authedRequest(
+            host: host,
+            route: "/api/stream",
+            query: [URLQueryItem(name: "path", value: file.path)],
+            timeout: 300
+        ) else { return nil }
+        if showStatus {
+            uploadProgressText = "Downloading \(file.name)..."
+        }
         do {
-            let (tmpURL, _) = try await URLSession.shared.download(for: req)
-            let dest = FileManager.default.temporaryDirectory.appendingPathComponent(file.name)
+            let (tmpURL, resp) = try await URLSession.shared.download(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 500
+            guard code == 200 else {
+                try? FileManager.default.removeItem(at: tmpURL)
+                if showStatus {
+                    uploadProgressText = ""
+                    showToast("Download failed (HTTP \(code))")
+                }
+                return nil
+            }
+            let safeName = MediaSaverIOS.sanitizeFilename(file.name, fallbackExt: file.extension.isEmpty ? "bin" : file.extension)
+            let dest = FileManager.default.temporaryDirectory.appendingPathComponent("dv_dl_\(UUID().uuidString)_\(safeName)")
             if FileManager.default.fileExists(atPath: dest.path) {
                 try? FileManager.default.removeItem(at: dest)
             }
             try FileManager.default.moveItem(at: tmpURL, to: dest)
-            uploadProgressText = ""
+            let attrs = try? FileManager.default.attributesOfItem(atPath: dest.path)
+            let sz = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+            if sz == 0 {
+                try? FileManager.default.removeItem(at: dest)
+                if showStatus {
+                    uploadProgressText = ""
+                    showToast("Downloaded file was empty")
+                }
+                return nil
+            }
+            if showStatus { uploadProgressText = "" }
             return dest
         } catch {
-            uploadProgressText = ""
-            showToast("Download failed: \(error.localizedDescription)")
+            if showStatus {
+                uploadProgressText = ""
+                showToast("Download failed: \(error.localizedDescription)")
+            }
             return nil
         }
     }
 
-    func saveFileToPhotos(file: FileItemIOS) async {
-        guard let localURL = await downloadToTemp(file: file) else { return }
-        defer { try? FileManager.default.removeItem(at: localURL) }
-        let isVideo = file.mediaType == "video"
-        do {
-            try await PHPhotoLibrary.shared().performChanges {
-                if isVideo {
-                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: localURL)
-                } else {
-                    PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: localURL)
+    func refreshAllDrives() async {
+        isRefreshingAllDrives = true
+        let localFree = DeckVaultPeerServer.freeDiskBytes()
+        let localTotal = DeckVaultPeerServer.totalDiskBytes()
+        let localRoots = peerServer?.localRoots()
+        let localHost = savedHosts.first(where: { $0.isLocalDevice }) ?? SavedHostIOS.localDevice(name: DeckVaultPeerServer.currentDeviceName())
+
+        let localSnap = DriveSnapshotIOS(
+            host: localHost,
+            isLocalDevice: true,
+            hostName: peerServer?.deviceName ?? DeckVaultPeerServer.currentDeviceName(),
+            os: "iOS",
+            online: true,
+            drives: localRoots?.drives ?? [
+                DriveInfoIOS(
+                    name: "iPhone Storage",
+                    path: "/Photos Library/Videos",
+                    totalBytes: localTotal,
+                    usedBytes: max(0, localTotal - localFree),
+                    freeBytes: localFree
+                )
+            ],
+            quickFolders: localRoots?.quickFolders ?? [
+                QuickFolderIOS(name: "All Videos", path: "/Photos Library/Videos"),
+                QuickFolderIOS(name: "Photo Albums", path: "/Photos Library/Albums"),
+                QuickFolderIOS(name: "All Photos & Videos", path: "/Photos Library"),
+                QuickFolderIOS(name: "Files Documents", path: DeckVaultPeerServer.documentsURL().path)
+            ],
+            error: nil
+        )
+
+        let remotes = savedHosts.filter { !$0.isLocalDevice }
+        let remoteSnaps: [DriveSnapshotIOS] = await withTaskGroup(of: (Int, DriveSnapshotIOS).self) { group in
+            for (idx, host) in remotes.enumerated() {
+                group.addTask {
+                    do {
+                        let (data, resp) = try await self.authedDataWithHeal(host: host, route: "/api/roots", timeout: 6)
+                        guard resp.statusCode == 200 else {
+                            return (idx, DriveSnapshotIOS(
+                                host: host,
+                                isLocalDevice: false,
+                                hostName: host.name,
+                                os: host.os,
+                                online: false,
+                                drives: [],
+                                quickFolders: [],
+                                error: "HTTP \(resp.statusCode)"
+                            ))
+                        }
+                        let roots = try JSONDecoder().decode(RootsResponseIOS.self, from: data)
+                        return (idx, DriveSnapshotIOS(
+                            host: host,
+                            isLocalDevice: false,
+                            hostName: host.name,
+                            os: roots.os ?? host.os,
+                            online: true,
+                            drives: Self.sanitizeDrives(roots.drives),
+                            quickFolders: roots.quickFolders,
+                            error: nil
+                        ))
+                    } catch {
+                        return (idx, DriveSnapshotIOS(
+                            host: host,
+                            isLocalDevice: false,
+                            hostName: host.name,
+                            os: host.os,
+                            online: false,
+                            drives: [],
+                            quickFolders: [],
+                            error: "Offline or unreachable on current Wi-Fi"
+                        ))
+                    }
                 }
             }
-            showToast("Saved to iPhone Photos")
-        } catch {
-            showToast("Save to Photos failed: \(error.localizedDescription)")
+            var ordered = Array<(Int, DriveSnapshotIOS)>()
+            for await item in group {
+                ordered.append(item)
+            }
+            return ordered.sorted { $0.0 < $1.0 }.map { $0.1 }
         }
+
+        self.allSnapshots = [localSnap] + remoteSnaps
+        self.isRefreshingAllDrives = false
     }
 
-    func refreshAllDrives(localFree: Int64, localTotal: Int64) async {
-        var snaps: [DriveSnapshotIOS] = [
-            DriveSnapshotIOS(
-                hostName: "\(DeckVaultPeerServer.currentDeviceName()) (This iPhone)",
-                os: "iOS",
-                drives: [
-                    DriveInfoIOS(
-                        name: "iPhone Storage",
-                        path: "/Photos Library/Videos",
-                        totalBytes: localTotal,
-                        usedBytes: max(0, localTotal - localFree),
-                        freeBytes: localFree
-                    )
-                ]
-            )
-        ]
-        for host in savedHosts {
-            guard let req = authedRequest(host: host, route: "/api/roots", timeout: 6) else { continue }
-            if let (data, _) = try? await URLSession.shared.data(for: req),
-               let roots = try? JSONDecoder().decode(RootsResponseIOS.self, from: data) {
-                snaps.append(DriveSnapshotIOS(hostName: host.name, os: roots.os ?? host.os, drives: roots.drives))
+    func openDriveFromDashboard(snapshot: DriveSnapshotIOS, path: String) {
+        selectedTab = 0
+        if let host = snapshot.host {
+            if activeHost?.hostId == host.hostId {
+                Task { await loadFolder(path: path) }
+            } else {
+                selectHost(host, initialPath: path)
             }
         }
-        self.allSnapshots = snaps
     }
 }

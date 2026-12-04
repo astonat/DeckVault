@@ -3,6 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SavedHostIOS: Codable, Identifiable, Hashable {
+    static let localDeviceId = "local_ios_device"
+
     var id: String { hostId }
     let hostId: String
     var name: String
@@ -11,8 +13,35 @@ struct SavedHostIOS: Codable, Identifiable, Hashable {
     var token: String
     var os: String
     var ffmpeg: Bool
+    var alternateIps: [String]
 
-    init(hostId: String, name: String, ip: String, port: Int, token: String, os: String, ffmpeg: Bool = false) {
+    var isLocalDevice: Bool { hostId == Self.localDeviceId }
+
+    var deviceSymbolName: String {
+        let o = os.lowercased()
+        let n = name.lowercased()
+        if isLocalDevice || o.contains("ios") || n.contains("iphone") {
+            return n.contains("ipad") ? "ipad" : "iphone"
+        }
+        if o.contains("android") {
+            return (n.contains("tab") || n.contains("pad") || n.contains("ultra")) ? "ipad.landscape" : "smartphone"
+        }
+        if n.contains("laptop") || n.contains("book") {
+            return "laptopcomputer"
+        }
+        return "desktopcomputer"
+    }
+
+    init(
+        hostId: String,
+        name: String,
+        ip: String,
+        port: Int,
+        token: String,
+        os: String,
+        ffmpeg: Bool = false,
+        alternateIps: [String] = []
+    ) {
         self.hostId = hostId
         self.name = name
         self.ip = ip
@@ -20,10 +49,48 @@ struct SavedHostIOS: Codable, Identifiable, Hashable {
         self.token = token
         self.os = os
         self.ffmpeg = ffmpeg
+        self.alternateIps = alternateIps
+    }
+
+    static func localDevice(name: String) -> SavedHostIOS {
+        SavedHostIOS(
+            hostId: localDeviceId,
+            name: name.isEmpty ? "This iPhone" : name,
+            ip: "127.0.0.1",
+            port: 48720,
+            token: "local_direct",
+            os: "iOS",
+            ffmpeg: false
+        )
+    }
+
+    func candidateIps() -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in ([ip] + alternateIps) where !raw.isEmpty && raw != "127.0.0.1" {
+            if seen.insert(raw).inserted {
+                out.append(raw)
+            }
+        }
+        return out
+    }
+
+    func withPrimaryIp(_ newIp: String, extraIps: [String] = []) -> SavedHostIOS {
+        var seen = Set<String>()
+        var merged: [String] = []
+        for raw in ([newIp] + extraIps + [ip] + alternateIps) where !raw.isEmpty && raw != "127.0.0.1" {
+            if seen.insert(raw).inserted {
+                merged.append(raw)
+            }
+        }
+        var copy = self
+        copy.ip = merged.first ?? ip
+        copy.alternateIps = Array(merged.dropFirst())
+        return copy
     }
 
     enum CodingKeys: String, CodingKey {
-        case hostId, name, ip, port, token, os, ffmpeg
+        case hostId, name, ip, port, token, os, ffmpeg, alternateIps
     }
 
     init(from decoder: Decoder) throws {
@@ -35,6 +102,7 @@ struct SavedHostIOS: Codable, Identifiable, Hashable {
         token = try c.decode(String.self, forKey: .token)
         os = try c.decodeIfPresent(String.self, forKey: .os) ?? "Device"
         ffmpeg = try c.decodeIfPresent(Bool.self, forKey: .ffmpeg) ?? false
+        alternateIps = try c.decodeIfPresent([String].self, forKey: .alternateIps) ?? []
     }
 }
 
@@ -115,6 +183,26 @@ struct FolderItemIOS: Codable, Identifiable, Hashable {
     let mediaCount: Int
     let hasSubfolders: Bool
 
+    init(
+        name: String,
+        path: String,
+        sizeBytes: Int64,
+        modifiedMs: Int64,
+        percentOfParent: Double,
+        fileCount: Int,
+        mediaCount: Int,
+        hasSubfolders: Bool
+    ) {
+        self.name = name
+        self.path = path
+        self.sizeBytes = sizeBytes
+        self.modifiedMs = modifiedMs
+        self.percentOfParent = percentOfParent
+        self.fileCount = fileCount
+        self.mediaCount = mediaCount
+        self.hasSubfolders = hasSubfolders
+    }
+
     enum CodingKeys: String, CodingKey {
         case name, path, sizeBytes, modifiedMs, percentOfParent, fileCount, mediaCount, hasSubfolders
     }
@@ -136,9 +224,31 @@ struct VideoMetaIOS: Codable, Hashable {
     let durationMs: Int64
     let width: Int
     let height: Int
+    let fps: Double
+    let videoCodec: String
+    let audioCodec: String
+    let bitrate: Int64
+
+    init(
+        durationMs: Int64,
+        width: Int,
+        height: Int,
+        fps: Double = 0,
+        videoCodec: String = "",
+        audioCodec: String = "",
+        bitrate: Int64 = 0
+    ) {
+        self.durationMs = durationMs
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.videoCodec = videoCodec
+        self.audioCodec = audioCodec
+        self.bitrate = bitrate
+    }
 
     enum CodingKeys: String, CodingKey {
-        case durationMs, width, height
+        case durationMs, width, height, fps, videoCodec, audioCodec, bitrate
     }
 
     init(from decoder: Decoder) throws {
@@ -146,6 +256,10 @@ struct VideoMetaIOS: Codable, Hashable {
         durationMs = try c.decodeIfPresent(Int64.self, forKey: .durationMs) ?? 0
         width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 0
         height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 0
+        fps = try c.decodeIfPresent(Double.self, forKey: .fps) ?? 0
+        videoCodec = try c.decodeIfPresent(String.self, forKey: .videoCodec) ?? ""
+        audioCodec = try c.decodeIfPresent(String.self, forKey: .audioCodec) ?? ""
+        bitrate = try c.decodeIfPresent(Int64.self, forKey: .bitrate) ?? 0
     }
 }
 
@@ -158,6 +272,45 @@ struct FileItemIOS: Codable, Identifiable, Hashable {
     let mediaType: String
     let `extension`: String
     let meta: VideoMetaIOS?
+
+    var isVideo: Bool { mediaType == "video" }
+    var isImage: Bool { mediaType == "image" }
+    var isAudio: Bool { mediaType == "audio" }
+    var isPdf: Bool { `extension`.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased() == "pdf" }
+    var isText: Bool {
+        let clean = `extension`.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        return Self.textExtensions.contains(clean)
+    }
+
+    var resolutionLabel: String {
+        guard let m = meta else { return "" }
+        return DeckVaultFormatters.formatResolution(width: m.width, height: m.height)
+    }
+
+    private static let textExtensions: Set<String> = [
+        "txt", "md", "markdown", "json", "xml", "csv", "tsv", "log",
+        "py", "kt", "kts", "java", "js", "ts", "tsx", "jsx", "html", "htm",
+        "css", "scss", "ini", "cfg", "conf", "yaml", "yml", "toml",
+        "bat", "cmd", "ps1", "sh", "bash", "sql", "c", "cpp", "h", "hpp", "rs", "go", "swift"
+    ]
+
+    init(
+        name: String,
+        path: String,
+        sizeBytes: Int64,
+        modifiedMs: Int64,
+        mediaType: String,
+        extension: String,
+        meta: VideoMetaIOS? = nil
+    ) {
+        self.name = name
+        self.path = path
+        self.sizeBytes = sizeBytes
+        self.modifiedMs = modifiedMs
+        self.mediaType = mediaType
+        self.extension = `extension`
+        self.meta = meta
+    }
 
     enum CodingKeys: String, CodingKey {
         case name, path, sizeBytes, modifiedMs, mediaType
@@ -185,6 +338,22 @@ struct RootsResponseIOS: Codable {
     let drives: [DriveInfoIOS]
     let quickFolders: [QuickFolderIOS]
 
+    init(
+        deviceName: String?,
+        hostId: String?,
+        os: String?,
+        ffmpeg: Bool?,
+        drives: [DriveInfoIOS],
+        quickFolders: [QuickFolderIOS]
+    ) {
+        self.deviceName = deviceName
+        self.hostId = hostId
+        self.os = os
+        self.ffmpeg = ffmpeg
+        self.drives = drives
+        self.quickFolders = quickFolders
+    }
+
     enum CodingKeys: String, CodingKey {
         case deviceName, hostId, os, ffmpeg, drives, quickFolders
     }
@@ -204,6 +373,12 @@ struct TreeResponseIOS: Codable {
     let path: String
     let sizeBytes: Int64
     let children: [FolderItemIOS]
+
+    init(path: String, sizeBytes: Int64, children: [FolderItemIOS]) {
+        self.path = path
+        self.sizeBytes = sizeBytes
+        self.children = children
+    }
 
     enum CodingKeys: String, CodingKey {
         case path, sizeBytes, children
@@ -225,6 +400,22 @@ struct ListResponseIOS: Codable {
     let folders: [FolderItemIOS]
     let files: [FileItemIOS]
 
+    init(
+        path: String,
+        name: String,
+        parentPath: String,
+        totalSizeBytes: Int64,
+        folders: [FolderItemIOS],
+        files: [FileItemIOS]
+    ) {
+        self.path = path
+        self.name = name
+        self.parentPath = parentPath
+        self.totalSizeBytes = totalSizeBytes
+        self.folders = folders
+        self.files = files
+    }
+
     enum CodingKeys: String, CodingKey {
         case path, name, parentPath, totalSizeBytes, folders, files
     }
@@ -240,6 +431,28 @@ struct ListResponseIOS: Codable {
     }
 }
 
+struct LargestResponseIOS: Codable {
+    let path: String?
+    let files: [FileItemIOS]
+}
+
+struct SearchResponseIOS: Codable {
+    let files: [FileItemIOS]
+}
+
+struct TransferResultItemIOS: Codable {
+    let src: String?
+    let dest: String?
+    let sizeBytes: Int64?
+}
+
+struct TransferResponseIOS: Codable {
+    let transferredCount: Int?
+    let transferredBytes: Int64?
+    let results: [TransferResultItemIOS]?
+    let errors: [String]?
+}
+
 struct PairResponseIOS: Codable {
     let token: String
     let hostId: String?
@@ -250,9 +463,14 @@ struct PairResponseIOS: Codable {
 
 struct DriveSnapshotIOS: Identifiable {
     let id = UUID()
+    let host: SavedHostIOS?
+    let isLocalDevice: Bool
     let hostName: String
     let os: String
+    let online: Bool
     let drives: [DriveInfoIOS]
+    let quickFolders: [QuickFolderIOS]
+    let error: String?
 }
 
 struct PickedMovieTransferable: Transferable {
@@ -303,5 +521,16 @@ enum DeckVaultFormatters {
             return String(format: "%d:%02d:%02d", h, m, s)
         }
         return String(format: "%d:%02d", m, s)
+    }
+
+    static func formatResolution(width: Int, height: Int) -> String {
+        let h = min(width, height)
+        if width <= 0 || height <= 0 { return "" }
+        if max(width, height) >= 3800 || h >= 2100 { return "4K" }
+        if h >= 1400 { return "1440p" }
+        if h >= 1050 { return "1080p" }
+        if h >= 700 { return "720p" }
+        if h >= 460 { return "480p" }
+        return "\(width)x\(height)"
     }
 }

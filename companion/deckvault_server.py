@@ -224,6 +224,171 @@ class HlsSessionManager:
         return seg_path if seg_path.is_file() else None
 
 
+class IosMp4ExportManager:
+    """Builds and caches iPhone Photos-compatible MP4 files (H.264/hvc1 + AAC + faststart)."""
+
+    MAX_CACHE_FILES = 3
+    MAX_CACHE_BYTES = 2 * 1024 * 1024 * 1024
+
+    def __init__(self, media: Any) -> None:
+        self.media = media
+        self.root = Path.home() / ".deckvault" / "ios_mp4_cache"
+        self.lock = threading.Lock()
+        self.key_locks: dict[str, threading.Lock] = {}
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+
+    def _lock_for(self, key: str) -> threading.Lock:
+        with self.lock:
+            lk = self.key_locks.get(key)
+            if lk is None:
+                lk = threading.Lock()
+                self.key_locks[key] = lk
+            return lk
+
+    def _prune(self, keep_path: Path | None = None) -> None:
+        try:
+            files = [p for p in self.root.glob("*.mp4") if p.is_file()]
+            entries: list[tuple[float, int, Path]] = []
+            total = 0
+            for p in files:
+                try:
+                    st = p.stat()
+                    total += st.st_size
+                    entries.append((st.st_mtime, st.st_size, p))
+                except OSError:
+                    continue
+            entries.sort(key=lambda e: e[0])
+            while len(entries) > self.MAX_CACHE_FILES or total > self.MAX_CACHE_BYTES:
+                if not entries:
+                    break
+                mtime, sz, victim = entries.pop(0)
+                if keep_path is not None and victim.resolve() == keep_path.resolve():
+                    if not entries:
+                        break
+                    entries.append((mtime, sz, victim))
+                    continue
+                try:
+                    victim.unlink(missing_ok=True)
+                    total -= sz
+                except OSError:
+                    pass
+        except Exception:
+            pass
+
+    def _probe_stream_details(self, file_path: str) -> tuple[str, str]:
+        if not self.media.ffprobe:
+            return "", ""
+        cmd = [
+            self.media.ffprobe, "-v", "quiet", "-print_format", "json",
+            "-show_streams", "-select_streams", "v:0", file_path,
+        ]
+        try:
+            out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=15, creationflags=SUBPROCESS_FLAGS)
+            parsed = json.loads(out.decode("utf-8", errors="replace"))
+            streams = parsed.get("streams") or []
+            if streams:
+                v0 = streams[0]
+                return str(v0.get("pix_fmt") or "").lower(), str(v0.get("codec_tag_string") or "").lower()
+        except Exception:
+            pass
+        return "", ""
+
+    def ensure_ios_mp4(self, file_path: str) -> Path:
+        if not self.media.ffmpeg:
+            raise RuntimeError("FFmpeg required for iOS MP4 conversion")
+        if not os.path.isfile(file_path):
+            raise FileNotFoundError("File not found")
+
+        st = os.stat(file_path)
+        sig_raw = f"{os.path.abspath(file_path).lower()}|{st.st_mtime_ns}|{st.st_size}"
+        key = hashlib.sha256(sig_raw.encode("utf-8")).hexdigest()[:32]
+        out_path = self.root / f"{key}.mp4"
+
+        key_lock = self._lock_for(key)
+        with key_lock:
+            if out_path.is_file() and out_path.stat().st_size > 0:
+                try:
+                    os.utime(out_path, None)
+                except OSError:
+                    pass
+                return out_path
+
+            self.root.mkdir(parents=True, exist_ok=True)
+            meta = self.media.probe_video(file_path, st)
+            vcodec = str(meta.get("videoCodec") or "").lower()
+            acodec = str(meta.get("audioCodec") or "").lower()
+            fps = float(meta.get("fps") or 0.0)
+            ext = os.path.splitext(file_path)[1].lower()
+            pix_fmt, _ = self._probe_stream_details(file_path)
+
+            can_copy_h264 = (
+                vcodec in ("h264", "avc1", "avc")
+                and pix_fmt in ("yuv420p", "yuvj420p")
+                and fps <= 60.5
+                and ext in (".mp4", ".m4v", ".mov", ".mkv", ".ts", ".m2ts", ".mts")
+            )
+            can_copy_hevc = (
+                vcodec in ("hevc", "h265", "hvc1", "hev1")
+                and pix_fmt in ("yuv420p", "yuv420p10le")
+                and fps <= 60.5
+                and ext in (".mp4", ".m4v", ".mov", ".mkv", ".ts", ".m2ts", ".mts")
+            )
+            can_copy_audio = acodec in ("aac", "mp4a")
+
+            tmp_path = self.root / f".{key}.{threading.get_ident()}.tmp.mp4"
+            cmd = [
+                self.media.ffmpeg, "-y", "-err_detect", "ignore_err",
+                "-fflags", "+genpts",
+                "-i", file_path,
+                "-map", "0:v:0", "-map", "0:a:0?",
+            ]
+            if can_copy_h264:
+                cmd.extend(["-c:v", "copy"])
+            elif can_copy_hevc:
+                cmd.extend(["-c:v", "copy", "-tag:v", "hvc1"])
+            else:
+                vf = "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+                if fps > 60.5:
+                    vf += ",fps=60"
+                cmd.extend([
+                    "-threads", "0", "-vf", vf,
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                    "-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.2",
+                ])
+
+            if can_copy_audio:
+                cmd.extend(["-c:a", "copy"])
+                if ext in (".ts", ".m2ts", ".mts"):
+                    cmd.extend(["-bsf:a", "aac_adtstoasc"])
+            else:
+                cmd.extend(["-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000"])
+
+            cmd.extend(["-f", "mp4", "-movflags", "+faststart", str(tmp_path)])
+            try:
+                subprocess.run(
+                    cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                    timeout=600,
+                    creationflags=SUBPROCESS_FLAGS,
+                )
+                if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
+                    raise RuntimeError("FFmpeg produced an empty MP4")
+                os.replace(tmp_path, out_path)
+            except Exception:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            self._prune(keep_path=out_path)
+            return out_path
+
+
 def _terminate_process_tree(proc: subprocess.Popen | None) -> None:
     """Terminate an active child process (and its full process tree on Windows) immediately."""
     if proc is None:
@@ -3166,6 +3331,7 @@ class CompanionRuntime:
         self.indexer = DiskIndexer(self.config.get_roots)
         self.media = MediaService(self.cache)
         self.hls_manager = HlsSessionManager(self.media)
+        self.ios_mp4_manager = IosMp4ExportManager(self.media)
         self.jobs = JobManager(self)
         self.active_clients: dict[str, float] = {}
         self._clients_lock = threading.Lock()
@@ -4217,6 +4383,10 @@ def make_handler(rt: CompanionRuntime):
                     force_tc = (qs.get("forceTranscode") or ["0"])[0] == "1"
                     safe = rt.config.resolve_safe_path(raw_path)
                     self._stream_transcoded_playable(safe, start_s, force_transcode=force_tc)
+                elif route == "/api/stream/ios-mp4":
+                    raw_path = (qs.get("path") or [""])[0]
+                    safe = rt.config.resolve_safe_path(raw_path)
+                    self._handle_ios_mp4(safe)
                 elif route.startswith("/api/stream/hls/"):
                     self._handle_hls_stream(route, qs)
                 elif route == "/api/stream" or route.startswith("/api/stream/"):
@@ -4964,6 +5134,16 @@ def make_handler(rt: CompanionRuntime):
                 return
             self._send_file(seg_path, content_type="video/mp2t", cache_seconds=60)
 
+        def _handle_ios_mp4(self, file_path: str) -> None:
+            if not rt.media.ffmpeg:
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "FFmpeg required for iOS MP4 conversion"})
+                return
+            if not os.path.isfile(file_path):
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "File not found"})
+                return
+            out_path = rt.ios_mp4_manager.ensure_ios_mp4(file_path)
+            self._send_file(out_path, content_type="video/mp4")
+
         def _stream_remote_transcoded_playable(self, host: dict[str, Any], query_str: str) -> None:
             if not rt.media.ffmpeg:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "FFmpeg required for live transcode"})
@@ -5325,7 +5505,26 @@ def make_handler(rt: CompanionRuntime):
                         "mediaCount": stats["media"] if stats else -1,
                     })
 
-            for root in rt.config.get_roots():
+            seen_drives: set[str] = set()
+            drive_roots: list[str] = []
+            for raw_root in rt.config.get_roots():
+                norm = os.path.normpath(str(raw_root))
+                if os.name == "nt":
+                    if len(norm) == 2 and norm[1] == ":":
+                        norm += "\\"
+                    if not (len(norm) == 3 and norm[1:3] == ":\\" and norm[0].isalpha()):
+                        continue
+                else:
+                    if norm != "/" and not os.path.ismount(norm):
+                        continue
+                key = norm.lower()
+                if key not in seen_drives and os.path.exists(norm):
+                    seen_drives.add(key)
+                    drive_roots.append(norm)
+            if not drive_roots:
+                drive_roots = detect_windows_drives()
+
+            for root in drive_roots:
                 try:
                     usage = shutil.disk_usage(root)
                     total_b, used_b, free_b = usage.total, usage.used, usage.free

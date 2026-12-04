@@ -1,57 +1,80 @@
-import AVFoundation
 import AVKit
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-private enum OledTheme {
-    static let bg = Color(red: 5.0 / 255.0, green: 6.0 / 255.0, blue: 8.0 / 255.0)
-    static let surface = Color(red: 17.0 / 255.0, green: 21.0 / 255.0, blue: 30.0 / 255.0)
-    static let elevated = Color(red: 25.0 / 255.0, green: 31.0 / 255.0, blue: 44.0 / 255.0)
-    static let border = Color.white.opacity(0.08)
-    static let primary = Color(red: 59.0 / 255.0, green: 130.0 / 255.0, blue: 246.0 / 255.0)
-}
-
 struct DeckVaultRootView: View {
     @ObservedObject var peerServer: DeckVaultPeerServer
     @ObservedObject var store: DeckVaultClientStore
+    @EnvironmentObject var prefs: DeckVaultPrefsIOS
 
     var body: some View {
-        ZStack(alignment: .top) {
-            TabView {
+        let theme = prefs.theme
+        ZStack(alignment: .bottom) {
+            TabView(selection: $store.selectedTab) {
                 BrowseTabView(store: store)
                     .tabItem { Label("Browse", systemImage: "folder.fill") }
+                    .tag(0)
 
                 AllDrivesTabView(store: store)
                     .tabItem { Label("All Drives", systemImage: "internaldrive.fill") }
+                    .tag(1)
 
                 ShareTabView(peerServer: peerServer, store: store)
                     .tabItem { Label("Share", systemImage: "antenna.radiowaves.left.and.right") }
+                    .tag(2)
             }
-            .tint(OledTheme.primary)
+            .tint(theme.primary)
 
             if !store.uploadProgressText.isEmpty || !store.toastMessage.isEmpty {
-                let text = !store.uploadProgressText.isEmpty ? store.uploadProgressText : store.toastMessage
-                Text(text)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(OledTheme.elevated, in: Capsule())
-                    .overlay(Capsule().stroke(OledTheme.primary.opacity(0.6), lineWidth: 1))
-                    .padding(.top, 8)
-                    .transition(.opacity)
+                VStack(spacing: 6) {
+                    if !store.uploadProgressText.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(store.uploadProgressText)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.textPrimary)
+                                .lineLimit(2)
+                            if store.transferProgressFraction > 0 {
+                                ProgressView(value: store.transferProgressFraction)
+                                    .tint(theme.primary)
+                            } else {
+                                ProgressView()
+                                    .tint(theme.primary)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: 360)
+                        .background(theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(theme.primary.opacity(0.65), lineWidth: 1))
+                    } else if !store.toastMessage.isEmpty {
+                        Text(store.toastMessage)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.textPrimary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(theme.elevatedSurface, in: Capsule())
+                            .overlay(Capsule().stroke(theme.primary.opacity(0.6), lineWidth: 1))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 62)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .background(OledTheme.bg)
+        .background(theme.background.ignoresSafeArea())
     }
 }
 
 private struct BrowseTabView: View {
     @ObservedObject var store: DeckVaultClientStore
+    @EnvironmentObject var prefs: DeckVaultPrefsIOS
 
     @State private var showPairSheet = false
     @State private var showFoldersSheet = false
+    @State private var showCustomizeSheet = false
+    @State private var showSettingsSheet = false
     @State private var showPhotosPicker = false
     @State private var showFilesImporter = false
     @State private var showNewFolderAlert = false
@@ -59,29 +82,39 @@ private struct BrowseTabView: View {
 
     @State private var renameTarget: FileItemIOS?
     @State private var renameText = ""
+    @State private var detailsFile: FileItemIOS?
+    @State private var deleteConfirmTargets: [FileItemIOS]?
 
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var activeVideoItem: VideoPlayerItem?
-    @State private var activeImageItem: FileItemIOS?
+    @State private var activeImageContext: ImageGalleryContext?
+    @State private var activePreviewFile: FileItemIOS?
     @State private var shareURLItem: ShareURLItem?
     @State private var showTransferSheet = false
 
-    private let gridColumns = [GridItem(.adaptive(minimum: 155), spacing: 10)]
+    private var gridColumns: [GridItem] {
+        if prefs.gridColumns <= 0 {
+            return [GridItem(.adaptive(minimum: 155), spacing: 10)]
+        }
+        return Array(repeating: GridItem(.flexible(), spacing: 10), count: max(1, min(6, prefs.gridColumns)))
+    }
 
     var body: some View {
+        let theme = prefs.theme
         NavigationStack {
             VStack(spacing: 0) {
-                hostHeaderBar
+                topHeaderBar(theme: theme)
+                deviceSwitcherStrip(theme: theme)
                 if store.activeHost != nil {
-                    drivesAndQuickStrip
-                    controlsBar
+                    drivesAndQuickStrip(theme: theme)
+                    controlsBar(theme: theme)
                 }
-                mainContent
+                mainContent(theme: theme)
                 if store.isSelectMode && !store.selectedPaths.isEmpty {
-                    selectionActionBar
+                    selectionActionBar(theme: theme)
                 }
             }
-            .background(OledTheme.bg)
+            .background(theme.background.ignoresSafeArea())
             .navigationBarHidden(true)
         }
         .sheet(isPresented: $showPairSheet) {
@@ -89,6 +122,25 @@ private struct BrowseTabView: View {
         }
         .sheet(isPresented: $showFoldersSheet) {
             FoldersDrawerSheet(store: store)
+        }
+        .sheet(isPresented: $showCustomizeSheet) {
+            QuickCustomizeSheet(onOpenAllSettings: {
+                showCustomizeSheet = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                    showSettingsSheet = true
+                }
+            })
+        }
+        .sheet(isPresented: $showSettingsSheet) {
+            SettingsSheetView(
+                store: store,
+                onOpenPairSheet: {
+                    showSettingsSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        showPairSheet = true
+                    }
+                }
+            )
         }
         .sheet(isPresented: $showTransferSheet) {
             TransferDestinationSheet(store: store)
@@ -140,129 +192,184 @@ private struct BrowseTabView: View {
             }
             Button("Cancel", role: .cancel) { renameTarget = nil }
         }
-        .sheet(item: $activeVideoItem) { item in
-            VideoPlayerSheet(
-                file: item.file,
-                url: item.url,
-                fallbackURL: item.fallbackURL,
-                token: item.token,
-                store: store
-            )
+        .confirmationDialog(
+            "Delete \(deleteConfirmTargets?.count ?? 0) item(s)?",
+            isPresented: Binding(get: { deleteConfirmTargets != nil }, set: { if !$0 { deleteConfirmTargets = nil } }),
+            titleVisibility: .visible
+        ) {
+            if store.activeHost?.isLocalDevice != true {
+                Button("Move to Recycle Bin") {
+                    if let targets = deleteConfirmTargets {
+                        deleteConfirmTargets = nil
+                        Task { await store.deleteItems(paths: targets.map { $0.path }, permanent: false) }
+                    }
+                }
+            }
+            Button("Permanently Delete", role: .destructive) {
+                if let targets = deleteConfirmTargets {
+                    deleteConfirmTargets = nil
+                    Task { await store.deleteItems(paths: targets.map { $0.path }, permanent: true) }
+                }
+            }
+            Button("Cancel", role: .cancel) { deleteConfirmTargets = nil }
         }
-        .sheet(item: $activeImageItem) { file in
-            ImageViewerSheet(store: store, file: file)
+        .sheet(item: $activeVideoItem) { item in
+            VideoPlayerSheet(item: item, store: store)
+        }
+        .sheet(item: $activeImageContext) { ctx in
+            ImageViewerSheet(store: store, images: ctx.images, initialIndex: ctx.initialIndex)
+        }
+        .sheet(item: $activePreviewFile) { file in
+            FilePreviewSheet(store: store, file: file)
+        }
+        .sheet(item: $detailsFile) { file in
+            FileDetailsSheet(file: file)
         }
         .sheet(item: $shareURLItem) { item in
             ActivityShareSheet(activityItems: [item.url])
         }
     }
 
-    private var hostHeaderBar: some View {
+    private func topHeaderBar(theme: DeckThemeTokens) -> some View {
         HStack(spacing: 8) {
-            Menu {
-                ForEach(store.savedHosts) { h in
-                    Button {
-                        store.selectHost(h)
-                    } label: {
-                        Label("\(h.name) (\(h.os))", systemImage: h.hostId == store.activeHost?.hostId ? "checkmark.circle.fill" : "desktopcomputer")
-                    }
-                }
-                if let cur = store.activeHost {
-                    Divider()
-                    Button {
-                        Task {
-                            let count = await store.syncFleet(from: cur)
-                            store.showToast(count > 0 ? "Synced \(count) device(s)" : "No extra paired devices found")
-                        }
-                    } label: {
-                        Label("Sync All Devices from \(cur.name)", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    Button(role: .destructive) {
-                        store.removeHost(cur)
-                    } label: {
-                        Label("Disconnect \(cur.name)", systemImage: "trash")
-                    }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "desktopcomputer")
-                        .foregroundStyle(OledTheme.primary)
-                    Text(store.activeHost?.name ?? "No Device Paired")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(OledTheme.surface, in: Capsule())
-                .overlay(Capsule().stroke(OledTheme.border, lineWidth: 1))
-            }
-
-            Spacer()
-
             if store.activeHost != nil {
                 Button {
                     showFoldersSheet = true
                 } label: {
-                    Label("Folders", systemImage: "sidebar.left")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(OledTheme.surface, in: Capsule())
-                        .overlay(Capsule().stroke(OledTheme.border, lineWidth: 1))
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder.fill")
+                        Text("Folders")
+                            .lineLimit(1)
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(theme.onPrimaryContainer)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(theme.primaryContainer, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.primary.opacity(0.45), lineWidth: 1))
                 }
+            }
+
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(store.isSpaceHogsMode ? "Largest Space Hogs" : (store.currentFolderName.isEmpty ? (store.activeHost?.name ?? "DeckVault") : store.currentFolderName))
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(theme.textPrimary)
+                        .lineLimit(1)
+
+                    if store.isSpaceHogsMode {
+                        Button("Exit") {
+                            store.exitSpaceHogs()
+                        }
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(theme.tertiaryContainer, in: Capsule())
+                        .foregroundStyle(theme.onTertiaryContainer)
+                    }
+                }
+                Text(headerSubtitle)
+                    .font(.caption2)
+                    .foregroundStyle(theme.textSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                store.selectedTab = 1
+            } label: {
+                Image(systemName: "internaldrive.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.primary)
+                    .padding(8)
+                    .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 11))
+                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(theme.hairlineBorder, lineWidth: 1))
             }
 
             Button {
-                showPairSheet = true
+                showSettingsSheet = true
             } label: {
-                Image(systemName: "plus.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(OledTheme.primary)
+                Image(systemName: "gearshape.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(theme.textSecondary)
+                    .padding(8)
+                    .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 11))
+                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(theme.hairlineBorder, lineWidth: 1))
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
     }
 
-    private var drivesAndQuickStrip: some View {
+    private var headerSubtitle: String {
+        var parts: [String] = []
+        if store.currentFolderSizeBytes >= 0 && !store.isSpaceHogsMode {
+            parts.append(DeckVaultFormatters.formatBytes(store.currentFolderSizeBytes))
+        } else if !store.currentPath.isEmpty {
+            parts.append(store.currentPath)
+        }
+        if !store.files.isEmpty {
+            parts.append("\(store.files.count) items")
+        }
+        return parts.isEmpty ? (store.activeHost?.name ?? "Select a device") : parts.joined(separator: " • ")
+    }
+
+    private func deviceSwitcherStrip(theme: DeckThemeTokens) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(store.drives) { dr in
+            HStack(spacing: 6) {
+                ForEach(store.savedHosts) { host in
+                    let active = host.hostId == store.activeHost?.hostId
                     Button {
-                        Task { await store.loadFolder(path: dr.path) }
+                        store.selectHost(host)
                     } label: {
                         HStack(spacing: 5) {
-                            Image(systemName: "internaldrive")
-                            Text(dr.name)
+                            Image(systemName: host.deviceSymbolName)
+                                .font(.caption)
+                                .foregroundStyle(active ? theme.onPrimaryContainer : theme.textSecondary)
+                            Text(host.isLocalDevice ? "This iPhone" : host.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(active ? theme.onPrimaryContainer : theme.textPrimary)
+                                .lineLimit(1)
                         }
-                        .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(store.currentPath == dr.path ? OledTheme.primary.opacity(0.25) : OledTheme.surface, in: Capsule())
-                        .overlay(Capsule().stroke(store.currentPath == dr.path ? OledTheme.primary : OledTheme.border, lineWidth: 1))
+                        .background(active ? theme.primaryContainer : theme.cardSurface, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(active ? theme.primary : theme.hairlineBorder, lineWidth: 1))
                     }
-                    .foregroundStyle(.white)
+                    .contextMenu {
+                        if !host.isLocalDevice {
+                            Button {
+                                Task {
+                                    let count = await store.syncFleet(from: host)
+                                    store.showToast(count > 0 ? "Synced \(count) device(s)" : "No extra paired devices found")
+                                }
+                            } label: {
+                                Label("Sync Paired Devices", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            Button(role: .destructive) {
+                                store.removeHost(host)
+                            } label: {
+                                Label("Remove \(host.name)", systemImage: "trash")
+                            }
+                        }
+                    }
                 }
-                ForEach(store.quickFolders) { qf in
-                    Button {
-                        Task { await store.loadFolder(path: qf.path) }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "bolt.fill")
-                                .foregroundStyle(OledTheme.primary)
-                            Text(qf.name)
-                        }
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(store.currentPath == qf.path ? OledTheme.primary.opacity(0.25) : OledTheme.surface, in: Capsule())
-                        .overlay(Capsule().stroke(store.currentPath == qf.path ? OledTheme.primary : OledTheme.border, lineWidth: 1))
+
+                Button {
+                    showPairSheet = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus.circle.fill")
+                        Text("Pair")
                     }
-                    .foregroundStyle(.white)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.primary.opacity(0.45), lineWidth: 1))
                 }
             }
             .padding(.horizontal, 12)
@@ -270,7 +377,79 @@ private struct BrowseTabView: View {
         }
     }
 
-    private var controlsBar: some View {
+    @ViewBuilder
+    private func drivesAndQuickStrip(theme: DeckThemeTokens) -> some View {
+        let showDrives = prefs.showDriveGauges && !store.drives.isEmpty
+        let showQuick = prefs.showQuickFolders && !store.quickFolders.isEmpty
+        if showDrives || showQuick {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    if showDrives {
+                        ForEach(store.drives) { dr in
+                            let isSelected = store.currentPath.lowercased().hasPrefix(dr.path.lowercased())
+                            let usedFrac = dr.totalBytes > 0 ? min(1.0, max(0.0, Double(dr.usedBytes) / Double(dr.totalBytes))) : 0.0
+                            Button {
+                                Task { await store.loadFolder(path: dr.path) }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "internaldrive")
+                                            .font(.caption2)
+                                            .foregroundStyle(isSelected ? theme.primary : theme.textSecondary)
+                                        Text(dr.name)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(theme.textPrimary)
+                                        Text("\(DeckVaultFormatters.formatBytes(dr.freeBytes)) free")
+                                            .font(.caption2)
+                                            .foregroundStyle(theme.textSecondary)
+                                    }
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule().fill(theme.elevatedSurface)
+                                            Capsule()
+                                                .fill(usedFrac > 0.90 ? theme.dangerMuted : theme.primary)
+                                                .frame(width: max(2, geo.size.width * usedFrac))
+                                        }
+                                    }
+                                    .frame(height: 3)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(isSelected ? theme.primaryContainer.opacity(0.65) : theme.cardSurface, in: RoundedRectangle(cornerRadius: 11))
+                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(isSelected ? theme.primary.opacity(0.7) : theme.hairlineBorder, lineWidth: 1))
+                            }
+                        }
+                    }
+
+                    if showQuick {
+                        ForEach(store.quickFolders) { qf in
+                            let isSelected = store.currentPath.caseInsensitiveCompare(qf.path) == .orderedSame
+                            Button {
+                                Task { await store.loadFolder(path: qf.path) }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(theme.secondary)
+                                    Text(qf.name)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(isSelected ? theme.onSecondaryContainer : theme.textPrimary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(isSelected ? theme.secondaryContainer : theme.cardSurface, in: RoundedRectangle(cornerRadius: 11))
+                                .overlay(RoundedRectangle(cornerRadius: 11).stroke(isSelected ? theme.secondary.opacity(0.6) : theme.hairlineBorder, lineWidth: 1))
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+            }
+        }
+    }
+
+    private func controlsBar(theme: DeckThemeTokens) -> some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 Button {
@@ -279,14 +458,15 @@ private struct BrowseTabView: View {
                     Image(systemName: "arrow.up")
                         .font(.caption.weight(.bold))
                         .padding(8)
-                        .background(OledTheme.surface, in: Circle())
+                        .background(theme.cardSurface, in: Circle())
+                        .overlay(Circle().stroke(theme.hairlineBorder, lineWidth: 1))
                 }
                 .disabled(store.parentPath.isEmpty)
-                .foregroundStyle(store.parentPath.isEmpty ? Color.gray : Color.white)
+                .foregroundStyle(store.parentPath.isEmpty ? theme.textSecondary.opacity(0.4) : theme.textPrimary)
 
                 Text(store.currentPath.isEmpty ? "Select a drive" : store.currentPath)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.head)
 
@@ -313,58 +493,116 @@ private struct BrowseTabView: View {
                         .font(.caption.weight(.bold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(OledTheme.primary, in: Capsule())
-                        .foregroundStyle(.white)
+                        .background(theme.primary, in: Capsule())
+                        .foregroundStyle(theme.onPrimary)
                 }
             }
             .padding(.horizontal, 12)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField("Search folder...", text: $store.searchQuery)
+                        .foregroundStyle(theme.textSecondary)
+                    TextField(store.recursiveSearch ? "Search subfolders..." : "Filter folder...", text: $store.searchQuery)
                         .textFieldStyle(.plain)
                         .font(.caption)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(theme.textPrimary)
                         .onSubmit {
                             if !store.currentPath.isEmpty {
                                 Task { await store.loadFolder(path: store.currentPath) }
                             }
                         }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(OledTheme.surface, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(OledTheme.border, lineWidth: 1))
-
-                Menu {
-                    ForEach([("size:desc", "Size ↓"), ("date:desc", "Newest"), ("name:asc", "Name A–Z")], id: \.0) { key, label in
+                    if !store.searchQuery.isEmpty {
                         Button {
-                            store.mainSortMode = key
+                            store.searchQuery = ""
                             if !store.currentPath.isEmpty {
                                 Task { await store.loadFolder(path: store.currentPath) }
                             }
                         } label: {
-                            Label(label, systemImage: store.mainSortMode == key ? "checkmark" : "")
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(theme.textSecondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 11))
+                .overlay(RoundedRectangle(cornerRadius: 11).stroke(theme.hairlineBorder, lineWidth: 1))
+
+                // View mode pill switcher
+                HStack(spacing: 2) {
+                    Button {
+                        prefs.viewMode = "grid"
+                    } label: {
+                        Image(systemName: "square.grid.2x2")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 6)
+                            .background(prefs.viewMode == "grid" ? theme.primaryContainer : .clear, in: RoundedRectangle(cornerRadius: 8))
+                            .foregroundStyle(prefs.viewMode == "grid" ? theme.onPrimaryContainer : theme.textSecondary)
+                    }
+                    Button {
+                        prefs.viewMode = "list"
+                    } label: {
+                        Image(systemName: "list.bullet")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 6)
+                            .background(prefs.viewMode == "list" ? theme.primaryContainer : .clear, in: RoundedRectangle(cornerRadius: 8))
+                            .foregroundStyle(prefs.viewMode == "list" ? theme.onPrimaryContainer : theme.textSecondary)
+                    }
+                }
+                .padding(2)
+                .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.hairlineBorder, lineWidth: 1))
+
+                Menu {
+                    ForEach([
+                        ("size", "Size"),
+                        ("date", "Modified"),
+                        ("name", "Name"),
+                        ("duration", "Duration"),
+                        ("type", "Type")
+                    ], id: \.0) { key, label in
+                        let curParts = prefs.mainSortMode.split(separator: ":").map(String.init)
+                        let curKey = curParts.first ?? "size"
+                        let curOrder = curParts.count > 1 ? curParts[1] : "desc"
+                        Button {
+                            if curKey == key {
+                                prefs.mainSortMode = "\(key):\(curOrder == "desc" ? "asc" : "desc")"
+                            } else {
+                                prefs.mainSortMode = "\(key):\(key == "name" ? "asc" : "desc")"
+                            }
+                            if !store.currentPath.isEmpty {
+                                Task { await store.loadFolder(path: store.currentPath) }
+                            }
+                        } label: {
+                            if curKey == key {
+                                Label("\(label) (\(curOrder == "desc" ? "↓" : "↑"))", systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
                         }
                     }
                 } label: {
                     Image(systemName: "arrow.up.arrow.down")
                         .font(.caption.weight(.semibold))
                         .padding(8)
-                        .background(OledTheme.surface, in: RoundedRectangle(cornerRadius: 10))
-                        .foregroundStyle(.white)
+                        .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.hairlineBorder, lineWidth: 1))
+                        .foregroundStyle(theme.secondary)
                 }
 
                 Button {
-                    store.viewMode = store.viewMode == "grid" ? "list" : "grid"
+                    showCustomizeSheet = true
                 } label: {
-                    Image(systemName: store.viewMode == "grid" ? "list.bullet" : "square.grid.2x2")
+                    Image(systemName: "slider.horizontal.3")
                         .font(.caption.weight(.semibold))
                         .padding(8)
-                        .background(OledTheme.surface, in: RoundedRectangle(cornerRadius: 10))
-                        .foregroundStyle(.white)
+                        .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.hairlineBorder, lineWidth: 1))
+                        .foregroundStyle(theme.primary)
                 }
 
                 Button {
@@ -374,17 +612,44 @@ private struct BrowseTabView: View {
                         .font(.caption.weight(.bold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
-                        .background(store.isSelectMode ? OledTheme.primary : OledTheme.surface, in: RoundedRectangle(cornerRadius: 10))
-                        .foregroundStyle(.white)
+                        .background(store.isSelectMode ? theme.primary : theme.cardSurface, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(store.isSelectMode ? theme.primary : theme.hairlineBorder, lineWidth: 1))
+                        .foregroundStyle(store.isSelectMode ? theme.onPrimary : theme.textPrimary)
                 }
             }
             .padding(.horizontal, 12)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach([("all", "All"), ("video", "Video"), ("image", "Images"), ("audio", "Audio"), ("large", "100MB+")], id: \.0) { key, label in
+                    if store.activeHost?.isLocalDevice != true {
                         Button {
-                            store.mediaFilter = key
+                            store.recursiveSearch.toggle()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.turn.down.right")
+                                    .font(.caption2)
+                                Text(store.recursiveSearch ? "Subfolders" : "This Folder")
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(store.recursiveSearch ? theme.secondaryContainer : theme.cardSurface, in: RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(theme.hairlineBorder, lineWidth: 1))
+                            .foregroundStyle(store.recursiveSearch ? theme.onSecondaryContainer : theme.textSecondary)
+                        }
+                    }
+
+                    ForEach([
+                        ("all", "All"),
+                        ("video", "Videos"),
+                        ("image", "Photos"),
+                        ("audio", "Audio"),
+                        ("media", "Media"),
+                        ("large", ">100 MB")
+                    ], id: \.0) { key, label in
+                        let sel = prefs.mediaFilter == key
+                        Button {
+                            prefs.mediaFilter = key
                             if !store.currentPath.isEmpty {
                                 Task { await store.loadFolder(path: store.currentPath) }
                             }
@@ -393,8 +658,9 @@ private struct BrowseTabView: View {
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(store.mediaFilter == key ? OledTheme.primary : OledTheme.surface, in: Capsule())
-                                .foregroundStyle(.white)
+                                .background(sel ? theme.primaryContainer : theme.cardSurface, in: RoundedRectangle(cornerRadius: 9))
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(sel ? theme.primary.opacity(0.6) : theme.hairlineBorder, lineWidth: 1))
+                                .foregroundStyle(sel ? theme.onPrimaryContainer : theme.textSecondary)
                         }
                     }
                 }
@@ -405,35 +671,58 @@ private struct BrowseTabView: View {
     }
 
     @ViewBuilder
-    private var mainContent: some View {
+    private func mainContent(theme: DeckThemeTokens) -> some View {
         if store.activeHost == nil {
             VStack(spacing: 14) {
                 Spacer()
                 Image(systemName: "ipad.and.iphone")
                     .font(.system(size: 46))
-                    .foregroundStyle(OledTheme.primary)
+                    .foregroundStyle(theme.primary)
                 Text("Pair Your PC, Fold or Tablet")
                     .font(.headline)
-                    .foregroundStyle(.white)
-                Text("Scan your local Wi-Fi or enter your PC's IP and 6-digit PIN to browse drives, stream videos, and transfer iPhone photos.")
+                    .foregroundStyle(theme.textPrimary)
+                Text("Scan your local Wi-Fi or enter your 6-digit PIN to browse drives, stream videos, and transfer iPhone photos.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textSecondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 28)
                 Button("Pair Device") { showPairSheet = true }
                     .buttonStyle(.borderedProminent)
-                    .tint(OledTheme.primary)
+                    .tint(theme.primary)
                 Spacer()
             }
         } else if store.isLoading && store.files.isEmpty && store.listFolders.isEmpty {
             VStack {
                 Spacer()
                 ProgressView("Loading...")
-                    .tint(OledTheme.primary)
-                    .foregroundStyle(.secondary)
+                    .tint(theme.primary)
+                    .foregroundStyle(theme.textSecondary)
+                Spacer()
+            }
+        } else if store.files.isEmpty && store.listFolders.isEmpty {
+            VStack(spacing: 12) {
+                Spacer()
+                Image(systemName: "folder")
+                    .font(.system(size: 38))
+                    .foregroundStyle(theme.textSecondary)
+                Text("No items in this folder")
+                    .font(.headline)
+                    .foregroundStyle(theme.textPrimary)
+                if prefs.mediaFilter != "all" || !store.searchQuery.isEmpty {
+                    Button("Clear Filters") {
+                        prefs.mediaFilter = "all"
+                        store.searchQuery = ""
+                        if !store.currentPath.isEmpty {
+                            Task { await store.loadFolder(path: store.currentPath) }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.primary)
+                }
                 Spacer()
             }
         } else {
+            let maxFileBytes = max(Int64(1), store.files.map { $0.sizeBytes }.max() ?? 1)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if !store.listFolders.isEmpty {
@@ -443,37 +732,37 @@ private struct BrowseTabView: View {
                             } label: {
                                 HStack(spacing: 10) {
                                     Image(systemName: "folder.fill")
-                                        .foregroundStyle(OledTheme.primary)
+                                        .foregroundStyle(theme.primary)
                                     Text(folder.name)
                                         .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(theme.textPrimary)
                                         .lineLimit(1)
                                     Spacer()
                                     Text(folder.sizeBytes >= 0
                                          ? DeckVaultFormatters.formatBytes(folder.sizeBytes)
                                          : (folder.fileCount >= 0 ? "\(folder.fileCount) items" : "—"))
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(theme.textSecondary)
                                     Image(systemName: "chevron.right")
                                         .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(theme.textSecondary)
                                 }
                                 .padding(12)
-                                .background(OledTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(OledTheme.border, lineWidth: 1))
+                                .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 14))
+                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(theme.hairlineBorder, lineWidth: 1))
                             }
                         }
                     }
 
-                    if store.viewMode == "grid" {
+                    if prefs.viewMode == "grid" {
                         LazyVGrid(columns: gridColumns, spacing: 10) {
                             ForEach(store.files) { file in
-                                fileGridCard(file)
+                                fileGridCard(file, theme: theme)
                             }
                         }
                     } else {
                         ForEach(store.files) { file in
-                            fileListRow(file)
+                            fileListRow(file, maxFileBytes: maxFileBytes, theme: theme)
                         }
                     }
                 }
@@ -493,17 +782,30 @@ private struct BrowseTabView: View {
             store.toggleSelection(file.path)
             return
         }
-        if file.mediaType == "image" {
-            activeImageItem = file
-        } else if file.mediaType == "video" || file.mediaType == "audio" {
-            if let url = store.streamURL(for: file) {
+        if file.isImage {
+            let imgs = store.files.filter { $0.isImage }
+            let idx = imgs.firstIndex(where: { $0.path == file.path }) ?? 0
+            activeImageContext = ImageGalleryContext(images: imgs.isEmpty ? [file] : imgs, initialIndex: idx)
+        } else if file.isVideo || file.isAudio {
+            if store.activeHost?.isLocalDevice == true && file.path.hasPrefix("ph://") {
+                activeVideoItem = VideoPlayerItem(
+                    file: file,
+                    url: nil,
+                    fallbackURL: nil,
+                    token: "",
+                    isLocalPhotoAsset: true
+                )
+            } else if let url = store.streamURL(for: file) {
                 activeVideoItem = VideoPlayerItem(
                     file: file,
                     url: url,
                     fallbackURL: store.playableFallbackURL(for: file),
-                    token: store.activeHost?.token ?? ""
+                    token: store.activeHost?.token ?? "",
+                    isLocalPhotoAsset: false
                 )
             }
+        } else if file.isPdf || file.isText {
+            activePreviewFile = file
         } else {
             Task {
                 if let local = await store.downloadToTemp(file: file) {
@@ -513,18 +815,18 @@ private struct BrowseTabView: View {
         }
     }
 
-    private var selectionActionBar: some View {
+    private func selectionActionBar(theme: DeckThemeTokens) -> some View {
         HStack(spacing: 10) {
             Text("\(store.selectedPaths.count) selected")
                 .font(.caption.weight(.bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(theme.textPrimary)
                 .lineLimit(1)
 
             Button("All") {
                 store.selectAllFiles()
             }
             .font(.caption.weight(.semibold))
-            .foregroundStyle(OledTheme.primary)
+            .foregroundStyle(theme.primary)
 
             Spacer()
 
@@ -533,10 +835,10 @@ private struct BrowseTabView: View {
             } label: {
                 Label("Move / Copy", systemImage: "folder.badge.plus")
                     .font(.caption.weight(.bold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(OledTheme.primary, in: Capsule())
-                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(theme.primary, in: Capsule())
+                    .foregroundStyle(theme.onPrimary)
             }
 
             Button {
@@ -545,24 +847,27 @@ private struct BrowseTabView: View {
                 Image(systemName: "square.and.arrow.down")
                     .font(.caption.weight(.bold))
                     .padding(8)
-                    .background(OledTheme.elevated, in: Circle())
-                    .foregroundStyle(.white)
+                    .background(theme.elevatedSurface, in: Circle())
+                    .foregroundStyle(theme.textPrimary)
             }
 
             Button {
-                Task { await store.deleteSelected(permanent: false) }
+                let targets = store.files.filter { store.selectedPaths.contains($0.path) }
+                if !targets.isEmpty {
+                    deleteConfirmTargets = targets
+                }
             } label: {
                 Image(systemName: "trash")
                     .font(.caption.weight(.bold))
                     .padding(8)
-                    .background(Color.red.opacity(0.25), in: Circle())
-                    .foregroundStyle(.red)
+                    .background(theme.dangerMuted.opacity(0.22), in: Circle())
+                    .foregroundStyle(theme.dangerMuted)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(OledTheme.surface)
-        .overlay(Rectangle().frame(height: 1).foregroundStyle(OledTheme.border), alignment: .top)
+        .background(theme.panelSurface)
+        .overlay(Rectangle().frame(height: 1).foregroundStyle(theme.hairlineBorder), alignment: .top)
     }
 
     @ViewBuilder
@@ -579,7 +884,7 @@ private struct BrowseTabView: View {
         } label: {
             Label("Move / Copy...", systemImage: "folder.badge.plus")
         }
-        if file.mediaType == "image" || file.mediaType == "video" {
+        if file.isImage || file.isVideo {
             Button {
                 Task { await store.saveFileToPhotos(file: file) }
             } label: {
@@ -596,130 +901,238 @@ private struct BrowseTabView: View {
             Label("Share / Save to Files", systemImage: "square.and.arrow.up")
         }
         Button {
-            renameText = file.name
-            renameTarget = file
+            detailsFile = file
         } label: {
-            Label("Rename", systemImage: "pencil")
+            Label("File Details", systemImage: "info.circle")
+        }
+        if !file.path.hasPrefix("ph://") {
+            Button {
+                renameText = file.name
+                renameTarget = file
+            } label: {
+                Label("Rename", systemImage: "pencil")
+            }
+        }
+        if store.activeHost?.isLocalDevice != true {
+            Button {
+                Task { await store.deleteItem(path: file.path, permanent: false) }
+            } label: {
+                Label("Move to Recycle Bin", systemImage: "trash")
+            }
         }
         Button(role: .destructive) {
-            Task { await store.deleteItem(path: file.path, permanent: false) }
+            deleteConfirmTargets = [file]
         } label: {
-            Label("Move to Recycle Bin", systemImage: "trash")
+            Label("Permanently Delete", systemImage: "trash.fill")
         }
     }
 
-    private func fileGridCard(_ file: FileItemIOS) -> some View {
+    private func fileGridCard(_ file: FileItemIOS, theme: DeckThemeTokens) -> some View {
         let isSel = store.selectedPaths.contains(file.path)
         return Button {
             openFile(file)
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                ZStack(alignment: .bottomTrailing) {
-                    if (file.mediaType == "video" || file.mediaType == "image"),
-                       let thumbURL = store.thumbnailURL(for: file, width: 360) {
-                        AuthedAsyncImage(url: thumbURL, token: store.activeHost?.token ?? "")
-                            .frame(height: 104)
-                            .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack {
+                    if (file.isVideo || file.isImage), let host = store.activeHost {
+                        CachedThumbView(host: host, file: file, width: 420)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .clipped()
                     } else {
                         ZStack {
                             Color.black
-                            Image(systemName: file.mediaType == "audio" ? "music.note" : "doc.fill")
-                                .font(.title2)
-                                .foregroundStyle(OledTheme.primary)
+                            VStack(spacing: 4) {
+                                Image(systemName: file.isAudio ? "music.note" : (file.isPdf ? "doc.richtext" : "doc.fill"))
+                                    .font(.title2)
+                                    .foregroundStyle(theme.secondary)
+                                if !file.extension.isEmpty {
+                                    Text(file.extension.uppercased())
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(theme.textSecondary)
+                                }
+                            }
                         }
-                        .frame(height: 104)
                     }
 
-                    if let dur = file.meta?.durationMs, dur > 0 {
-                        Text(DeckVaultFormatters.formatDuration(dur))
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
-                            .padding(5)
-                    }
-
-                    if store.isSelectMode {
-                        VStack {
-                            HStack {
-                                Image(systemName: isSel ? "checkmark.circle.fill" : "circle")
-                                    .font(.title3)
-                                    .foregroundStyle(isSel ? OledTheme.primary : .white.opacity(0.8))
-                                    .background(Color.black.opacity(0.45), in: Circle())
-                                    .padding(6)
-                                Spacer()
+                    VStack {
+                        HStack {
+                            if prefs.showFileSize {
+                                Text(DeckVaultFormatters.formatBytes(file.sizeBytes))
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(file.sizeBytes > 500 * 1024 * 1024 ? theme.tertiary : .white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color.black.opacity(0.76), in: Capsule())
                             }
                             Spacer()
+                            if store.isSelectMode || isSel {
+                                Image(systemName: isSel ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(isSel ? theme.primary : .white.opacity(0.75))
+                                    .background(Color.black.opacity(0.45), in: Circle())
+                            }
                         }
+                        .padding(6)
+
+                        Spacer()
+
+                        HStack(spacing: 4) {
+                            Spacer()
+                            if prefs.showResolutionBadge && !file.resolutionLabel.isEmpty {
+                                Text(file.resolutionLabel)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(theme.onPrimaryContainer)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(theme.primaryContainer.opacity(0.92), in: RoundedRectangle(cornerRadius: 6))
+                            }
+                            if prefs.showDuration, let dur = file.meta?.durationMs, dur > 0 {
+                                Text(DeckVaultFormatters.formatDuration(dur))
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))
+                            }
+                        }
+                        .padding(6)
                     }
                 }
+                .aspectRatio(prefs.cardAspect.ratio, contentMode: .fit)
                 .background(Color.black)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipped()
 
-                Text(file.name)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-
-                HStack {
-                    Text(DeckVaultFormatters.formatBytes(file.sizeBytes))
-                    Spacer()
-                    Text(DeckVaultFormatters.formatDateTime(file.modifiedMs))
+                if prefs.showFileName {
+                    HStack(spacing: 4) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(file.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.textPrimary)
+                                .lineLimit(1)
+                            let metaLine = cardSubtitle(file)
+                            if !metaLine.isEmpty {
+                                Text(metaLine)
+                                    .font(.caption2)
+                                    .foregroundStyle(theme.textSecondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        Menu {
+                            fileContextMenu(file)
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .rotationEffect(.degrees(90))
+                                .font(.caption)
+                                .foregroundStyle(theme.textSecondary)
+                                .padding(6)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 7)
                 }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
             }
-            .padding(8)
-            .background(OledTheme.surface, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(isSel ? OledTheme.primary : OledTheme.border, lineWidth: isSel ? 2 : 1))
+            .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 15))
+            .clipShape(RoundedRectangle(cornerRadius: 15))
+            .overlay(RoundedRectangle(cornerRadius: 15).stroke(isSel ? theme.primary : theme.hairlineBorder, lineWidth: isSel ? 2 : 1))
         }
         .contextMenu { fileContextMenu(file) }
     }
 
-    private func fileListRow(_ file: FileItemIOS) -> some View {
+    private func cardSubtitle(_ file: FileItemIOS) -> String {
+        var parts: [String] = []
+        if let m = file.meta, !m.videoCodec.isEmpty {
+            var s = m.videoCodec.uppercased()
+            if m.fps > 0 { s += " • \(Int(m.fps.rounded()))fps" }
+            parts.append(s)
+        } else if !file.extension.isEmpty {
+            parts.append(file.extension.uppercased())
+        }
+        if prefs.showModifiedDate && file.modifiedMs > 0 {
+            parts.append(DeckVaultFormatters.formatDateTime(file.modifiedMs))
+        }
+        return parts.joined(separator: " • ")
+    }
+
+    private func fileListRow(_ file: FileItemIOS, maxFileBytes: Int64, theme: DeckThemeTokens) -> some View {
         let isSel = store.selectedPaths.contains(file.path)
+        let compact = prefs.compactListMode
+        let sizeFrac = min(1.0, max(0.02, Double(file.sizeBytes) / Double(maxFileBytes)))
         return Button {
             openFile(file)
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: compact ? 8 : 11) {
                 if store.isSelectMode {
                     Image(systemName: isSel ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(isSel ? OledTheme.primary : .secondary)
+                        .foregroundStyle(isSel ? theme.primary : theme.textSecondary)
                 }
-                if (file.mediaType == "video" || file.mediaType == "image"),
-                   let thumbURL = store.thumbnailURL(for: file, width: 180) {
-                    AuthedAsyncImage(url: thumbURL, token: store.activeHost?.token ?? "")
-                        .frame(width: 64, height: 42)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                if (file.isVideo || file.isImage), let host = store.activeHost {
+                    CachedThumbView(host: host, file: file, width: 240)
+                        .frame(width: compact ? 74 : 102, height: compact ? 44 : 58)
+                        .clipShape(RoundedRectangle(cornerRadius: compact ? 8 : 10))
                 } else {
                     ZStack {
                         Color.black
-                        Image(systemName: file.mediaType == "audio" ? "music.note" : "doc.fill")
-                            .foregroundStyle(OledTheme.primary)
+                        Image(systemName: file.isAudio ? "music.note" : (file.isPdf ? "doc.richtext" : "doc.fill"))
+                            .foregroundStyle(theme.secondary)
                     }
-                    .frame(width: 64, height: 42)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .frame(width: compact ? 74 : 102, height: compact ? 44 : 58)
+                    .clipShape(RoundedRectangle(cornerRadius: compact ? 8 : 10))
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: compact ? 2 : 4) {
                     Text(file.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+                        .foregroundStyle(theme.textPrimary)
                         .lineLimit(1)
-                    Text("\(DeckVaultFormatters.formatBytes(file.sizeBytes)) • \(DeckVaultFormatters.formatDateTime(file.modifiedMs))")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+
+                    HStack(spacing: 6) {
+                        Text(DeckVaultFormatters.formatBytes(file.sizeBytes))
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(theme.primary)
+                        if let dur = file.meta?.durationMs, dur > 0 {
+                            Text(DeckVaultFormatters.formatDuration(dur))
+                                .font(.caption2)
+                                .foregroundStyle(theme.secondary)
+                        }
+                        if !file.resolutionLabel.isEmpty {
+                            Text(file.resolutionLabel)
+                                .font(.caption2)
+                                .foregroundStyle(theme.textSecondary)
+                        }
+                        if prefs.showModifiedDate && file.modifiedMs > 0 {
+                            Text(DeckVaultFormatters.formatDateTime(file.modifiedMs))
+                                .font(.caption2)
+                                .foregroundStyle(theme.textSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(theme.elevatedSurface)
+                            Capsule()
+                                .fill(sizeFrac > 0.65 ? theme.tertiary : theme.primary)
+                                .frame(width: max(3, geo.size.width * sizeFrac))
+                        }
+                    }
+                    .frame(height: compact ? 3 : 4)
                 }
-                Spacer()
+
+                Menu {
+                    fileContextMenu(file)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .rotationEffect(.degrees(90))
+                        .font(.caption)
+                        .foregroundStyle(theme.textSecondary)
+                        .padding(8)
+                }
             }
-            .padding(10)
-            .background(OledTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(isSel ? OledTheme.primary : OledTheme.border, lineWidth: isSel ? 2 : 1))
+            .padding(compact ? 7 : 10)
+            .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: compact ? 12 : 14))
+            .overlay(RoundedRectangle(cornerRadius: compact ? 12 : 14).stroke(isSel ? theme.primary : theme.hairlineBorder, lineWidth: isSel ? 2 : 1))
         }
         .contextMenu { fileContextMenu(file) }
     }
@@ -727,10 +1140,11 @@ private struct BrowseTabView: View {
 
 private struct FoldersDrawerSheet: View {
     @ObservedObject var store: DeckVaultClientStore
+    @EnvironmentObject var prefs: DeckVaultPrefsIOS
     @Environment(\.dismiss) private var dismiss
 
     private var sortLabel: String {
-        switch store.treeSortMode {
+        switch prefs.treeSortMode {
         case "date": return "Date ↓"
         case "name": return "A–Z"
         default: return "Size ↓"
@@ -738,43 +1152,147 @@ private struct FoldersDrawerSheet: View {
     }
 
     var body: some View {
+        let theme = prefs.theme
         NavigationStack {
-            List {
-                if store.treeFolders.isEmpty {
-                    Text("No subfolders")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(store.treeFolders) { folder in
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    if !store.parentPath.isEmpty {
+                        Button {
+                            Task { await store.loadFolder(path: store.parentPath) }
+                        } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.caption.weight(.bold))
+                                .padding(8)
+                                .background(theme.elevatedSurface, in: Circle())
+                                .foregroundStyle(theme.textPrimary)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(store.currentPath.isEmpty ? "Select a folder" : store.currentPath)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                        if store.currentFolderSizeBytes >= 0 {
+                            Text("\(DeckVaultFormatters.formatBytes(store.currentFolderSizeBytes)) total")
+                                .font(.caption2)
+                                .foregroundStyle(theme.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button {
+                        Task { await store.rescanDisks() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.subheadline)
+                            .foregroundStyle(theme.textSecondary)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(theme.panelSurface)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Button(sortLabel) {
+                            store.toggleTreeSort()
+                        }
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(theme.hairlineBorder, lineWidth: 1))
+                        .foregroundStyle(theme.textPrimary)
+
                         Button {
                             dismiss()
-                            Task { await store.loadFolder(path: folder.path) }
+                            Task { await store.loadSpaceHogs() }
                         } label: {
-                            HStack {
-                                Image(systemName: "folder.fill")
-                                    .foregroundStyle(OledTheme.primary)
-                                Text(folder.name)
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(store.treeSortMode == "date"
-                                     ? (folder.modifiedMs > 0 ? DeckVaultFormatters.formatDateTime(folder.modifiedMs) : "—")
-                                     : (folder.sizeBytes >= 0
-                                        ? DeckVaultFormatters.formatBytes(folder.sizeBytes)
-                                        : (folder.fileCount >= 0 ? "\(folder.fileCount) items" : "—")))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                            Label("Space Hogs", systemImage: "sparkles")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(theme.tertiaryContainer.opacity(0.75), in: RoundedRectangle(cornerRadius: 10))
+                                .foregroundStyle(theme.onTertiaryContainer)
+                        }
+
+                        Button {
+                            prefs.keepDrawerOpenOnNavigate.toggle()
+                        } label: {
+                            Text(prefs.keepDrawerOpenOnNavigate ? "Stay Open: On" : "Stay Open")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(prefs.keepDrawerOpenOnNavigate ? theme.primaryContainer : theme.cardSurface, in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(prefs.keepDrawerOpenOnNavigate ? theme.primary : theme.hairlineBorder, lineWidth: 1))
+                                .foregroundStyle(prefs.keepDrawerOpenOnNavigate ? theme.onPrimaryContainer : theme.textPrimary)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+                .background(theme.panelSurface)
+
+                Divider().overlay(theme.hairlineBorder)
+
+                List {
+                    if store.treeFolders.isEmpty {
+                        Text("No subfolders")
+                            .foregroundStyle(theme.textSecondary)
+                            .listRowBackground(theme.background)
+                    } else {
+                        ForEach(store.treeFolders) { folder in
+                            Button {
+                                if !prefs.keepDrawerOpenOnNavigate {
+                                    dismiss()
+                                }
+                                Task { await store.loadFolder(path: folder.path) }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    HStack {
+                                        Image(systemName: "folder.fill")
+                                            .foregroundStyle(theme.primary)
+                                        Text(folder.name)
+                                            .foregroundStyle(theme.textPrimary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(prefs.treeSortMode == "date"
+                                             ? (folder.modifiedMs > 0 ? DeckVaultFormatters.formatDateTime(folder.modifiedMs) : "—")
+                                             : (folder.sizeBytes >= 0
+                                                ? DeckVaultFormatters.formatBytes(folder.sizeBytes)
+                                                : (folder.fileCount >= 0 ? "\(folder.fileCount) items" : "—")))
+                                            .font(.caption)
+                                            .foregroundStyle(theme.textSecondary)
+                                    }
+                                    if prefs.showSubfolderCounts && folder.fileCount >= 0 {
+                                        Text("\(folder.fileCount) files")
+                                            .font(.caption2)
+                                            .foregroundStyle(theme.textSecondary)
+                                    }
+                                    if folder.percentOfParent > 0 {
+                                        GeometryReader { geo in
+                                            ZStack(alignment: .leading) {
+                                                Capsule().fill(theme.elevatedSurface)
+                                                Capsule()
+                                                    .fill(theme.primary)
+                                                    .frame(width: max(3, geo.size.width * min(1.0, folder.percentOfParent / 100.0)))
+                                            }
+                                        }
+                                        .frame(height: 3)
+                                    }
+                                }
+                                .padding(.vertical, 2)
                             }
+                            .listRowBackground(theme.cardSurface)
                         }
                     }
                 }
+                .scrollContentBackground(.hidden)
+                .background(theme.background)
             }
             .navigationTitle("Folders")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(sortLabel) {
-                        store.toggleTreeSort()
-                    }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                 }
@@ -784,400 +1302,10 @@ private struct FoldersDrawerSheet: View {
     }
 }
 
-private struct PairDeviceSheet: View {
-    @ObservedObject var store: DeckVaultClientStore
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var pinInput = ""
-    @State private var ipInput = ""
-    @State private var isConnecting = false
-    @State private var showManualIP = false
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    TextField("6-Digit PIN (e.g. 287644)", text: $pinInput)
-                        .keyboardType(.numberPad)
-                    Button {
-                        isConnecting = true
-                        Task {
-                            let ok = await store.pairWithPinOnly(pin: pinInput)
-                            isConnecting = false
-                            if ok { dismiss() }
-                        }
-                    } label: {
-                        HStack {
-                            if isConnecting {
-                                ProgressView()
-                                    .padding(.trailing, 4)
-                            }
-                            Text(isConnecting ? "Finding & Syncing Devices..." : "Auto-Find & Connect (PIN Only)")
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(OledTheme.primary)
-                    .disabled(isConnecting || pinInput.trimmingCharacters(in: .whitespaces).count < 6)
-                } header: {
-                    Text("Quick Connect (No IP Needed)")
-                } footer: {
-                    Text("Finds your PC on Wi-Fi automatically and syncs your paired Fold, Tab, and Laptop.")
-                }
-
-                Section {
-                    if store.isScanningLAN {
-                        HStack {
-                            ProgressView()
-                            Text("Scanning Wi-Fi for DeckVault devices...")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } else if store.discoveredDevices.isEmpty {
-                        Text("No devices found yet. Tap Scan Wi-Fi.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(store.discoveredDevices) { dev in
-                            Button {
-                                ipInput = dev.primaryIP
-                                showManualIP = true
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(dev.deviceName)
-                                            .font(.subheadline.weight(.semibold))
-                                        Text("\(dev.os) • \(dev.primaryIP):\(dev.port)")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Text("Select")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(OledTheme.primary)
-                                }
-                            }
-                        }
-                    }
-                    Button("Scan Wi-Fi Again") {
-                        Task { await store.scanLanDevices() }
-                    }
-                } header: {
-                    Text("Discovered on Wi-Fi")
-                }
-
-                Section {
-                    DisclosureGroup("Manual IP (Advanced)", isExpanded: $showManualIP) {
-                        TextField("Host IP (e.g. 192.168.0.22)", text: $ipInput)
-                            .keyboardType(.decimalPad)
-                        Button("Connect to \(ipInput.isEmpty ? "IP" : ipInput)") {
-                            isConnecting = true
-                            Task {
-                                let ok = await store.pair(ip: ipInput, port: 48720, pin: pinInput)
-                                isConnecting = false
-                                if ok { dismiss() }
-                            }
-                        }
-                        .disabled(isConnecting || ipInput.trimmingCharacters(in: .whitespaces).isEmpty || pinInput.trimmingCharacters(in: .whitespaces).count < 6)
-                    }
-                }
-            }
-            .navigationTitle("Pair & Sync Devices")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Close") { dismiss() }
-                }
-            }
-            .onAppear {
-                Task { await store.scanLanDevices() }
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-}
-
-private struct AllDrivesTabView: View {
-    @ObservedObject var store: DeckVaultClientStore
-
-    var body: some View {
-        NavigationStack {
-            List(store.allSnapshots) { snap in
-                Section("\(snap.hostName) (\(snap.os))") {
-                    ForEach(snap.drives) { dr in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(dr.name)
-                                    .font(.subheadline.weight(.semibold))
-                                Spacer()
-                                Text("\(DeckVaultFormatters.formatBytes(dr.freeBytes)) free / \(DeckVaultFormatters.formatBytes(dr.totalBytes))")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if dr.totalBytes > 0 {
-                                let ratio = min(1.0, max(0.0, Double(dr.usedBytes) / Double(dr.totalBytes)))
-                                ProgressView(value: ratio)
-                                    .tint(OledTheme.primary)
-                            }
-                        }
-                        .padding(.vertical, 3)
-                    }
-                }
-            }
-            .navigationTitle("All Drives")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Task {
-                            await store.refreshAllDrives(
-                                localFree: DeckVaultPeerServer.freeDiskBytes(),
-                                localTotal: DeckVaultPeerServer.totalDiskBytes()
-                            )
-                        }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                }
-            }
-            .onAppear {
-                Task {
-                    await store.refreshAllDrives(
-                        localFree: DeckVaultPeerServer.freeDiskBytes(),
-                        localTotal: DeckVaultPeerServer.totalDiskBytes()
-                    )
-                }
-            }
-        }
-    }
-}
-
-private struct ShareTabView: View {
-    @ObservedObject var peerServer: DeckVaultPeerServer
-    @ObservedObject var store: DeckVaultClientStore
-    @AppStorage("dv_keep_awake") private var keepAwake = false
-    @State private var deviceNameDraft = ""
-
-    private var photosStatusText: String {
-        switch peerServer.photosStatus {
-        case .authorized:
-            return "Full Access (\(peerServer.totalVideosCount) videos, \(peerServer.totalPhotosCount) photos)"
-        case .limited:
-            return "Limited Access (\(peerServer.totalVideosCount) videos visible)"
-        default:
-            return "Not Granted"
-        }
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    HStack {
-                        TextField("iPhone Name", text: $deviceNameDraft)
-                        Button("Save") {
-                            peerServer.setDeviceName(deviceNameDraft)
-                            deviceNameDraft = peerServer.deviceName
-                            store.showToast("Saved device name: \(peerServer.deviceName)")
-                        }
-                        .fontWeight(.semibold)
-                    }
-                    LabeledContent("Detected Model", value: peerServer.detectedModelName)
-                } header: {
-                    Text("Device Identity")
-                } footer: {
-                    Text("Shown to your PC, Fold, and Tab so you can tell your iPhones apart.")
-                }
-
-                Section {
-                    LabeledContent("Status", value: peerServer.isRunning ? "Online (:48720)" : "Starting...")
-                    LabeledContent("LAN IP", value: peerServer.ips.first ?? "Wi-Fi IP unavailable")
-                    LabeledContent("6-Digit PIN", value: peerServer.pin)
-                    Button("Generate New PIN") {
-                        peerServer.rotatePin()
-                    }
-                    Toggle("Keep Screen Awake While Sharing", isOn: $keepAwake)
-                        .onChange(of: keepAwake) { val in
-                            UIApplication.shared.isIdleTimerDisabled = val
-                        }
-                } header: {
-                    Text("Share This iPhone With PC, Fold & Tab")
-                } footer: {
-                    Text("Your paired devices stay saved permanently. However, Apple pauses background servers when an iPhone app is minimized or locked—keep DeckVault open on screen when browsing your iPhone from your PC.")
-                }
-
-                let pcHosts = store.savedHosts.filter { $0.os.lowercased() == "windows" }
-                if !pcHosts.isEmpty {
-                    Section("One-Tap Add iPhone to PC") {
-                        ForEach(pcHosts) { host in
-                            Button {
-                                Task {
-                                    await store.registerThisIPhoneOnHost(
-                                        host,
-                                        iphoneIP: peerServer.ips.first ?? "",
-                                        iphonePin: peerServer.pin,
-                                        deviceName: peerServer.deviceName
-                                    )
-                                }
-                            } label: {
-                                Label("Add \(peerServer.deviceName) to \(host.name)", systemImage: "desktopcomputer.and.arrow.down")
-                            }
-                        }
-                    }
-                }
-
-                Section {
-                    LabeledContent("Photos Library", value: photosStatusText)
-                    if peerServer.photosStatus == .limited {
-                        Button("Open Settings → Allow Full Access") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) {
-                                UIApplication.shared.open(url)
-                            }
-                        }
-                        .foregroundStyle(.yellow)
-                    } else if !peerServer.photosAuthorized {
-                        Button("Grant Photos Access") {
-                            peerServer.requestPhotosPermission()
-                        }
-                    }
-                } header: {
-                    Text("Permissions")
-                } footer: {
-                    if peerServer.photosStatus == .limited {
-                        Text("iOS is currently hiding some photos and videos. Open Settings → Photos → Full Access so every video appears.")
-                    }
-                }
-            }
-            .navigationTitle("iPhone Server")
-            .onAppear {
-                UIApplication.shared.isIdleTimerDisabled = keepAwake
-                deviceNameDraft = peerServer.deviceName
-                peerServer.refreshPhotosStats()
-            }
-        }
-    }
-}
-
-private struct TransferDestinationSheet: View {
-    @ObservedObject var store: DeckVaultClientStore
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var targetHost: SavedHostIOS?
-    @State private var drives: [DriveInfoIOS] = []
-    @State private var quickFolders: [QuickFolderIOS] = []
-    @State private var folders: [FolderItemIOS] = []
-    @State private var destPath: String = ""
-    @State private var parentPath: String = ""
-    @State private var moveMode = true
-    @State private var isLoading = false
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("Destination Device") {
-                    Picker("Device", selection: Binding(
-                        get: { targetHost?.hostId ?? "" },
-                        set: { newId in
-                            if let found = store.savedHosts.first(where: { $0.hostId == newId }) {
-                                targetHost = found
-                                Task { await loadDest(host: found, path: nil) }
-                            }
-                        }
-                    )) {
-                        ForEach(store.savedHosts) { h in
-                            Text("\(h.name) (\(h.os))").tag(h.hostId)
-                        }
-                    }
-                    Picker("Action", selection: $moveMode) {
-                        Text("Move").tag(true)
-                        Text("Copy").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                }
-
-                if !drives.isEmpty || !quickFolders.isEmpty {
-                    Section("Drives & Quick Folders") {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(drives) { dr in
-                                    Button(dr.name) {
-                                        if let h = targetHost { Task { await loadDest(host: h, path: dr.path) } }
-                                    }
-                                    .buttonStyle(.bordered)
-                                }
-                                ForEach(quickFolders) { qf in
-                                    Button(qf.name) {
-                                        if let h = targetHost { Task { await loadDest(host: h, path: qf.path) } }
-                                    }
-                                    .buttonStyle(.bordered)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Section("Folder: \(destPath.isEmpty ? "—" : destPath)") {
-                    if !parentPath.isEmpty {
-                        Button {
-                            if let h = targetHost { Task { await loadDest(host: h, path: parentPath) } }
-                        } label: {
-                            Label("↑ Above Folder", systemImage: "arrow.up")
-                        }
-                    }
-                    if isLoading {
-                        ProgressView()
-                    } else {
-                        ForEach(folders) { f in
-                            Button {
-                                if let h = targetHost { Task { await loadDest(host: h, path: f.path) } }
-                            } label: {
-                                Label(f.name, systemImage: "folder")
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("\(moveMode ? "Move" : "Copy") \(store.selectedPaths.count) File(s)")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(moveMode ? "Move Here" : "Copy Here") {
-                        guard let h = targetHost, !destPath.isEmpty else { return }
-                        let paths = Array(store.selectedPaths)
-                        let doMove = moveMode
-                        let dest = destPath
-                        dismiss()
-                        Task { await store.transferFiles(paths: paths, toHost: h, destinationDir: dest, move: doMove) }
-                    }
-                    .disabled(targetHost == nil || destPath.isEmpty)
-                    .fontWeight(.bold)
-                }
-            }
-            .onAppear {
-                let initial = store.activeHost ?? store.savedHosts.first
-                targetHost = initial
-                if let h = initial {
-                    Task { await loadDest(host: h, path: h.hostId == store.activeHost?.hostId ? store.currentPath : nil) }
-                }
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-
-    private func loadDest(host: SavedHostIOS, path: String?) async {
-        isLoading = true
-        let res = await store.fetchRootsAndFolders(host: host, path: path)
-        drives = res.drives
-        quickFolders = res.quickFolders
-        folders = res.folders
-        destPath = res.currentPath
-        parentPath = res.parentPath
-        isLoading = false
-    }
-}
-
-private struct AuthedAsyncImage: View {
-    let url: URL
-    let token: String
+struct CachedThumbView: View {
+    let host: SavedHostIOS
+    let file: FileItemIOS
+    let width: Int
     @State private var image: UIImage?
 
     var body: some View {
@@ -1194,223 +1322,28 @@ private struct AuthedAsyncImage: View {
                 }
             }
         }
-        .task(id: url) {
-            var req = URLRequest(url: url)
-            req.setValue(token, forHTTPHeaderField: "X-DeckVault-Token")
-            req.timeoutInterval = 12
-            if let (data, _) = try? await URLSession.shared.data(for: req),
-               let img = UIImage(data: data) {
-                await MainActor.run { self.image = img }
-            }
+        .task(id: "\(host.hostId)|\(file.path)|\(file.modifiedMs)|\(width)") {
+            self.image = await ThumbnailCacheIOS.shared.loadImage(host: host, file: file, width: width)
         }
     }
 }
 
-private struct VideoPlayerSheet: View {
-    let file: FileItemIOS
-    let url: URL
-    let fallbackURL: URL?
-    let token: String
-    @ObservedObject var store: DeckVaultClientStore
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var player: AVPlayer?
-    @State private var playerItem: AVPlayerItem?
-    @State private var attemptTag = 0
-    @State private var triedFallback = false
-    @State private var errorMsg = ""
-    @State private var isDownloadingLocal = false
-
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                Color.black.ignoresSafeArea()
-                if let player = player {
-                    VideoPlayer(player: player)
-                        .ignoresSafeArea()
-                }
-                if !errorMsg.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.largeTitle)
-                            .foregroundStyle(.yellow)
-                        Text(errorMsg)
-                            .font(.caption)
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                        if isDownloadingLocal {
-                            ProgressView("Downloading to iPhone...")
-                                .tint(OledTheme.primary)
-                        } else {
-                            if !triedFallback, let fb = fallbackURL {
-                                Button("Try Transcoded HLS") {
-                                    triedFallback = true
-                                    errorMsg = ""
-                                    startPlayer(with: fb, isLocal: false)
-                                }
-                                .buttonStyle(.bordered)
-                                .tint(OledTheme.primary)
-                            }
-                            Button("Download & Play Locally") {
-                                isDownloadingLocal = true
-                                Task {
-                                    if let localURL = await store.downloadToTemp(file: file) {
-                                        errorMsg = ""
-                                        startPlayer(with: localURL, isLocal: true)
-                                    }
-                                    isDownloadingLocal = false
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(OledTheme.primary)
-                        }
-                    }
-                    .padding()
-                    .background(OledTheme.surface.opacity(0.95), in: RoundedRectangle(cornerRadius: 16))
-                }
-            }
-            .navigationTitle(file.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") {
-                        player?.pause()
-                        dismiss()
-                    }
-                }
-            }
-            .onAppear {
-                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-                try? AVAudioSession.sharedInstance().setActive(true)
-                startPlayer(with: url, isLocal: false)
-            }
-            .task(id: attemptTag) {
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                    guard let item = playerItem else { continue }
-                    if item.status == .failed {
-                        if !triedFallback, let fb = fallbackURL {
-                            triedFallback = true
-                            startPlayer(with: fb, isLocal: false)
-                        } else {
-                            let extra = item.errorLog()?.events.last?.errorComment ?? ""
-                            let base = item.error?.localizedDescription ?? "Unable to stream this video format."
-                            errorMsg = extra.isEmpty ? base : "\(base)\n\(extra)"
-                        }
-                        break
-                    } else if item.status == .readyToPlay {
-                        errorMsg = ""
-                        break
-                    }
-                }
-            }
-            .onDisappear {
-                player?.pause()
-                player?.replaceCurrentItem(with: nil)
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-
-    private func startPlayer(with targetURL: URL, isLocal: Bool) {
-        let item: AVPlayerItem
-        if isLocal || token.isEmpty {
-            item = AVPlayerItem(url: targetURL)
-        } else {
-            var opts: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": ["X-DeckVault-Token": token]]
-            if !targetURL.path.hasSuffix(".m3u8") {
-                if #available(iOS 17.0, *) {
-                    let mime = DeckVaultPeerServer.mimeType(forFilename: file.name)
-                    if mime != "application/octet-stream" {
-                        opts[AVURLAssetOverrideMIMETypeKey] = mime
-                    }
-                }
-            }
-            let asset = AVURLAsset(url: targetURL, options: opts)
-            item = AVPlayerItem(asset: asset)
-        }
-        playerItem = item
-        if let existing = player {
-            existing.replaceCurrentItem(with: item)
-            existing.play()
-        } else {
-            let p = AVPlayer(playerItem: item)
-            player = p
-            p.play()
-        }
-        attemptTag += 1
-    }
-}
-
-private struct ImageViewerSheet: View {
-    @ObservedObject var store: DeckVaultClientStore
-    let file: FileItemIOS
-    @Environment(\.dismiss) private var dismiss
-    @State private var fullImage: UIImage?
-
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                Color.black.ignoresSafeArea()
-                if let img = fullImage {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFit()
-                } else {
-                    ProgressView("Loading image...")
-                        .tint(OledTheme.primary)
-                }
-            }
-            .navigationTitle(file.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        Task { await store.saveFileToPhotos(file: file) }
-                    } label: {
-                        Label("Save", systemImage: "square.and.arrow.down")
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .task {
-                if let url = store.thumbnailURL(for: file, width: 1600),
-                   let host = store.activeHost {
-                    var req = URLRequest(url: url)
-                    req.setValue(host.token, forHTTPHeaderField: "X-DeckVault-Token")
-                    if let (data, _) = try? await URLSession.shared.data(for: req),
-                       let img = UIImage(data: data) {
-                        fullImage = img
-                    }
-                }
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-}
-
-private struct ActivityShareSheet: UIViewControllerRepresentable {
-    let activityItems: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
-}
-
-private struct VideoPlayerItem: Identifiable {
+struct VideoPlayerItem: Identifiable {
     let id = UUID()
     let file: FileItemIOS
-    let url: URL
+    let url: URL?
     let fallbackURL: URL?
     let token: String
+    let isLocalPhotoAsset: Bool
 }
 
-private struct ShareURLItem: Identifiable {
+struct ImageGalleryContext: Identifiable {
+    let id = UUID()
+    let images: [FileItemIOS]
+    let initialIndex: Int
+}
+
+struct ShareURLItem: Identifiable {
     let id = UUID()
     let url: URL
 }

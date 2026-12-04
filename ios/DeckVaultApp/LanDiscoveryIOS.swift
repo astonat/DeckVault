@@ -43,6 +43,18 @@ enum LanDiscoveryIOS {
         return Array(merged.values).sorted { $0.deviceName.localizedCaseInsensitiveCompare($1.deviceName) == .orderedAscending }
     }
 
+    static func resolveHostIPs(hostId: String, timeoutSeconds: TimeInterval = 1.0) async -> [String] {
+        guard !hostId.isEmpty else { return [] }
+        let localIPs = DeckVaultPeerServer.localIPv4Addresses()
+        let subnetPrefixes: [String] = Array(Set(localIPs.compactMap { ip -> String? in
+            let parts = ip.split(separator: ".")
+            guard parts.count == 4 else { return nil }
+            return "\(parts[0]).\(parts[1]).\(parts[2])"
+        }))
+        let found = await udpBroadcastDiscover(prefixes: subnetPrefixes, timeoutSeconds: timeoutSeconds)
+        return found.first(where: { $0.hostId == hostId })?.ips ?? []
+    }
+
     private static func udpBroadcastDiscover(prefixes: [String], timeoutSeconds: TimeInterval) async -> [DiscoveredDeviceIOS] {
         await Task.detached(priority: .userInitiated) {
             var found: [String: DiscoveredDeviceIOS] = [:]
