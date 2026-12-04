@@ -847,12 +847,47 @@ final class DeckVaultClientStore: ObservableObject {
         await deleteItems(paths: targets, permanent: permanent)
     }
 
-    func saveFileToPhotos(file: FileItemIOS) async {
+    var firstPairedPcWithFfmpeg: SavedHostIOS? {
+        savedHosts.first { !$0.isLocalDevice && $0.ffmpeg }
+    }
+
+    func convertAndSaveToPhotos(file: FileItemIOS) async {
+        await saveFileToPhotos(file: file, forceConvert: true)
+    }
+
+    func saveFileToPhotos(file: FileItemIOS, forceConvert: Bool = false) async {
         guard let host = activeHost else { return }
         if host.isLocalDevice && file.path.hasPrefix("ph://") {
             showToast("Already in iPhone Photos")
             return
         }
+
+        if file.isVideo, !host.isLocalDevice, host.ffmpeg,
+           (forceConvert || MediaSaverIOS.isNonAppleContainer(file.name)) {
+            do {
+                if let outcome = try await MediaSaverIOS.saveRemoteVideoDirectlyToPhotos(
+                    host: host,
+                    remotePath: file.path,
+                    filename: file.name,
+                    onStatus: { status in self.uploadProgressText = status }
+                ) {
+                    uploadProgressText = ""
+                    peerServer?.refreshPhotosStats()
+                    switch outcome {
+                    case .savedToPhotos:
+                        showToast("Converted & saved to iPhone Photos")
+                    case .savedToFiles(_, let reason):
+                        showToast(reason)
+                    }
+                    return
+                }
+            } catch {
+                uploadProgressText = ""
+                showToast("Convert & save failed: \(error.localizedDescription)")
+                return
+            }
+        }
+
         let localURL: URL?
         if host.isLocalDevice {
             localURL = URL(fileURLWithPath: file.path)
@@ -869,7 +904,9 @@ final class DeckVaultClientStore: ObservableObject {
                     localURL: url,
                     filename: file.name,
                     sourceHost: host,
-                    remotePath: file.path
+                    remotePath: file.path,
+                    fallbackPcHost: firstPairedPcWithFfmpeg,
+                    forceConvert: forceConvert
                 ) { status in
                     self.uploadProgressText = status
                 }
@@ -910,6 +947,21 @@ final class DeckVaultClientStore: ObservableObject {
                 savedToPhotos += 1
                 continue
             }
+            if file.isVideo, !host.isLocalDevice, host.ffmpeg, MediaSaverIOS.isNonAppleContainer(file.name) {
+                if let outcome = try? await MediaSaverIOS.saveRemoteVideoDirectlyToPhotos(
+                    host: host,
+                    remotePath: file.path,
+                    filename: file.name,
+                    onStatus: { status in self.uploadProgressText = "\(idx + 1)/\(chosen.count): \(status)" }
+                ) {
+                    switch outcome {
+                    case .savedToPhotos: savedToPhotos += 1
+                    case .savedToFiles: savedToFiles += 1
+                    }
+                    continue
+                }
+            }
+
             let localURL: URL?
             if host.isLocalDevice {
                 localURL = URL(fileURLWithPath: file.path)
@@ -928,7 +980,8 @@ final class DeckVaultClientStore: ObservableObject {
                         localURL: url,
                         filename: file.name,
                         sourceHost: host,
-                        remotePath: file.path
+                        remotePath: file.path,
+                        fallbackPcHost: firstPairedPcWithFfmpeg
                     ) { status in
                         self.uploadProgressText = "\(idx + 1)/\(chosen.count): \(status)"
                     }
@@ -1073,6 +1126,26 @@ final class DeckVaultClientStore: ObservableObject {
                 transferProgressFraction = Double(idx) / Double(max(1, paths.count))
                 let fileObj = files.first(where: { $0.path == p })
                 let fname = MediaSaverIOS.sanitizeFilename(fileObj?.name ?? URL(fileURLWithPath: p).lastPathComponent)
+                let ext = "." + (fname as NSString).pathExtension.lowercased()
+                let isVideo = fileObj?.isVideo ?? DeckVaultPeerServer.videoExts.contains(ext)
+                if destIsPhotos && isVideo && srcHost.ffmpeg && MediaSaverIOS.isNonAppleContainer(fname) {
+                    if let outcome = try? await MediaSaverIOS.saveRemoteVideoDirectlyToPhotos(
+                        host: srcHost,
+                        remotePath: p,
+                        filename: fname,
+                        onStatus: { status in self.uploadProgressText = "\(idx + 1)/\(paths.count): \(status)" }
+                    ) {
+                        switch outcome {
+                        case .savedToPhotos(let converted):
+                            if converted { convertedCount += 1 }
+                        case .savedToFiles:
+                            filesFallbackCount += 1
+                        }
+                        okPaths.append(p)
+                        continue
+                    }
+                }
+
                 uploadProgressText = "Downloading \(idx + 1)/\(paths.count): \(fname)"
 
                 guard let dlReq = authedRequest(host: srcHost, route: "/api/stream", query: [URLQueryItem(name: "path", value: p)], timeout: 300),
@@ -1091,15 +1164,14 @@ final class DeckVaultClientStore: ObservableObject {
                 defer { try? FileManager.default.removeItem(at: localTmp) }
 
                 if destIsPhotos {
-                    let ext = "." + (fname as NSString).pathExtension.lowercased()
-                    let isVideo = fileObj?.isVideo ?? DeckVaultPeerServer.videoExts.contains(ext)
                     do {
                         if isVideo {
                             let outcome = try await MediaSaverIOS.saveVideoToPhotos(
                                 localURL: localTmp,
                                 filename: fname,
                                 sourceHost: srcHost,
-                                remotePath: p
+                                remotePath: p,
+                                fallbackPcHost: firstPairedPcWithFfmpeg
                             ) { status in
                                 self.uploadProgressText = "\(idx + 1)/\(paths.count): \(status)"
                             }

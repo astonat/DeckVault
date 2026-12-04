@@ -176,6 +176,17 @@ enum MediaSaverError: LocalizedError {
 }
 
 enum MediaSaverIOS {
+    static let nonAppleContainers: Set<String> = [
+        "avi", "mkv", "wmv", "flv", "webm", "ts", "m2ts", "mts", "vob", "mpg", "mpeg", "3gp", "ogv"
+    ]
+
+    static func isNonAppleContainer(_ filenameOrExt: String) -> Bool {
+        let ext = filenameOrExt.contains(".")
+            ? (filenameOrExt as NSString).pathExtension.lowercased()
+            : filenameOrExt.lowercased()
+        return nonAppleContainers.contains(ext)
+    }
+
     static func ensurePhotosAuthorization() async throws {
         var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if status == .notDetermined {
@@ -222,11 +233,34 @@ enum MediaSaverIOS {
         }
     }
 
+    static func saveRemoteVideoDirectlyToPhotos(
+        host: SavedHostIOS,
+        remotePath: String,
+        filename: String,
+        onStatus: (@MainActor (String) -> Void)? = nil
+    ) async throws -> SaveToPhotosOutcome? {
+        try await ensurePhotosAuthorization()
+        guard !host.isLocalDevice, host.ffmpeg else { return nil }
+        if let onStatus {
+            await onStatus("Converting \(filename) on \(host.name) for iPhone Photos...")
+        }
+        guard let mp4URL = await downloadCompanionIosMp4(host: host, remotePath: remotePath, filename: filename) else {
+            return nil
+        }
+        defer { try? FileManager.default.removeItem(at: mp4URL) }
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: mp4URL)
+        }
+        return .savedToPhotos(converted: true)
+    }
+
     static func saveVideoToPhotos(
         localURL: URL,
         filename: String,
         sourceHost: SavedHostIOS?,
         remotePath: String?,
+        fallbackPcHost: SavedHostIOS? = nil,
+        forceConvert: Bool = false,
         onStatus: (@MainActor (String) -> Void)? = nil
     ) async throws -> SaveToPhotosOutcome {
         try await ensurePhotosAuthorization()
@@ -234,7 +268,8 @@ enum MediaSaverIOS {
         let sz = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
         guard sz > 0 else { throw MediaSaverError.emptyOrMissingFile }
 
-        if UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(localURL.path) {
+        let isUnsupportedContainer = isNonAppleContainer(filename)
+        if !forceConvert && !isUnsupportedContainer && UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(localURL.path) {
             do {
                 try await PHPhotoLibrary.shared().performChanges {
                     PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: localURL)
@@ -245,45 +280,47 @@ enum MediaSaverIOS {
             }
         }
 
-        // Fallback 1: On-device AVFoundation fast passthrough remux -> .mov
-        if let onStatus {
-            await onStatus("Remuxing video for iPhone Photos...")
-        }
-        if let passthroughURL = try? await exportWithAVFoundation(
-            sourceURL: localURL,
-            preset: AVAssetExportPresetPassthrough,
-            fileType: .mov
-        ) {
-            defer { try? FileManager.default.removeItem(at: passthroughURL) }
-            if UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(passthroughURL.path) {
+        if !isUnsupportedContainer {
+            // Fallback 1: On-device AVFoundation fast passthrough remux -> .mov
+            if let onStatus {
+                await onStatus("Remuxing video for iPhone Photos...")
+            }
+            if let passthroughURL = try? await exportWithAVFoundation(
+                sourceURL: localURL,
+                preset: AVAssetExportPresetPassthrough,
+                fileType: .mov
+            ) {
+                defer { try? FileManager.default.removeItem(at: passthroughURL) }
+                if UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(passthroughURL.path) {
+                    do {
+                        try await PHPhotoLibrary.shared().performChanges {
+                            PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: passthroughURL)
+                        }
+                        return .savedToPhotos(converted: true)
+                    } catch {}
+                }
+            }
+
+            // Fallback 2: On-device AVFoundation hardware re-encode -> .mp4
+            if let onStatus {
+                await onStatus("Optimizing video for iPhone Photos...")
+            }
+            if let reencodedURL = try? await exportWithAVFoundation(
+                sourceURL: localURL,
+                preset: AVAssetExportPresetHighestQuality,
+                fileType: .mp4
+            ) {
+                defer { try? FileManager.default.removeItem(at: reencodedURL) }
                 do {
                     try await PHPhotoLibrary.shared().performChanges {
-                        PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: passthroughURL)
+                        PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: reencodedURL)
                     }
                     return .savedToPhotos(converted: true)
                 } catch {}
             }
         }
 
-        // Fallback 2: On-device AVFoundation hardware re-encode -> .mp4
-        if let onStatus {
-            await onStatus("Optimizing video for iPhone Photos...")
-        }
-        if let reencodedURL = try? await exportWithAVFoundation(
-            sourceURL: localURL,
-            preset: AVAssetExportPresetHighestQuality,
-            fileType: .mp4
-        ) {
-            defer { try? FileManager.default.removeItem(at: reencodedURL) }
-            do {
-                try await PHPhotoLibrary.shared().performChanges {
-                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: reencodedURL)
-                }
-                return .savedToPhotos(converted: true)
-            } catch {}
-        }
-
-        // Fallback 3: Companion server FFmpeg iOS-compatible MP4 export (/api/stream/ios-mp4)
+        // Fallback 3: Companion server FFmpeg iOS-compatible MP4 export (/api/stream/ios-mp4 or /api/stream/playable)
         if let host = sourceHost, !host.isLocalDevice, host.ffmpeg, let rPath = remotePath, !rPath.isEmpty {
             if let onStatus {
                 await onStatus("Converting on \(host.name) for iPhone Photos...")
@@ -299,13 +336,31 @@ enum MediaSaverIOS {
             }
         }
 
+        // Fallback 3b: If file is local on iPhone (e.g. AVI in Saved Videos), offload conversion to any paired Windows PC
+        if let pcHost = fallbackPcHost, !pcHost.isLocalDevice, pcHost.ffmpeg {
+            if let onStatus {
+                await onStatus("Converting \(filename) via \(pcHost.name)...")
+            }
+            if let offloadedMp4 = await convertLocalFileViaPcOffload(localURL: localURL, filename: filename, pcHost: pcHost) {
+                defer { try? FileManager.default.removeItem(at: offloadedMp4) }
+                do {
+                    try await PHPhotoLibrary.shared().performChanges {
+                        PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: offloadedMp4)
+                    }
+                    return .savedToPhotos(converted: true)
+                } catch {}
+            }
+        }
+
         // Fallback 4: Save safely to DeckVault Files Documents so user never loses the video
         let savedDir = DeckVaultPeerServer.documentsURL().appendingPathComponent("Saved Videos", isDirectory: true)
         try? FileManager.default.createDirectory(at: savedDir, withIntermediateDirectories: true)
         let cleanName = sanitizeFilename(filename)
         let dest = uniqueURL(in: savedDir, filename: cleanName)
-        try? FileManager.default.removeItem(at: dest)
-        try FileManager.default.copyItem(at: localURL, to: dest)
+        if localURL.standardizedFileURL != dest.standardizedFileURL {
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.copyItem(at: localURL, to: dest)
+        }
         return .savedToFiles(dest, reason: "Format incompatible with Apple Photos — saved to Files → DeckVault → Saved Videos")
     }
 
@@ -353,12 +408,53 @@ enum MediaSaverIOS {
     }
 
     private static func downloadCompanionIosMp4(host: SavedHostIOS, remotePath: String, filename: String) async -> URL? {
+        let stem = (sanitizeFilename(filename) as NSString).deletingPathExtension
+
+        // 1. Try dedicated /api/stream/ios-mp4 (v1.5.11+ companion: non-fragmented faststart MP4)
+        if let direct = await fetchTranscodedMp4(
+            host: host,
+            route: "/api/stream/ios-mp4",
+            query: [URLQueryItem(name: "path", value: remotePath)],
+            stem: stem
+        ) {
+            return direct
+        }
+
+        // 2. Fallback to /api/stream/playable?forceTranscode=1 (exists on v1.5.8+ companions, returns fragmented MP4)
+        if let frag = await fetchTranscodedMp4(
+            host: host,
+            route: "/api/stream/playable",
+            query: [URLQueryItem(name: "path", value: remotePath), URLQueryItem(name: "forceTranscode", value: "1")],
+            stem: stem
+        ) {
+            if UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(frag.path) {
+                return frag
+            }
+            if let remuxed = try? await exportWithAVFoundation(
+                sourceURL: frag,
+                preset: AVAssetExportPresetPassthrough,
+                fileType: .mp4
+            ) {
+                try? FileManager.default.removeItem(at: frag)
+                return remuxed
+            }
+            return frag
+        }
+        return nil
+    }
+
+    private static func fetchTranscodedMp4(
+        host: SavedHostIOS,
+        route: String,
+        query: [URLQueryItem],
+        stem: String
+    ) async -> URL? {
         var comps = URLComponents()
         comps.scheme = "http"
         comps.host = host.ip
         comps.port = host.port
-        comps.path = "/api/stream/ios-mp4"
-        comps.queryItems = [URLQueryItem(name: "path", value: remotePath)]
+        comps.path = route
+        comps.queryItems = query
         guard let url = comps.url else { return nil }
         var req = URLRequest(url: url)
         req.timeoutInterval = 600
@@ -367,7 +463,6 @@ enum MediaSaverIOS {
               (resp as? HTTPURLResponse)?.statusCode == 200 else {
             return nil
         }
-        let stem = (sanitizeFilename(filename) as NSString).deletingPathExtension
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent("dv_cmp_\(UUID().uuidString)_\(stem).mp4")
         try? FileManager.default.removeItem(at: dest)
         do {
@@ -383,6 +478,57 @@ enum MediaSaverIOS {
             try? FileManager.default.removeItem(at: tmpURL)
             return nil
         }
+    }
+
+    private static func convertLocalFileViaPcOffload(
+        localURL: URL,
+        filename: String,
+        pcHost: SavedHostIOS
+    ) async -> URL? {
+        let stageId = "iosconv_\(UUID().uuidString.prefix(8))"
+        var comps = URLComponents()
+        comps.scheme = "http"
+        comps.host = pcHost.ip
+        comps.port = pcHost.port
+        comps.path = "/api/offload/stage"
+        comps.queryItems = [
+            URLQueryItem(name: "stageId", value: stageId),
+            URLQueryItem(name: "name", value: sanitizeFilename(filename))
+        ]
+        guard let stageURL = comps.url else { return nil }
+        var upReq = URLRequest(url: stageURL)
+        upReq.httpMethod = "POST"
+        upReq.timeoutInterval = 600
+        upReq.setValue(pcHost.token, forHTTPHeaderField: "X-DeckVault-Token")
+        upReq.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+
+        guard let (stageData, stageResp) = try? await URLSession.shared.upload(for: upReq, fromFile: localURL),
+              (stageResp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: stageData) as? [String: Any],
+              let stagedPath = obj["path"] as? String, !stagedPath.isEmpty else {
+            return nil
+        }
+
+        defer {
+            Task.detached {
+                var cleanComps = URLComponents()
+                cleanComps.scheme = "http"
+                cleanComps.host = pcHost.ip
+                cleanComps.port = pcHost.port
+                cleanComps.path = "/api/offload/cleanup"
+                if let cleanURL = cleanComps.url {
+                    var cReq = URLRequest(url: cleanURL)
+                    cReq.httpMethod = "POST"
+                    cReq.timeoutInterval = 10
+                    cReq.setValue(pcHost.token, forHTTPHeaderField: "X-DeckVault-Token")
+                    cReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    cReq.httpBody = try? JSONSerialization.data(withJSONObject: ["stageId": stageId])
+                    _ = try? await URLSession.shared.data(for: cReq)
+                }
+            }
+        }
+
+        return await downloadCompanionIosMp4(host: pcHost, remotePath: stagedPath, filename: filename)
     }
 
     private static func uniqueURL(in dir: URL, filename: String) -> URL {

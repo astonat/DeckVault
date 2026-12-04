@@ -938,6 +938,13 @@ private struct BrowseTabView: View {
                 Label("Save to iPhone Photos", systemImage: "square.and.arrow.down")
             }
         }
+        if file.isVideo && !file.path.hasPrefix("ph://") {
+            Button {
+                Task { await store.convertAndSaveToPhotos(file: file) }
+            } label: {
+                Label("Convert to Gallery-Ready MP4 & Save", systemImage: "wand.and.stars")
+            }
+        }
         Button {
             Task {
                 if let local = await store.downloadToTemp(file: file) {

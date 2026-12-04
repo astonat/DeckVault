@@ -1100,6 +1100,13 @@ struct VideoPlayerSheet: View {
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(theme.primary)
+
+                            Button("Convert to Gallery-Ready MP4 & Save") {
+                                dismiss()
+                                Task { await store.convertAndSaveToPhotos(file: item.file) }
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(theme.secondary)
                         }
                     }
                     .padding()
