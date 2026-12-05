@@ -780,6 +780,7 @@ function initInteractions(){
     setBuffering(false);
     if(!st.isTranscode && st.path){ startTranscodeStream(0, false); }
     else if(st.isTranscode && !st.forceTranscode && st.path){ startTranscodeStream(currentAbsSec(), true); }
+    else if(st.path){ showChrome(true); showOsd("Unable to load video stream"); }
   };
 
   // Timeline hover storyboard & click/drag seek

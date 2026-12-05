@@ -498,7 +498,7 @@ def send_to_recycle_bin(file_path: str) -> None:
     # Double null-terminated path list required by SHFileOperationW
     double_null_path = clean_path + "\0\0"
     last_rc = 0
-    for attempt in range(3):
+    for attempt in range(5):
         op = SHFILEOPSTRUCTW()
         op.hwnd = None
         op.wFunc = FO_DELETE
@@ -511,9 +511,9 @@ def send_to_recycle_bin(file_path: str) -> None:
         last_rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
         if last_rc == 0 and not op.fAnyOperationsAborted:
             return
-        if attempt < 2:
+        if attempt < 4:
             gc.collect()
-            time.sleep(0.15)
+            time.sleep(0.3)
     raise OSError(f"Recycle Bin failed (code {last_rc}) — drive may not support Recycle Bin; use Permanently Delete")
 
 
@@ -768,7 +768,7 @@ class ServerConfig:
             self._roots_cache_ts = now
         return list(final_roots)
 
-    def resolve_safe_path(self, raw_path: str) -> str:
+    def resolve_safe_path(self, raw_path: str, allow_unc: bool = False) -> str:
         """Normalize and ensure requested path resides inside an allowed root."""
         if not raw_path:
             raise PermissionError("Empty path")
@@ -777,6 +777,8 @@ class ServerConfig:
         if len(norm) == 2 and norm[1] == ":":
             norm = norm + "\\"
         abs_target = os.path.abspath(norm)
+        if allow_unc and abs_target.startswith("\\\\") and os.path.exists(abs_target):
+            return abs_target
         roots = [os.path.abspath(r) for r in self.get_roots()]
         for root in roots:
             try:
@@ -4241,34 +4243,34 @@ def make_handler(rt: CompanionRuntime):
                 elif route == "/api/video/thumbnail":
                     raw_path = (qs.get("path") or [""])[0]
                     width = int((qs.get("w") or ["480"])[0])
-                    safe = rt.config.resolve_safe_path(raw_path)
+                    safe = rt.config.resolve_safe_path(raw_path, allow_unc=self._is_loopback())
                     thumb = rt.media.get_or_build_thumbnail(safe, width)
                     self._send_file(thumb, "image/jpeg", cache_seconds=86400)
                 elif route == "/api/video/storyboard":
                     raw_path = (qs.get("path") or [""])[0]
                     cols = int((qs.get("cols") or ["4"])[0])
                     rows = int((qs.get("rows") or ["4"])[0])
-                    safe = rt.config.resolve_safe_path(raw_path)
+                    safe = rt.config.resolve_safe_path(raw_path, allow_unc=self._is_loopback())
                     sb_path, _info = rt.media.get_or_build_storyboard(safe, cols, rows)
                     self._send_file(sb_path, "image/jpeg", cache_seconds=86400)
                 elif route == "/api/video/storyboard-info":
                     raw_path = (qs.get("path") or [""])[0]
                     cols = int((qs.get("cols") or ["4"])[0])
                     rows = int((qs.get("rows") or ["4"])[0])
-                    safe = rt.config.resolve_safe_path(raw_path)
+                    safe = rt.config.resolve_safe_path(raw_path, allow_unc=self._is_loopback())
                     _sb_path, info = rt.media.get_or_build_storyboard(safe, cols, rows)
                     self._send_json(HTTPStatus.OK, info)
                 elif route == "/api/video/frame":
                     raw_path = (qs.get("path") or [""])[0]
                     ms = int((qs.get("ms") or ["0"])[0])
                     width = int((qs.get("w") or ["640"])[0])
-                    safe = rt.config.resolve_safe_path(raw_path)
+                    safe = rt.config.resolve_safe_path(raw_path, allow_unc=self._is_loopback())
                     frame = rt.media.extract_frame(safe, ms, width)
                     self._send_file(frame, "image/jpeg", cache_seconds=3600)
                 elif route == "/api/image":
                     raw_path = (qs.get("path") or [""])[0]
                     width = int((qs.get("w") or ["0"])[0])
-                    safe = rt.config.resolve_safe_path(raw_path)
+                    safe = rt.config.resolve_safe_path(raw_path, allow_unc=self._is_loopback())
                     if width > 0 and rt.media.ffmpeg:
                         try:
                             thumb = rt.media.get_or_build_thumbnail(safe, width)
@@ -4314,7 +4316,7 @@ def make_handler(rt: CompanionRuntime):
                     raw_path = (qs.get("path") or [""])[0]
                     host_id = (qs.get("hostId") or [rt.config.data["host_id"]])[0] or rt.config.data["host_id"]
                     if host_id == rt.config.data["host_id"]:
-                        safe = rt.config.resolve_safe_path(raw_path)
+                        safe = rt.config.resolve_safe_path(raw_path, allow_unc=True)
                         if not os.path.isfile(safe):
                             raise FileNotFoundError(safe)
                         st_res = os.stat(safe)
@@ -4381,7 +4383,7 @@ def make_handler(rt: CompanionRuntime):
                     raw_path = (qs.get("path") or [""])[0]
                     start_s = float((qs.get("start") or ["0"])[0] or "0")
                     force_tc = (qs.get("forceTranscode") or ["0"])[0] == "1"
-                    safe = rt.config.resolve_safe_path(raw_path)
+                    safe = rt.config.resolve_safe_path(raw_path, allow_unc=self._is_loopback())
                     self._stream_transcoded_playable(safe, start_s, force_transcode=force_tc)
                 elif route == "/api/stream/ios-mp4":
                     raw_path = (qs.get("path") or [""])[0]
@@ -4391,7 +4393,7 @@ def make_handler(rt: CompanionRuntime):
                     self._handle_hls_stream(route, qs)
                 elif route == "/api/stream" or route.startswith("/api/stream/"):
                     raw_path = (qs.get("path") or [""])[0]
-                    safe = rt.config.resolve_safe_path(raw_path)
+                    safe = rt.config.resolve_safe_path(raw_path, allow_unc=self._is_loopback())
                     self._send_file(safe)
                 else:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown route"})

@@ -3334,7 +3334,8 @@ async function executeStudioEdit(queueOnly=false){
     };
     const saveOverwrite = payload.saveMode === "overwrite";
     if(!queueOnly && saveOverwrite){
-      const v=document.getElementById("vidEl"); if(v) v.pause();
+      const v=document.getElementById("vidEl");
+      if(v){ v.pause(); v.removeAttribute("src"); v.load(); }
     }
     const qRes = await enqueueJobs("edit", payload, true);
     if(queueOnly){
