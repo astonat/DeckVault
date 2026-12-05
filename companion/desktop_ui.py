@@ -112,7 +112,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .tree-file-thumb{width:38px;height:24px;border-radius:6px;object-fit:cover;background:#0a0b10;border:1px solid var(--border);flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:var(--primary)}
 
   /* Center Browser Pane */
-  .main-pane{flex:1;display:flex;flex-direction:column;min-width:0;padding:11px 14px 6px;gap:9px;overflow:hidden;position:relative}
+  .main-pane{flex:1;display:flex;flex-direction:column;min-width:0;padding:11px 14px 6px;gap:9px;overflow:hidden;position:relative;container-type:inline-size}
   .topbar{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
   .crumbs{display:flex;align-items:center;gap:4px;overflow-x:auto;flex:1;min-width:160px;padding:2px 0}
   .crumb{padding:4px 8px;border-radius:8px;background:var(--card);border:1px solid var(--border);font-size:11px;font-weight:600;color:var(--muted);cursor:pointer;white-space:nowrap}
@@ -132,7 +132,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .browser-scroll{flex:1;overflow-y:auto;padding-bottom:84px;position:relative}
   .browser-scroll.drop-target{outline:2px dashed var(--primary);outline-offset:-4px;background:rgba(142,184,255,.04)}
   .marquee-rect{position:fixed;border:1.5px solid var(--primary);background:rgba(142,184,255,.16);border-radius:4px;pointer-events:none;z-index:45;display:none}
-  .grid{display:grid;grid-template-columns:repeat(var(--grid-cols,4),minmax(0,1fr));gap:10px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(175px,calc((100% - (var(--grid-cols,4) - 1) * 10px) / var(--grid-cols,4))),1fr));gap:10px}
   .grid.auto{grid-template-columns:repeat(auto-fill,minmax(var(--card-min,195px),1fr))}
   .media-card{background:var(--card);border:1px solid var(--border);border-radius:15px;overflow:hidden;cursor:pointer;display:flex;flex-direction:column;position:relative;transition:border-color .14s,transform .1s}
   .media-card:hover{border-color:var(--high)}
@@ -289,6 +289,22 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .drop-mask.open{display:flex}
   .toast{position:fixed;bottom:36px;right:18px;background:var(--high);border:1px solid var(--primary);color:var(--text);padding:9px 16px;border-radius:12px;font-size:12px;font-weight:600;z-index:220;display:none;box-shadow:0 10px 26px rgba(0,0,0,.78);max-width:min(420px,calc(100vw - 36px))}
   .toast.open{display:block}
+
+  @media (max-width: 1240px){
+    .main-pane{padding:8px 10px 6px;gap:6px}
+    .topbar{gap:5px}
+    .search-row{gap:5px}
+    .pill-btn{padding:5px 9px;font-size:11px}
+    .tree-pane{max-width:min(270px,34vw)}
+    .insp-pane.drawer-open{position:fixed;top:38px;bottom:28px;right:0;z-index:48;box-shadow:-12px 0 32px rgba(0,0,0,.75);display:flex !important}
+  }
+  @media (max-width: 920px){
+    .tree-pane.drawer-open{position:fixed;top:38px;bottom:28px;left:66px;z-index:48;width:min(320px,calc(100vw - 76px)) !important;max-width:none;box-shadow:12px 0 32px rgba(0,0,0,.75);display:flex !important}
+  }
+  @media (max-width: 680px){
+    .rail{display:none !important}
+    .tree-pane.drawer-open{left:0;width:min(320px,calc(100vw - 16px)) !important}
+  }
 </style>
 </head>
 <body>
@@ -1287,6 +1303,7 @@ function applyVisualPrefs(){
   document.getElementById("popMinWrap").style.display = prefs.gridCols === 0 ? "block" : "none";
   document.getElementById("popCompactChk").checked = prefs.compactList;
   document.getElementById("popHoverSbChk").checked = prefs.hoverStoryboard;
+  document.getElementById("popAspectChips").innerHTML = "";
   const ac = document.getElementById("popAspectChips");
   ac.innerHTML = "";
   [["16/10","16:10"],["16/9","16:9"],["4/3","4:3"],["1/1","1:1"],["auto","Auto"]].forEach(([v,l])=>{
@@ -1295,7 +1312,45 @@ function applyVisualPrefs(){
     if(prefs.cardAspect===v){b.style.borderColor="var(--primary)";b.style.color="var(--primary)";}
     b.textContent=l; b.onclick=()=>setPref("cardAspect",v); ac.appendChild(b);
   });
+  applyResponsiveLayout();
 }
+
+function applyResponsiveLayout(){
+  const w = window.innerWidth || 1400;
+  const insp = document.getElementById("inspPane");
+  const rRes = document.getElementById("rightResizer");
+  const tree = document.getElementById("treePane");
+  const lRes = document.getElementById("leftResizer");
+  if(insp){
+    if(w <= 1240){
+      const open = !!state._narrowInspOpen;
+      insp.classList.toggle("drawer-open", open);
+      insp.classList.toggle("hidden", !open);
+      if(rRes) rRes.classList.add("hidden");
+    }else{
+      state._narrowInspOpen = false;
+      insp.classList.remove("drawer-open");
+      insp.classList.toggle("hidden", !prefs.showInspector);
+      if(rRes) rRes.classList.toggle("hidden", !prefs.showInspector);
+      insp.style.width = prefs.inspectorWidthPx + "px";
+    }
+  }
+  if(tree){
+    if(w <= 920){
+      const open = !!state._narrowTreeOpen;
+      tree.classList.toggle("drawer-open", open);
+      tree.classList.toggle("collapsed", !open);
+      if(lRes) lRes.classList.add("hidden");
+    }else{
+      state._narrowTreeOpen = false;
+      tree.classList.remove("drawer-open");
+      tree.classList.toggle("collapsed", !!state.treeCollapsed);
+      if(lRes) lRes.classList.toggle("hidden", !!state.treeCollapsed);
+      tree.style.width = (w <= 1240 ? Math.min(prefs.folderWidthPx, 270) : prefs.folderWidthPx) + "px";
+    }
+  }
+}
+window.addEventListener("resize", applyResponsiveLayout);
 
 async function sysFetch(url, opts={}){
   const silent = !!opts.silent;
@@ -2427,8 +2482,25 @@ function hideCtx(){document.getElementById("ctxMenu").classList.remove("open")}
 window.addEventListener("click", (e)=>{ if(!e.target.closest("#ctxMenu")) hideCtx(); if(!e.target.closest("#gridPopover") && !e.target.closest("button[onclick*='toggleGridPopover']")) toggleGridPopover(false); });
 
 function toggleGridPopover(force){ const p=document.getElementById("gridPopover"); p.classList.toggle("open", force!==undefined ? force : !p.classList.contains("open")); }
-function togglePane(){document.getElementById("treePane").classList.toggle("collapsed")}
-function toggleInspector(force){ setPref("showInspector", force!==undefined ? force : !prefs.showInspector); }
+function togglePane(){
+  if((window.innerWidth || 1400) <= 920){
+    state._narrowTreeOpen = !state._narrowTreeOpen;
+    if(state._narrowTreeOpen) state._narrowInspOpen = false;
+    applyResponsiveLayout();
+    return;
+  }
+  state.treeCollapsed = !state.treeCollapsed;
+  applyResponsiveLayout();
+}
+function toggleInspector(force){
+  if((window.innerWidth || 1400) <= 1240){
+    state._narrowInspOpen = force!==undefined ? !!force : !state._narrowInspOpen;
+    if(state._narrowInspOpen) state._narrowTreeOpen = false;
+    applyResponsiveLayout();
+    return;
+  }
+  setPref("showInspector", force!==undefined ? force : !prefs.showInspector);
+}
 function goUp(){if(state.parentPath)loadFolder(state.parentPath)}
 function toggleTreeFiles(){ prefs.showTreeFiles = !prefs.showTreeFiles; savePrefs(); if(state.currentPath) loadTree(state.currentPath); }
 function toggleTreeSort(){
