@@ -4459,6 +4459,7 @@ function renderUpdatesModal(){
       </div>
       <div>${renderChangelogMarkdown(r.notes)}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+        ${r.hasPcZip ? `<button class="mini-btn" type="button" style="${r.isNewer?"border-color:var(--primary);color:var(--primary)":""}" onclick="applyPcUpdate('${escHtml(r.tag)}')">${r.version === info.currentVersion ? `Reinstall v${escHtml(r.version)}` : (r.isNewer ? `Install v${escHtml(r.version)}` : `Revert to v${escHtml(r.version)}`)}</button>` : ""}
         ${r.hasApk ? `<a href="${escHtml(r.apkUrl)}" target="_blank"><button class="mini-btn" type="button">Download APK</button></a>` : ""}
         ${r.htmlUrl ? `<a href="${escHtml(r.htmlUrl)}" target="_blank"><button class="mini-btn" type="button">View on GitHub</button></a>` : ""}
       </div>
@@ -4544,14 +4545,14 @@ async function checkPcUpdate(force=false, silent=false){
   }
 }
 
-async function applyPcUpdate(){
+async function applyPcUpdate(targetTag=""){
   const btn = document.getElementById("pcUpdateApplyBtn");
-  if(btn){ btn.disabled = true; btn.textContent = "Starting Update..."; }
+  if(btn){ btn.disabled = true; btn.textContent = targetTag ? `Installing ${targetTag}...` : "Starting Update..."; }
   const wrap = document.getElementById("pcUpdateProgressWrap");
   if(wrap) wrap.style.display = "flex";
   try{
     await sysFetch("/api/desktop/update/apply", {
-      method:"POST", headers:{"Content-Type":"application/json"}, body:"{}", silent:true
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(targetTag ? {tag: targetTag} : {}), silent:true
     });
     if(_pcUpdatePoll) clearInterval(_pcUpdatePoll);
     _pcUpdatePoll = setInterval(async ()=>{

@@ -42,7 +42,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.5.11"
+APP_VERSION = "1.5.12"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -3907,7 +3907,7 @@ def _find_extracted_app_dir(extract_root: Path) -> Path | None:
     return None
 
 
-def _start_pc_self_update(rt: CompanionRuntime) -> dict[str, Any]:
+def _start_pc_self_update(rt: CompanionRuntime, target_tag: str = "") -> dict[str, Any]:
     with rt.update_lock:
         cur_state = rt.update_status.get("state", "idle")
         if cur_state in ("downloading", "extracting", "restarting"):
@@ -3915,8 +3915,8 @@ def _start_pc_self_update(rt: CompanionRuntime) -> dict[str, Any]:
         rt.update_status = {
             "state": "downloading",
             "progressPct": 1.0,
-            "message": "Checking GitHub release...",
-            "targetVersion": "",
+            "message": f"Checking GitHub release {target_tag}..." if target_tag else "Checking GitHub release...",
+            "targetVersion": target_tag.lstrip("vV") if target_tag else "",
             "error": "",
         }
 
@@ -3925,11 +3925,27 @@ def _start_pc_self_update(rt: CompanionRuntime) -> dict[str, Any]:
         work_dir = Path(tempfile.gettempdir()) / f"deckvault_selfupdate_{os.getpid()}_{int(time.time())}"
         try:
             info = _check_latest_pc_release(rt, force=True)
-            dl_url = info.get("downloadUrl", "")
-            if not dl_url:
-                raise RuntimeError("No DeckVault-app.zip release asset found on GitHub.")
-            target_ver = str(info.get("latestVersion") or "")
-            expected_bytes = max(1, int(info.get("assetSize") or 0))
+            dl_url = ""
+            target_ver = ""
+            expected_bytes = 1
+            if target_tag:
+                want_ver = target_tag.lstrip("vV")
+                match = next(
+                    (r for r in (info.get("releases") or [])
+                     if r.get("hasPcZip") and (r.get("tag") == target_tag or r.get("version") == want_ver)),
+                    None,
+                )
+                if not match or not match.get("pcUrl"):
+                    raise RuntimeError(f"Release {target_tag} does not have a DeckVault-app.zip asset on GitHub.")
+                dl_url = str(match.get("pcUrl") or "")
+                target_ver = str(match.get("version") or want_ver)
+                expected_bytes = max(1, int(match.get("pcAssetSize") or 0))
+            else:
+                dl_url = info.get("downloadUrl", "")
+                if not dl_url:
+                    raise RuntimeError("No DeckVault-app.zip release asset found on GitHub.")
+                target_ver = str(info.get("latestVersion") or "")
+                expected_bytes = max(1, int(info.get("assetSize") or 0))
 
             work_dir.mkdir(parents=True, exist_ok=True)
             zip_path = work_dir / "DeckVault-app.zip"
@@ -4631,7 +4647,8 @@ def make_handler(rt: CompanionRuntime):
                 elif route == "/api/desktop/update/apply":
                     if not self._is_loopback():
                         raise PermissionError("Localhost only")
-                    self._send_json(HTTPStatus.OK, _start_pc_self_update(rt))
+                    target_tag = str(body.get("tag", "") or "").strip()
+                    self._send_json(HTTPStatus.OK, _start_pc_self_update(rt, target_tag=target_tag))
                 elif route == "/api/file/rename":
                     safe = rt.config.resolve_safe_path(str(body.get("path", "")))
                     new_name = os.path.basename(str(body.get("newName", "")).strip())
