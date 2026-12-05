@@ -1550,6 +1550,7 @@ class MediaService:
         stabilize: bool = False,
         fade_sec: float = 0.0,
         normalize_audio: bool = False,
+        output_dir: str = "",
         on_progress: Any = None,
         proc_holder: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -1609,7 +1610,7 @@ class MediaService:
             or bool(normalize_audio)
         )
 
-        if not needs_reencode and save_mode == "overwrite":
+        if not needs_reencode and save_mode == "overwrite" and not output_dir:
             return self.trim_and_replace(path, start_ms, end_ms, mode, crf, recycle_original, on_progress, proc_holder)
 
         start_s = start_ms / 1000.0
@@ -1719,7 +1720,7 @@ class MediaService:
                 raise RuntimeError("Edited output was empty or invalid")
 
             new_meta = self.probe_video(tmp_path)
-            res = self._atomic_finish_media(tmp_path, path, "_edited", out_ext, save_mode, recycle_original, old_size)
+            res = self._atomic_finish_media(tmp_path, path, "_edited", out_ext, save_mode, recycle_original, old_size, output_dir=output_dir)
             self.invalidate_media_caches(res["path"])
             final_stat = os.stat(res["path"])
             self.cache.put(res["path"], final_stat.st_mtime_ns, final_stat.st_size, new_meta)
@@ -1786,12 +1787,16 @@ class MediaService:
         save_mode: str,
         recycle_original: bool,
         old_size: int,
+        output_dir: str = "",
     ) -> dict[str, Any]:
         new_size = os.path.getsize(tmp_path)
         parent = os.path.dirname(orig_path)
         stem = os.path.splitext(os.path.basename(orig_path))[0]
-        if save_mode == "copy":
-            dest_path = _resolve_unique_dest(parent, f"{stem}{suffix}{out_ext}", "rename") or orig_path
+        if output_dir or save_mode == "copy":
+            target_dir = output_dir or parent
+            if output_dir:
+                os.makedirs(target_dir, exist_ok=True)
+            dest_path = _resolve_unique_dest(target_dir, f"{stem}{suffix}{out_ext}", "rename") or orig_path
             os.replace(tmp_path, dest_path)
             return {
                 "ok": True,
@@ -3372,6 +3377,7 @@ class CompanionRuntime:
         recycle = bool(body.get("recycleOriginal", True))
 
         if route == "/api/video/edit":
+            out_dir = os.path.join(os.path.dirname(path_str), "Edits") if bool(body.get("saveToEditsFolder", False)) else ""
             res = self.media.edit_video(
                 path=path_str,
                 start_ms=int(body.get("startMs", 0) or 0),
@@ -3394,6 +3400,7 @@ class CompanionRuntime:
                 stabilize=bool(body.get("stabilize", False)),
                 fade_sec=float(body.get("fadeSec", 0.0) or 0.0),
                 normalize_audio=bool(body.get("normalizeAudio", False)),
+                output_dir=out_dir,
                 on_progress=on_progress,
                 proc_holder=proc_holder,
             )

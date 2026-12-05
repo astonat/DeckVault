@@ -427,6 +427,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <div class="search-row">
         <input class="input" id="searchBox" placeholder="Search files... (Ctrl+F)" oninput="onSearchInput()" style="flex:1;min-width:170px"/>
         <button class="chip" id="recursiveChip" onclick="toggleRecursive()">Include Subfolders: Off</button>
+        <button class="chip" id="editsFolderChip" onclick="toggleFolderEditsRouting()" title="When ON, edited videos in this folder save into an Edits subfolder">Edits Folder: Off</button>
         <div class="chip-row" id="filterRow" style="flex:0 1 auto"></div>
       </div>
 
@@ -755,6 +756,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
         <option value="copy">Save as Copy (_edited.mp4)</option>
       </select>
       <select class="input" id="studioExecTarget" style="padding:4px 8px;display:none" title="Choose which computer runs the FFmpeg encode"></select>
+      <label style="font-size:11px;color:var(--muted)" title="Save edited video into an Edits subfolder inside this folder"><input type="checkbox" id="editToEditsFolder" onchange="toggleFolderEditsRouting(this.checked)"/> Save to Edits\</label>
       <label style="font-size:11px;color:var(--muted)"><input type="checkbox" id="editRecycle" checked/> Recycle Original</label>
       <button class="mini-btn" onclick="queueExtractAudio(state.activeFile, state.activeFileHostId||state.activeHostId, true)" title="Extract trimmed Audio (M4A)">🎵 Extract Audio</button>
       <button class="mini-btn" onclick="queueExportGif(state.activeFile, state.activeFileHostId||state.activeHostId, true)" title="Export trimmed & cropped Animated GIF">🎞 Export GIF</button>
@@ -2061,7 +2063,8 @@ async function toggleFavoriteCurrentFolder(pathOverride="", nameOverride="", hos
       body:JSON.stringify({hostId:curHost.hostId, hostName:curHost.label||curHost.name, os:curHost.os, path:targetPath, name:nameOverride})
     });
     state.favorites = res.favorites || [];
-    updateFavButtonState(); renderFavoritesStrip();
+    updateFavButtonState();
+  syncFolderEditsChip(); renderFavoritesStrip();
     showToast(res.added ? "Added to Favorites" : "Removed from Favorites");
   }catch(e){showToast("Favorite failed: "+e.message)}
 }
@@ -2121,6 +2124,7 @@ async function loadFolder(path, opts={}){
     if(refreshed){ state.focusedFile = refreshed; renderInspector(); }
   }
   updateFavButtonState();
+  syncFolderEditsChip();
   refreshGlobalProgressUI();
 }
 
@@ -2519,6 +2523,35 @@ async function rescanActive(){await hostApi(state.activeHostId,"/api/rescan",{me
 function toggleViewMode(){setPref("viewMode", prefs.viewMode==="gallery"?"list":"gallery"); localStorage.setItem("dv_view", prefs.viewMode); resetBrowserScroll("browserArea");}
 function changeSort(v){setPref("sort", v); localStorage.setItem("dv_sort", v); resetBrowserScroll("browserArea"); if(state.currentPath)loadFolder(state.currentPath)}
 function toggleRecursive(){state.recursive=!state.recursive;document.getElementById("recursiveChip").classList.toggle("active",state.recursive);document.getElementById("recursiveChip").textContent="Include Subfolders: "+(state.recursive?"On":"Off");resetBrowserScroll("browserArea");if(state.currentPath)loadFolder(state.currentPath)}
+function _normFolderKey(p){ return String(p||"").replace(/[\\/]+$/,"").toLowerCase(); }
+function _parentDirOf(p){ const s=String(p||"").replace(/[\\/]+$/,""); const i=Math.max(s.lastIndexOf("/"),s.lastIndexOf("\\")); return i>0?s.slice(0,i):""; }
+function getEditsFoldersSet(){ try{ return new Set(JSON.parse(localStorage.getItem("dv_edits_folders")||"[]")); }catch{ return new Set(); } }
+function isEditsFolderEnabled(dirPath){ const k=_normFolderKey(dirPath); return !!k && getEditsFoldersSet().has(k); }
+function syncFolderEditsChip(){
+  const on = isEditsFolderEnabled(state.currentPath);
+  const chip = document.getElementById("editsFolderChip");
+  if(chip){
+    chip.classList.toggle("active", on);
+    chip.textContent = "Edits Folder: " + (on ? "On" : "Off");
+  }
+  const chk = document.getElementById("editToEditsFolder");
+  if(chk && state.activeFile){
+    chk.checked = isEditsFolderEnabled(_parentDirOf(state.activeFile.path) || state.currentPath);
+  }
+}
+function toggleFolderEditsRouting(forceVal){
+  const targetDir = (document.getElementById("videoOverlay")?.classList.contains("open") && state.activeFile)
+    ? (_parentDirOf(state.activeFile.path) || state.currentPath)
+    : state.currentPath;
+  const k = _normFolderKey(targetDir);
+  if(!k) return;
+  const s = getEditsFoldersSet();
+  const next = forceVal !== undefined ? !!forceVal : !s.has(k);
+  if(next) s.add(k); else s.delete(k);
+  localStorage.setItem("dv_edits_folders", JSON.stringify(Array.from(s)));
+  syncFolderEditsChip();
+  showToast(next ? "Edits in this folder will save to Edits\\" : "Edits Folder routing turned off");
+}
 function onSearchInput(){clearTimeout(window._st);window._st=setTimeout(()=>{if(state.currentPath)loadFolder(state.currentPath)},240)}
 function showBrowseMode(){closeOverlay("allDrivesOverlay");if(state.spaceHogs&&state.currentPath)loadFolder(state.currentPath)}
 async function createFolderHere(){if(!state.currentPath)return;const n=await dvPrompt("Create New Folder","","Create");if(!n)return;await hostApi(state.activeHostId,"/api/folder/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parentDir:state.currentPath,name:n})});await loadFolder(state.currentPath);}
@@ -2762,6 +2795,8 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
   document.getElementById("editQualityMode").value=prefs.defaultTrimMode || "lossless";
   document.getElementById("editCrf").value=prefs.defaultCrf;
   document.getElementById("editRecycle").checked=prefs.recycleDefault;
+  const editToEdits = document.getElementById("editToEditsFolder");
+  if(editToEdits) editToEdits.checked = isEditsFolderEnabled(_parentDirOf(f.path) || state.currentPath);
   const stExec=document.getElementById("studioExecTarget");
   if(stExec){
     stExec.innerHTML=buildExecTargetOptions(fHost);
@@ -3441,9 +3476,10 @@ async function executeStudioEdit(queueOnly=false){
       mode: document.getElementById("editQualityMode").value,
       crf: Number(document.getElementById("editCrf").value)||22,
       saveMode: document.getElementById("editSaveMode").value,
+      saveToEditsFolder: !!document.getElementById("editToEditsFolder")?.checked || isEditsFolderEnabled(_parentDirOf(state.activeFile.path)),
       recycleOriginal: document.getElementById("editRecycle").checked
     };
-    const saveOverwrite = payload.saveMode === "overwrite";
+    const saveOverwrite = payload.saveMode === "overwrite" && !payload.saveToEditsFolder;
     if(!queueOnly && saveOverwrite){
       const v=document.getElementById("vidEl");
       if(v){ v.pause(); v.removeAttribute("src"); v.load(); }
