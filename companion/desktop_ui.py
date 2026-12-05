@@ -287,7 +287,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 
   .drop-mask{position:fixed;inset:0;background:rgba(14,22,38,.86);border:3px dashed var(--primary);display:none;align-items:center;justify-content:center;z-index:210;font-size:20px;font-weight:700;color:var(--primary)}
   .drop-mask.open{display:flex}
-  .toast{position:fixed;top:48px;left:50%;transform:translateX(-50%);background:var(--high);border:1px solid var(--primary);color:var(--text);padding:8px 16px;border-radius:99px;font-size:12px;font-weight:600;z-index:220;display:none;box-shadow:0 8px 20px rgba(0,0,0,.7)}
+  .toast{position:fixed;bottom:36px;right:18px;background:var(--high);border:1px solid var(--primary);color:var(--text);padding:9px 16px;border-radius:12px;font-size:12px;font-weight:600;z-index:220;display:none;box-shadow:0 10px 26px rgba(0,0,0,.78);max-width:min(420px,calc(100vw - 36px))}
   .toast.open{display:block}
 </style>
 </head>
@@ -1139,7 +1139,7 @@ const state = {
   transferHostId: "",
   transferPath: "",
   transferParent: "",
-  edit: { cropActive:false, cropPreview:false, x:0.1, y:0.1, w:0.8, h:0.8, rotate:0, flipH:false, flipV:false, muteOut:false },
+  edit: { cropActive:false, cropPreview:false, x:0, y:0, w:1, h:1, rotate:0, flipH:false, flipV:false, muteOut:false },
   abLoop: false,
   isTranscode: false,
   transcodeOffsetSec: 0,
@@ -1320,12 +1320,14 @@ function applyJobsSnapshot(snap){
   state._jobsInitDone = true;
   state.jobs = list;
   let needFolderRefresh = false;
+  const newlyDoneJobs = [];
   list.forEach(j=>{
     if(j.status==="done" && !state._lastDoneIds.has(j.id)){
       state._lastDoneIds.add(j.id);
       if(prevIdsKnown){
         showToast("Completed: " + (j.outputName || j.sourceName || j.title));
         needFolderRefresh = true;
+        newlyDoneJobs.push(j);
       }
     }else if(j.status==="error" && !state._lastErrIds.has(j.id)){
       state._lastErrIds.add(j.id);
@@ -1343,8 +1345,27 @@ function applyJobsSnapshot(snap){
     _jobPollTimer = null;
   }
   if(needFolderRefresh){
-    if(state.currentPath) loadFolder(state.currentPath, {silent:true});
-    if(state.split.open && state.split.currentPath) loadSplitFolder(state.split.currentPath, {silent:true});
+    handleCompletedJobsUpdate(newlyDoneJobs);
+  }
+}
+async function handleCompletedJobsUpdate(newlyDoneJobs){
+  if(state.currentPath) await loadFolder(state.currentPath, {silent:true});
+  if(state.split.open && state.split.currentPath) loadSplitFolder(state.split.currentPath, {silent:true});
+  const latest = [...(newlyDoneJobs||[])].reverse().find(j=>j && j.outputPath);
+  if(!latest) return;
+  const hid = latest.hostId || state.localHostId;
+  let item = null;
+  if(hid === state.activeHostId){
+    item = (state.files||[]).find(f=>f.path===latest.outputPath || f.name===latest.outputName) || null;
+  }
+  if(!item) item = await resolveQueuedFileItem(latest);
+  if(!item) return;
+  if(hid === state.activeHostId) setFocusedFile(item);
+  const vidOv = document.getElementById("videoOverlay");
+  if(vidOv && vidOv.classList.contains("open")){
+    const studioOpen = document.getElementById("studioDrawer")?.classList.contains("open");
+    if(item.mediaType !== "video") closeVideoOverlay();
+    openFileViewer(item, !!studioOpen, hid);
   }
 }
 async function refreshJobs(silent=true){
@@ -1409,9 +1430,6 @@ function updateInlineJobBoxes(){
         if(btn){ btn.disabled=false; btn.textContent="Render & Save Edit"; }
         if(qBtn){ qBtn.disabled=false; qBtn.textContent="+ Add to Queue"; }
         setTimeout(()=>{ if(sBox) sBox.style.display="none"; }, 1800);
-        if(j.outputPath && state.activeFile && j.outputPath === state.activeFile.path){
-          closeVideoOverlay();
-        }
       }else if(j.status==="error"||j.status==="cancelled"){
         state.activeStudioJobId = "";
         if(btn){ btn.disabled=false; btn.textContent="Render & Save Edit"; }
@@ -2304,6 +2322,16 @@ function renderBrowser(){
 function setFocusedFile(f){
   state.focusedFile = f;
   renderInspector();
+  const grid = document.getElementById("browserArea");
+  if(grid){
+    let targetEl = null;
+    grid.querySelectorAll("[data-path]").forEach(el=>{
+      const match = !!f && el.dataset.path === f.path;
+      el.classList.toggle("focused", match);
+      if(match) targetEl = el;
+    });
+    if(targetEl) targetEl.scrollIntoView({block:"nearest", behavior:"smooth"});
+  }
 }
 function renderInspector(){
   const box=document.getElementById("inspBody");
@@ -2644,8 +2672,9 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
   const fHost = hostOverride || state.activeFileHostId || state.activeHostId;
   state.activeFile=f;
   state.activeFileHostId=fHost;
-  state.edit = { cropActive:false, cropPreview:false, x:0.1, y:0.1, w:0.8, h:0.8, rotate:0, flipH:false, flipV:false, muteOut:false };
+  state.edit = { cropActive:false, cropPreview:false, x:0, y:0, w:1, h:1, rotate:0, flipH:false, flipV:false, muteOut:false };
   state.abLoop = false;
+  state.trimInitialized = false;
   state.isTranscode = false;
   state.forceTranscode = false;
   state.transcodeOffsetSec = 0;
@@ -2713,11 +2742,17 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
     const fd = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
     const d = Math.max(1, state.isTranscode ? (state.vidDurationSec || fd || 1) : (fd || state.vidDurationSec || 1));
     state.vidDurationSec = d;
-    if(!state.isTranscode || state.transcodeOffsetSec === 0){
-      document.getElementById("inRange").max=d; document.getElementById("outRange").max=d;
-      document.getElementById("inRange").value=0; document.getElementById("outRange").value=d;
-      updateTrimUI();
+    const inEl = document.getElementById("inRange"), outEl = document.getElementById("outRange");
+    inEl.max = d; outEl.max = d;
+    if(!state.trimInitialized){
+      inEl.value = 0; outEl.value = d;
+      state.trimInitialized = true;
+    }else{
+      const curIn = Math.max(0, Math.min(d - 0.3, parseFloat(inEl.value) || 0));
+      const curOut = Math.max(curIn + 0.3, Math.min(d, parseFloat(outEl.value) || d));
+      inEl.value = curIn; outEl.value = curOut;
     }
+    updateTrimUI();
     updateCropBoxDOM();
     updateTransformButtons();
     updateCinemaTimeHUD();
@@ -2929,6 +2964,7 @@ function toggleStudioDrawer(){
   requestAnimationFrame(layoutCinemaVideo);
 }
 function onTrimSlider(){
+  state.trimInitialized = true;
   let a=parseFloat(document.getElementById("inRange").value), b=parseFloat(document.getElementById("outRange").value);
   if(a>b-0.3){ a=Math.max(0,b-0.3); document.getElementById("inRange").value=a; }
   updateTrimUI();
@@ -2961,12 +2997,14 @@ function autoPreviewCut(){
   document.getElementById("vidEl").play().catch(()=>{});
 }
 function setTrimFromPlayhead(isIn){
+  state.trimInitialized = true;
   const cur=currentAbsVideoSec();
   if(isIn) document.getElementById("inRange").value=Math.min(cur,parseFloat(document.getElementById("outRange").value)-0.3);
   else document.getElementById("outRange").value=Math.max(cur,parseFloat(document.getElementById("inRange").value)+0.3);
   updateTrimUI();
 }
 function nudgeTrim(isIn, dt){
+  state.trimInitialized = true;
   const el=document.getElementById(isIn?"inRange":"outRange");
   el.value=Math.max(0,Math.min(parseFloat(el.max),parseFloat(el.value)+dt));
   onTrimSlider(); autoPreviewCut();
@@ -2980,6 +3018,7 @@ function previewTrim(){ autoPreviewCut(); }
   let lastSeekTs=0;
   const startDrag=(ev, which)=>{
     ev.preventDefault(); ev.stopPropagation();
+    state.trimInitialized = true;
     const el=document.getElementById(which==="in"?"trimHandleL":"trimHandleR");
     el.classList.add("active");
     const v=document.getElementById("vidEl");
