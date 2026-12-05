@@ -2,6 +2,33 @@
 
 All notable changes to **DeckVault** are documented here.
 
+## [v1.5.13] - 2026-12-05
+
+### Responsive Auto-Layout, Per-Folder `Edits\` Routing & Unified App Icon
+- **Per-Folder `Edits` Subfolder Routing (`companion/deckvault_server.py`, `companion/desktop_ui.py`)**:
+  - Added an **`Edits Folder`** toggle chip in the folder toolbar and a synced **`Save to Edits\`** checkbox in the Video Studio drawer (persisted per-folder in `localStorage`).
+  - When enabled, edited videos are automatically saved into an `Edits\` subfolder inside that video's folder without overwriting the original.
+- **Responsive Auto-Layout for Smaller / Non-Fullscreen Windows (`companion/desktop_ui.py`)**:
+  - Auto-collapses the right Inspector (`<= 1240px`) and left Folders sidebar (`<= 920px`) into floating slide-over drawers, hides the narrow icon rail (`<= 680px`), and prevents grid cards from crushing below `175px` wide.
+- **Unified App Icon Across PC, iOS & Android (`android/app/src/main/res/`)**:
+  - Updated Android launcher icons (`mipmap-mdpi` through `mipmap-xxxhdpi`) to match the PC and iOS `AppIcon-1024.png` icon and rebuilt `DeckVault-v1.5.3.apk`.
+
+## [v1.5.12] - 2026-12-05
+
+### In-App Version Rollback & Windows Installer
+- **In-App Version Rollback (`companion/deckvault_server.py`, `companion/desktop_ui.py`)**:
+  - Added **Install / Reinstall / Revert to vX.Y.Z** buttons on every Windows release in **Updates → All GitHub Releases**, backed by `/api/desktop/update/apply` `tag` support.
+- **Full Windows Installer (`installer/DeckVault.iss`)**:
+  - Added Inno Setup installer (`DeckVault-Setup-v1.5.12.exe` / `v1.5.13`) installing to `%LocalAppData%\Programs\DeckVault` with Desktop & Start Menu shortcuts, Windows Explorer right-click context menu integration, and Add/Remove Programs uninstaller.
+
+## [v1.5.11] - 2026-12-05
+
+### Job Completion Focus, Bottom-Right Toast & Trim Bar Fixes
+- **Bottom-Right Job Toast & Auto-Focus (`companion/desktop_ui.py`)**:
+  - Moved toast notifications to the bottom-right (`z-index: 220`) and updated job completion handling to refresh the folder, focus/scroll to the new output file, and switch an open video viewer to the newly rendered video.
+- **Trim Bar Drag & Preview Fixes (`companion/desktop_ui.py`)**:
+  - Stopped `v.onloadedmetadata` from resetting `inRange`/`outRange` after transcode seeks during trim dragging, and fixed `state.edit` initialization (`x:0, y:0, w:1, h:1`) so dragging the trim bar no longer triggers an unintended crop zoom.
+
 ## [v1.5.10] - 2026-12-03
 
 ### Left-Bar Recursive Folder Date Sort Fix (Desktop + Android)

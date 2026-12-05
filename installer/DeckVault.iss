@@ -26,7 +26,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "contextmenu"; Description: "Add ""Open with DeckVault"" to Windows Explorer right-click menu"; GroupDescription: "Windows Integration:"
 
 [Files]
-Source: "C:\DeckVault\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "C:\DeckVault\build\pyi_dist\DeckVault\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\DeckVault"; Filename: "{app}\DeckVault.exe"
