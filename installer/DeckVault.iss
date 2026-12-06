@@ -1,7 +1,7 @@
 [Setup]
 AppId={{8F4B9E2A-4D1C-4A8E-9C3B-7F2D1E5A6B90}
 AppName=DeckVault
-AppVersion=1.5.13
+AppVersion=1.5.16
 AppPublisher=DeckVault
 AppPublisherURL=https://github.com/astonat/DeckVault
 AppSupportURL=https://github.com/astonat/DeckVault/releases
@@ -13,7 +13,7 @@ DisableProgramGroupPage=yes
 SetupIconFile=C:\DeckVault\companion\deckvault.ico
 UninstallDisplayIcon={app}\DeckVault.exe
 OutputDir=C:\DeckVault\installer\out
-OutputBaseFilename=DeckVault-Setup-v1.5.13
+OutputBaseFilename=DeckVault-Setup-v1.5.16
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
@@ -26,7 +26,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "contextmenu"; Description: "Add ""Open with DeckVault"" to Windows Explorer right-click menu"; GroupDescription: "Windows Integration:"
 
 [Files]
-Source: "C:\DeckVault\build\pyi_dist\DeckVault\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "C:\DeckVault\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\DeckVault"; Filename: "{app}\DeckVault.exe"
