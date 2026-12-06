@@ -342,6 +342,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
     <nav class="rail" id="sideRail">
       <button class="rail-btn" onclick="togglePane()" title="Toggle Folder Panel">Folders</button>
       <button class="rail-btn active" id="railBrowse" onclick="showBrowseMode()">Browse</button>
+      <button class="rail-btn" id="railGallery" onclick="loadAllFilesGallery(true)" title="All Files Gallery (Newest First)">Gallery</button>
       <button class="rail-btn" id="railDrives" onclick="openAllDrives()">Drives</button>
       <button class="rail-btn" id="railCloud" onclick="openCloudModal()" title="Google Drive & Connected Cloud Storage">Cloud</button>
       <button class="rail-btn" id="railHogs" onclick="loadSpaceHogs()">Hogs</button>
@@ -1141,6 +1142,7 @@ const state = {
   filter: "all",
   recursive: false,
   spaceHogs: false,
+  galleryMode: false,
   spaceSaved: 0,
   folders: [],
   files: [],
@@ -1938,6 +1940,8 @@ async function selectHost(hostId, targetPath=""){
 
   state.activeHostId = hostId;
   state.spaceHogs = false;
+  state.galleryMode = false;
+  syncRailActive("browse");
   state.drives = [];
   state.quickFolders = [];
   state.folders = [];
@@ -2099,7 +2103,7 @@ async function loadFolder(path, opts={}){
   const sig = _navAbort.signal;
   const reqGen = _hostSwitchGen;
   const reqHostId = state.activeHostId;
-  state.currentPath=path; state.spaceHogs=false; clearSelection(); renderDriveAndQuickStrips();
+  state.currentPath=path; state.spaceHogs=false; state.galleryMode=false; syncRailActive("browse"); clearSelection(); renderDriveAndQuickStrips();
   const [sortBy, order] = prefs.sort.split(":");
   const q = document.getElementById("searchBox").value.trim();
   const qs = new URLSearchParams({path, sort:sortBy, order, filter:state.filter});
@@ -2221,7 +2225,7 @@ function renderFilters(){
   items.forEach(([k,lbl])=>{
     const b=document.createElement("button");
     b.className="chip"+(state.filter===k?" active":""); b.textContent=lbl;
-    b.onclick=()=>{state.filter=k;renderFilters();resetBrowserScroll("browserArea");if(state.currentPath)loadFolder(state.currentPath)};
+    b.onclick=()=>{state.filter=k;renderFilters();resetBrowserScroll("browserArea");if(state.galleryMode)loadAllFilesGallery(false);else if(state.currentPath)loadFolder(state.currentPath)};
     r.appendChild(b);
   });
 }
@@ -2521,7 +2525,7 @@ function toggleTreeSort(){
 }
 async function rescanActive(){await hostApi(state.activeHostId,"/api/rescan",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});showToast("Rescanning drives...");setTimeout(()=>selectHost(state.activeHostId,state.currentPath),800)}
 function toggleViewMode(){setPref("viewMode", prefs.viewMode==="gallery"?"list":"gallery"); localStorage.setItem("dv_view", prefs.viewMode); resetBrowserScroll("browserArea");}
-function changeSort(v){setPref("sort", v); localStorage.setItem("dv_sort", v); resetBrowserScroll("browserArea"); if(state.currentPath)loadFolder(state.currentPath)}
+function changeSort(v){setPref("sort", v); localStorage.setItem("dv_sort", v); resetBrowserScroll("browserArea"); if(state.galleryMode)loadAllFilesGallery(false); else if(state.currentPath)loadFolder(state.currentPath)}
 function toggleRecursive(){state.recursive=!state.recursive;document.getElementById("recursiveChip").classList.toggle("active",state.recursive);document.getElementById("recursiveChip").textContent="Include Subfolders: "+(state.recursive?"On":"Off");resetBrowserScroll("browserArea");if(state.currentPath)loadFolder(state.currentPath)}
 function _normFolderKey(p){ return String(p||"").replace(/[\\/]+$/,"").toLowerCase(); }
 function _parentDirOf(p){ const s=String(p||"").replace(/[\\/]+$/,""); const i=Math.max(s.lastIndexOf("/"),s.lastIndexOf("\\")); return i>0?s.slice(0,i):""; }
@@ -2552,8 +2556,13 @@ function toggleFolderEditsRouting(forceVal){
   syncFolderEditsChip();
   showToast(next ? "Edits in this folder will save to Edits\\" : "Edits Folder routing turned off");
 }
-function onSearchInput(){clearTimeout(window._st);window._st=setTimeout(()=>{if(state.currentPath)loadFolder(state.currentPath)},240)}
-function showBrowseMode(){closeOverlay("allDrivesOverlay");if(state.spaceHogs&&state.currentPath)loadFolder(state.currentPath)}
+function onSearchInput(){clearTimeout(window._st);window._st=setTimeout(()=>{if(state.galleryMode)loadAllFilesGallery(false);else if(state.currentPath)loadFolder(state.currentPath)},240)}
+function syncRailActive(mode="browse"){
+  document.getElementById("railBrowse")?.classList.toggle("active", mode==="browse");
+  document.getElementById("railGallery")?.classList.toggle("active", mode==="gallery");
+  document.getElementById("railHogs")?.classList.toggle("active", mode==="hogs");
+}
+function showBrowseMode(){closeOverlay("allDrivesOverlay");if((state.spaceHogs||state.galleryMode)&&state.currentPath)loadFolder(state.currentPath);else syncRailActive("browse");}
 async function createFolderHere(){if(!state.currentPath)return;const n=await dvPrompt("Create New Folder","","Create");if(!n)return;await hostApi(state.activeHostId,"/api/folder/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parentDir:state.currentPath,name:n})});await loadFolder(state.currentPath);}
 
 function toggleSelectMode(){
@@ -2597,9 +2606,47 @@ function updateSelBar(){
 async function loadSpaceHogs(){
   if(!state.currentPath)return;
   state.spaceHogs=true;
+  state.galleryMode=false;
+  syncRailActive("hogs");
   const d=await hostApi(state.activeHostId,"/api/largest?"+new URLSearchParams({path:state.currentPath,filter:"video",limit:"80"}).toString());
   state.folders=[]; state.files=d.files||[];
   renderBreadcrumbs(state.currentPath, `Largest Space Hogs (${state.files.length})`);
+  renderBrowser();
+  resetBrowserScroll("browserArea");
+}
+async function loadAllFilesGallery(resetSort=true){
+  if(!state.activeHostId) return;
+  closeOverlay("allDrivesOverlay");
+  if(resetSort){
+    prefs.sort = "date:desc";
+    prefs.viewMode = "gallery";
+    savePrefs();
+    localStorage.setItem("dv_sort", prefs.sort);
+    localStorage.setItem("dv_view", prefs.viewMode);
+    applyVisualPrefs();
+  }
+  state.galleryMode = true;
+  state.spaceHogs = false;
+  syncRailActive("gallery");
+  clearSelection();
+  const [sortBy, order] = (prefs.sort || "date:desc").split(":");
+  const q = document.getElementById("searchBox").value.trim();
+  const qs = new URLSearchParams({sort: sortBy || "date", order: order || "desc", filter: state.filter || "all", limit: "1500"});
+  if(q) qs.set("q", q);
+  let d = null;
+  try{
+    d = await hostApi(state.activeHostId, "/api/gallery?" + qs.toString(), {busyLabel: "Loading All Files Gallery..."});
+  }catch(err){
+    const fallbackPath = state.drives[0]?.path || state.currentPath;
+    if(!fallbackPath) throw err;
+    const fqs = new URLSearchParams({path: fallbackPath, sort: sortBy || "date", order: order || "desc", filter: state.filter || "all", recursive: "1"});
+    if(q) fqs.set("q", q);
+    d = await hostApi(state.activeHostId, "/api/list?" + fqs.toString(), {busyLabel: "Loading All Files Gallery..."});
+  }
+  state.folders = [];
+  state.files = d.files || [];
+  renderBreadcrumbs(state.currentPath || "", `All Files Gallery (${state.files.length})`);
+  updateFooter(`All Files Gallery • ${state.files.length} files • ${fmt(d.totalSizeBytes || 0)}`);
   renderBrowser();
   resetBrowserScroll("browserArea");
 }

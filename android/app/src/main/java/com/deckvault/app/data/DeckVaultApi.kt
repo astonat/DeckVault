@@ -156,6 +156,24 @@ class DeckVaultApi {
         executeAuthedGet(host, url, ListResponse.serializer())
     }
 
+    suspend fun getGallery(
+        host: SavedHost,
+        sort: String,
+        order: String,
+        filter: String,
+        query: String = "",
+        limit: Int = 1500,
+    ): ListResponse = withContext(Dispatchers.IO) {
+        val url = buildUrl(host, "/api/gallery")
+            .addQueryParameter("sort", sort)
+            .addQueryParameter("order", order)
+            .addQueryParameter("filter", filter)
+            .addQueryParameter("limit", limit.toString())
+            .apply { if (query.isNotBlank()) addQueryParameter("q", query) }
+            .build()
+        executeAuthedGet(host, url, ListResponse.serializer())
+    }
+
     suspend fun getLargest(host: SavedHost, path: String, filter: String = "video", limit: Int = 80): LargestResponse =
         withContext(Dispatchers.IO) {
             val url = buildUrl(host, "/api/largest")

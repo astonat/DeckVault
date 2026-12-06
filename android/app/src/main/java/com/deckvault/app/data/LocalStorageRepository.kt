@@ -64,6 +64,7 @@ class SdCardWritePermissionRequiredException(
 class LocalStorageRepository(private val context: Context) {
 
     companion object {
+        const val MEDIASTORE_ALL = "mediastore://all"
         const val MEDIASTORE_VIDEOS = "mediastore://videos"
         const val MEDIASTORE_IMAGES = "mediastore://images"
         const val MEDIASTORE_AUDIO = "mediastore://audio"
@@ -374,6 +375,7 @@ class LocalStorageRepository(private val context: Context) {
 
         if (!allFilesOk) {
             // Put MediaStore collections FIRST when All Files Access isn't granted so tablet boots with zero errors!
+            out.add(QuickFolder(name = "All Files Gallery", path = MEDIASTORE_ALL))
             out.add(QuickFolder(name = "All Device Videos", path = MEDIASTORE_VIDEOS))
             out.add(QuickFolder(name = "All Device Photos", path = MEDIASTORE_IMAGES))
             out.add(QuickFolder(name = "All Device Audio", path = MEDIASTORE_AUDIO))
@@ -413,6 +415,7 @@ class LocalStorageRepository(private val context: Context) {
         }
 
         if (allFilesOk) {
+            out.add(QuickFolder(name = "All Files Gallery", path = MEDIASTORE_ALL))
             out.add(QuickFolder(name = "All Device Videos", path = MEDIASTORE_VIDEOS))
             out.add(QuickFolder(name = "All Device Photos", path = MEDIASTORE_IMAGES))
             out.add(QuickFolder(name = "All Device Audio", path = MEDIASTORE_AUDIO))
@@ -1387,12 +1390,182 @@ class LocalStorageRepository(private val context: Context) {
         return File(dir, "${stem}_${System.currentTimeMillis()}$ext")
     }
 
+    suspend fun listAllDeviceFiles(
+        sortBy: SortBy = SortBy.DATE,
+        descending: Boolean = true,
+        filter: MediaFilter = MediaFilter.ALL,
+        query: String = "",
+        limit: Int = 2000,
+    ): ListResponse = withContext(Dispatchers.IO) {
+        listAllDeviceFilesSync(sortBy, descending, filter, query, limit)
+    }
+
+    private fun listAllDeviceFilesSync(
+        sortBy: SortBy = SortBy.DATE,
+        descending: Boolean = true,
+        filter: MediaFilter = MediaFilter.ALL,
+        query: String = "",
+        limit: Int = 2000,
+    ): ListResponse {
+        val safeLimit = limit.coerceIn(50, 5000)
+        val q = query.trim().lowercase(Locale.US)
+        prefetchMediaStoreVideoMeta()
+
+        val items = mutableListOf<FileItem>()
+        when (filter) {
+            MediaFilter.VIDEO -> items.addAll(
+                queryMediaStoreUri(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "video", null, null, filter)
+            )
+            MediaFilter.IMAGE -> items.addAll(
+                queryMediaStoreUri(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image", null, null, filter)
+            )
+            else -> {
+                val filesUri = MediaStore.Files.getContentUri("external")
+                val cols = arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.DATE_MODIFIED,
+                    MediaStore.MediaColumns.DATA,
+                    MediaStore.MediaColumns.DURATION,
+                    MediaStore.MediaColumns.WIDTH,
+                    MediaStore.MediaColumns.HEIGHT,
+                )
+                runCatching {
+                    context.contentResolver.query(
+                        filesUri,
+                        cols,
+                        "${MediaStore.MediaColumns.SIZE} > 0",
+                        null,
+                        "${MediaStore.MediaColumns.DATE_MODIFIED} DESC",
+                    )?.use { cursor ->
+                        val idIdx = cursor.getColumnIndex(MediaStore.MediaColumns._ID)
+                        val nameIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                        val dateIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                        val dataIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                        val durIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DURATION)
+                        val wIdx = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH)
+                        val hIdx = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
+
+                        while (cursor.moveToNext() && items.size < 4000) {
+                            val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
+                            val diskPath = if (dataIdx >= 0) cursor.getString(dataIdx) else null
+                            val rawName = (if (nameIdx >= 0) cursor.getString(nameIdx) else null)
+                                ?: diskPath?.substringAfterLast('/')
+                                ?: "file_$id"
+                            if (rawName.startsWith(".")) continue
+                            if (diskPath != null && (
+                                    diskPath.contains("/$TRASH_DIR_NAME/") ||
+                                        diskPath.contains("/.thumbnails/") ||
+                                        diskPath.contains("/Android/data/") ||
+                                        diskPath.contains("/Android/obb/")
+                                )
+                            ) continue
+                            val sz = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+                            if (sz <= 0L) continue
+                            val mtype = classifyMedia(rawName)
+                            if (!matchesMediaFilter(mtype, sz, filter)) continue
+                            val mtime = if (dateIdx >= 0) cursor.getLong(dateIdx) * 1000L else 0L
+                            val dur = if (durIdx >= 0) cursor.getLong(durIdx) else 0L
+                            val w = if (wIdx >= 0) cursor.getInt(wIdx) else 0
+                            val h = if (hIdx >= 0) cursor.getInt(hIdx) else 0
+                            val baseUri = when (mtype) {
+                                "video" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                                "image" -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                                "audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                                else -> filesUri
+                            }
+                            val resolvedPath = if (hasAllFilesAccess() && !diskPath.isNullOrBlank()) {
+                                diskPath
+                            } else {
+                                ContentUris.withAppendedId(baseUri, id).toString()
+                            }
+                            val meta = if (mtype == "video") {
+                                metaCache.get(resolvedPath)
+                                    ?: diskPath?.let { metaCache.get(it) }
+                                    ?: if (dur > 0L || w > 0) VideoMeta(durationMs = dur, width = w, height = h) else null
+                            } else null
+
+                            items.add(
+                                FileItem(
+                                    name = rawName,
+                                    path = resolvedPath,
+                                    sizeBytes = sz,
+                                    modifiedMs = mtime,
+                                    mediaType = mtype,
+                                    extension = "." + rawName.substringAfterLast('.', ""),
+                                    meta = meta,
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (items.isEmpty() && hasAllFilesAccess()) {
+            val walked = mutableListOf<FileItem>()
+            detectStorageDrives().firstOrNull()?.let { root ->
+                scanAllFilesRecursive(File(root.path), 0, walked, safeLimit)
+            }
+            walked.filterTo(items) { matchesMediaFilter(it.mediaType, it.sizeBytes, filter) }
+        }
+
+        val filtered = if (q.isEmpty()) items else items.filter { it.name.lowercase(Locale.US).contains(q) }
+        val sorted = sortFileItems(filtered.distinctBy { it.path }, sortBy, descending).take(safeLimit)
+        val primary = detectStorageDrives().firstOrNull()
+        return ListResponse(
+            path = MEDIASTORE_ALL,
+            name = "All Files Gallery",
+            parentPath = "",
+            totalSizeBytes = sorted.sumOf { it.sizeBytes },
+            fileCount = sorted.size,
+            mediaCount = sorted.count { it.isVideo || it.isImage },
+            diskFreeBytes = primary?.freeBytes ?: 0L,
+            diskTotalBytes = primary?.totalBytes ?: 0L,
+            folders = emptyList(),
+            files = sorted,
+        )
+    }
+
+    private fun scanAllFilesRecursive(dir: File, depth: Int, out: MutableList<FileItem>, maxCount: Int) {
+        if (depth > 8 || out.size >= maxCount) return
+        val children = dir.listFiles() ?: return
+        for (entry in children) {
+            if (out.size >= maxCount) break
+            val name = entry.name
+            if (name.startsWith(".") || name == TRASH_DIR_NAME) continue
+            if (entry.isDirectory) {
+                if (name.equals("Android", ignoreCase = true) && depth <= 1) continue
+                scanAllFilesRecursive(entry, depth + 1, out, maxCount)
+            } else if (entry.isFile && entry.length() > 0L) {
+                val canon = runCatching { entry.canonicalPath }.getOrElse { entry.absolutePath }
+                val mtype = classifyMedia(name)
+                out.add(
+                    FileItem(
+                        name = name,
+                        path = canon,
+                        sizeBytes = entry.length(),
+                        modifiedMs = entry.lastModified(),
+                        mediaType = mtype,
+                        extension = "." + name.substringAfterLast('.', ""),
+                        meta = if (mtype == "video") metaCache.get(canon) else null,
+                    )
+                )
+            }
+        }
+    }
+
     private fun queryMediaStoreCollection(
         virtualPath: String,
         sortBy: SortBy,
         descending: Boolean,
         filter: MediaFilter,
     ): ListResponse {
+        if (virtualPath == MEDIASTORE_ALL) {
+            return listAllDeviceFilesSync(sortBy, descending, filter)
+        }
         val uri: Uri
         val defaultType: String
         val title: String

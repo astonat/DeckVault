@@ -471,6 +471,22 @@ final class DeckVaultPeerServer: ObservableObject {
             return
         }
 
+        if route == "/api/gallery" {
+            let sortBy = qs["sort"] ?? "date"
+            let order = qs["order"] ?? "desc"
+            let filter = qs["filter"] ?? "all"
+            let query = (qs["q"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let limit = min(5000, max(50, Int(qs["limit"] ?? "1500") ?? 1500))
+            let resp = localGallery(sortBy: sortBy, order: order, filter: filter, query: query, limit: limit)
+            if let encoded = try? JSONEncoder().encode(resp),
+               let obj = try? JSONSerialization.jsonObject(with: encoded) as? [String: Any] {
+                sendJSON(conn: conn, status: 200, obj: obj, headOnly: headOnly)
+            } else {
+                sendJSON(conn: conn, status: 500, obj: ["error": "Failed to encode gallery"], headOnly: headOnly)
+            }
+            return
+        }
+
         if route == "/api/list" {
             let reqPath = qs["path"] ?? "/Photos Library/Videos"
             let sortBy = qs["sort"] ?? "size"
@@ -1704,6 +1720,63 @@ final class DeckVaultPeerServer: ObservableObject {
         let docsRoot = Self.documentsURL().standardizedFileURL.path
         let parentPath = url.standardizedFileURL.path == docsRoot ? "" : url.deletingLastPathComponent().path
         return ListResponseIOS(path: url.path, name: url.lastPathComponent, parentPath: parentPath, totalSizeBytes: totalSize, folders: folders, files: files)
+    }
+
+    func localGallery(sortBy: String = "date", order: String = "desc", filter: String = "all", query: String = "", limit: Int = 1500) -> ListResponseIOS {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var combined: [[String: Any]] = []
+
+        if filter != "audio" {
+            let fetchOpts = PHFetchOptions()
+            fetchOpts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+            let assets: PHFetchResult<PHAsset>
+            if filter == "video" {
+                assets = PHAsset.fetchAssets(with: .video, options: fetchOpts)
+            } else if filter == "image" {
+                assets = PHAsset.fetchAssets(with: .image, options: fetchOpts)
+            } else {
+                assets = PHAsset.fetchAssets(with: fetchOpts)
+            }
+            combined.append(contentsOf: buildAssetEntries(assets, filter: filter, query: q))
+        }
+
+        let docsURL = Self.documentsURL()
+        if let enumerator = FileManager.default.enumerator(
+            at: docsURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let item as URL in enumerator {
+                let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
+                if vals?.isDirectory == true { continue }
+                let name = item.lastPathComponent
+                if !q.isEmpty && !name.lowercased().contains(q) { continue }
+                let ext = "." + item.pathExtension.lowercased()
+                let mtype = Self.videoExts.contains(ext) ? "video" :
+                    (Self.imageExts.contains(ext) ? "image" :
+                    (Self.audioExts.contains(ext) ? "audio" : "other"))
+                let sz = Int64(vals?.fileSize ?? 0)
+                if filter == "video" && mtype != "video" { continue }
+                if filter == "image" && mtype != "image" { continue }
+                if filter == "audio" && mtype != "audio" { continue }
+                if filter == "media" && mtype != "video" && mtype != "image" { continue }
+                if filter == "large" && sz < 100 * 1024 * 1024 { continue }
+                let modMs = Int64((vals?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000)
+                combined.append([
+                    "name": name,
+                    "path": item.path,
+                    "sizeBytes": sz,
+                    "modifiedMs": modMs,
+                    "mediaType": mtype,
+                    "extension": item.pathExtension.lowercased(),
+                ])
+            }
+        }
+
+        let sorted = sortFileList(combined, sortBy: sortBy, order: order)
+        let capped = Array(sorted.prefix(limit)).map { makeFileItem(from: $0) }
+        let totalSize = capped.reduce(Int64(0)) { $0 + $1.sizeBytes }
+        return ListResponseIOS(path: "__gallery__", name: "All Files Gallery", parentPath: "", totalSizeBytes: totalSize, folders: [], files: capped)
     }
 
     func localLargestFiles(path: String, limit: Int = 80) -> [FileItemIOS] {

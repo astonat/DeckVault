@@ -470,6 +470,17 @@ class AndroidPeerServer(private val context: Context) {
                 }
                 sendJson(output, 200, json.encodeToString(SearchResponse(files = matches)), headOnly, keepAlive)
             }
+            "/api/gallery" -> {
+                val sortKey = qs["sort"] ?: "date"
+                val desc = (qs["order"] ?: "desc") != "asc"
+                val filterKey = qs["filter"] ?: "all"
+                val q = (qs["q"] ?: "").trim()
+                val limit = (qs["limit"]?.toIntOrNull() ?: 1500).coerceIn(50, 5000)
+                val sortEnum = SortBy.entries.firstOrNull { it.apiKey == sortKey } ?: SortBy.DATE
+                val filterEnum = MediaFilter.entries.firstOrNull { it.apiKey == filterKey } ?: MediaFilter.ALL
+                val resp = runBlocking { localRepo.listAllDeviceFiles(sortEnum, desc, filterEnum, q, limit) }
+                sendJson(output, 200, json.encodeToString(resp), headOnly, keepAlive)
+            }
             "/api/largest" -> {
                 val rawPath = qs["path"].orEmpty()
                 val filterKey = qs["filter"] ?: "video"

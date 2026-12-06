@@ -252,12 +252,21 @@ private struct BrowseTabView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text(store.isSpaceHogsMode ? "Largest Space Hogs" : (store.currentFolderName.isEmpty ? (store.activeHost?.name ?? "DeckVault") : store.currentFolderName))
+                    Text(store.isGalleryMode ? "All Files Gallery" : (store.isSpaceHogsMode ? "Largest Space Hogs" : (store.currentFolderName.isEmpty ? (store.activeHost?.name ?? "DeckVault") : store.currentFolderName)))
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(theme.textPrimary)
                         .lineLimit(1)
 
-                    if store.isSpaceHogsMode {
+                    if store.isGalleryMode {
+                        Button("Exit") {
+                            store.exitAllFilesGallery()
+                        }
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(theme.tertiaryContainer, in: Capsule())
+                        .foregroundStyle(theme.onTertiaryContainer)
+                    } else if store.isSpaceHogsMode {
                         Button("Exit") {
                             store.exitSpaceHogs()
                         }
@@ -275,6 +284,23 @@ private struct BrowseTabView: View {
             }
 
             Spacer(minLength: 4)
+
+            if store.activeHost != nil {
+                Button {
+                    if store.isGalleryMode {
+                        store.exitAllFilesGallery()
+                    } else {
+                        Task { await store.loadAllFilesGallery(resetSortToNewest: true) }
+                    }
+                } label: {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.subheadline)
+                        .foregroundStyle(store.isGalleryMode ? theme.onPrimaryContainer : theme.primary)
+                        .padding(8)
+                        .background(store.isGalleryMode ? theme.primaryContainer : theme.cardSurface, in: RoundedRectangle(cornerRadius: 11))
+                        .overlay(RoundedRectangle(cornerRadius: 11).stroke(store.isGalleryMode ? theme.primary : theme.hairlineBorder, lineWidth: 1))
+                }
+            }
 
             Button {
                 store.selectedTab = 1
@@ -507,14 +533,18 @@ private struct BrowseTabView: View {
                         .font(.caption)
                         .foregroundStyle(theme.textPrimary)
                         .onSubmit {
-                            if !store.currentPath.isEmpty {
+                            if store.isGalleryMode {
+                                Task { await store.loadAllFilesGallery(resetSortToNewest: false) }
+                            } else if !store.currentPath.isEmpty {
                                 Task { await store.loadFolder(path: store.currentPath) }
                             }
                         }
                     if !store.searchQuery.isEmpty {
                         Button {
                             store.searchQuery = ""
-                            if !store.currentPath.isEmpty {
+                            if store.isGalleryMode {
+                                Task { await store.loadAllFilesGallery(resetSortToNewest: false) }
+                            } else if !store.currentPath.isEmpty {
                                 Task { await store.loadFolder(path: store.currentPath) }
                             }
                         } label: {
@@ -573,7 +603,9 @@ private struct BrowseTabView: View {
                             } else {
                                 prefs.mainSortMode = "\(key):\(key == "name" ? "asc" : "desc")"
                             }
-                            if !store.currentPath.isEmpty {
+                            if store.isGalleryMode {
+                                Task { await store.loadAllFilesGallery(resetSortToNewest: false) }
+                            } else if !store.currentPath.isEmpty {
                                 Task { await store.loadFolder(path: store.currentPath) }
                             }
                         } label: {
@@ -649,7 +681,9 @@ private struct BrowseTabView: View {
                         let sel = prefs.mediaFilter == key
                         Button {
                             prefs.mediaFilter = key
-                            if !store.currentPath.isEmpty {
+                            if store.isGalleryMode {
+                                Task { await store.loadAllFilesGallery(resetSortToNewest: false) }
+                            } else if !store.currentPath.isEmpty {
                                 Task { await store.loadFolder(path: store.currentPath) }
                             }
                         } label: {

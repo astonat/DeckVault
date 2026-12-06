@@ -22,6 +22,7 @@ final class DeckVaultClientStore: ObservableObject {
     @Published var currentFolderName: String = ""
     @Published var currentFolderSizeBytes: Int64 = -1
     @Published var isSpaceHogsMode: Bool = false
+    @Published var isGalleryMode: Bool = false
     @Published var recursiveSearch: Bool = false
     @Published var searchQuery: String = ""
 
@@ -535,6 +536,7 @@ final class DeckVaultClientStore: ObservableObject {
         guard let host = activeHost else { return }
         activeTreeTask?.cancel()
         isSpaceHogsMode = false
+        isGalleryMode = false
         connectionError = nil
         browseGen += 1
         let myGen = browseGen
@@ -657,6 +659,7 @@ final class DeckVaultClientStore: ObservableObject {
             guard let peer = peerServer else { isLoading = false; return }
             let largest = peer.localLargestFiles(path: currentPath, limit: 80)
             self.isSpaceHogsMode = true
+            self.isGalleryMode = false
             self.listFolders = []
             self.files = largest
             self.isLoading = false
@@ -680,6 +683,7 @@ final class DeckVaultClientStore: ObservableObject {
             }
             let largest = try JSONDecoder().decode(LargestResponseIOS.self, from: data)
             self.isSpaceHogsMode = true
+            self.isGalleryMode = false
             self.listFolders = []
             self.files = largest.files
             self.isLoading = false
@@ -691,6 +695,98 @@ final class DeckVaultClientStore: ObservableObject {
 
     func exitSpaceHogs() {
         isSpaceHogsMode = false
+        if !currentPath.isEmpty {
+            Task { await loadFolder(path: currentPath) }
+        }
+    }
+
+    func loadAllFilesGallery(resetSortToNewest: Bool = true) async {
+        guard let host = activeHost else { return }
+        activeTreeTask?.cancel()
+        isSpaceHogsMode = false
+        isGalleryMode = true
+        connectionError = nil
+        browseGen += 1
+        let myGen = browseGen
+        let myHostGen = hostGen
+
+        if resetSortToNewest, let p = prefs {
+            p.mainSortMode = "date:desc"
+            p.viewMode = "grid"
+        }
+        let mainSort = prefs?.mainSortMode ?? "date:desc"
+        let parts = mainSort.split(separator: ":").map(String.init)
+        let sortBy = parts.first ?? "date"
+        let order = parts.count > 1 ? parts[1] : "desc"
+        let filter = prefs?.mediaFilter ?? "all"
+        let trimmedQ = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        isLoading = true
+        loadingStatusText = "Loading All Files Gallery..."
+
+        if host.isLocalDevice {
+            guard let peer = peerServer else { isLoading = false; return }
+            let list = await Task.detached(priority: .userInitiated) {
+                peer.localGallery(sortBy: sortBy, order: order, filter: filter, query: trimmedQ, limit: 1500)
+            }.value
+            guard myGen == browseGen, myHostGen == hostGen, activeHost?.hostId == host.hostId, !Task.isCancelled else { return }
+            self.currentFolderName = "All Files Gallery"
+            self.currentFolderSizeBytes = list.totalSizeBytes
+            self.listFolders = []
+            self.files = list.files
+            self.selectedPaths = self.selectedPaths.intersection(Set(list.files.map { $0.path }))
+            self.isLoading = false
+            return
+        }
+
+        var qItems = [
+            URLQueryItem(name: "sort", value: sortBy),
+            URLQueryItem(name: "order", value: order),
+            URLQueryItem(name: "filter", value: filter),
+            URLQueryItem(name: "limit", value: "1500")
+        ]
+        if !trimmedQ.isEmpty {
+            qItems.append(URLQueryItem(name: "q", value: trimmedQ))
+        }
+        do {
+            var (data, resp) = try await authedDataWithHeal(host: host, route: "/api/gallery", query: qItems, timeout: 25, allowHeal: false)
+            if resp.statusCode == 404, !currentPath.isEmpty {
+                var fallbackQ = [
+                    URLQueryItem(name: "path", value: currentPath),
+                    URLQueryItem(name: "sort", value: sortBy),
+                    URLQueryItem(name: "order", value: order),
+                    URLQueryItem(name: "filter", value: filter),
+                    URLQueryItem(name: "recursive", value: "1")
+                ]
+                if !trimmedQ.isEmpty {
+                    fallbackQ.append(URLQueryItem(name: "q", value: trimmedQ))
+                }
+                (data, resp) = try await authedDataWithHeal(host: host, route: "/api/list", query: fallbackQ, timeout: 25, allowHeal: false)
+            }
+            guard myGen == browseGen, myHostGen == hostGen, activeHost?.hostId == host.hostId, !Task.isCancelled else { return }
+            guard resp.statusCode == 200 else {
+                isLoading = false
+                showToast("Gallery load failed (HTTP \(resp.statusCode))")
+                return
+            }
+            let list = try JSONDecoder().decode(ListResponseIOS.self, from: data)
+            self.currentFolderName = "All Files Gallery"
+            self.currentFolderSizeBytes = list.totalSizeBytes
+            self.listFolders = []
+            self.files = list.files
+            self.selectedPaths = self.selectedPaths.intersection(Set(list.files.map { $0.path }))
+            self.isLoading = false
+        } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+            if myGen == browseGen, myHostGen == hostGen {
+                isLoading = false
+                showToast("Gallery load failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func exitAllFilesGallery() {
+        isGalleryMode = false
         if !currentPath.isEmpty {
             Task { await loadFolder(path: currentPath) }
         }

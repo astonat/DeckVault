@@ -43,6 +43,8 @@ import com.deckvault.app.model.MediaOpResponse
 import com.deckvault.app.model.MergeRequest
 import com.deckvault.app.model.QuickFolder
 import com.deckvault.app.model.RenderQueueItem
+import com.deckvault.app.model.SortBy
+import com.deckvault.app.model.ViewMode
 import com.deckvault.app.model.RootsResponse
 import com.deckvault.app.model.SavedHost
 import com.deckvault.app.model.SearchResponse
@@ -106,6 +108,7 @@ data class BrowserUiState(
     val pendingSdCardAccess: Pair<String, String>? = null,
     val treeSortMode: String = "size",
     val isSpaceHogsMode: Boolean = false,
+    val isGalleryMode: Boolean = false,
     val searchQuery: String = "",
     val recursiveSearch: Boolean = false,
     val selectedPaths: Set<String> = emptySet(),
@@ -173,6 +176,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var pendingNavigatePath: String? = null
     private var searchJob: Job? = null
     private var folderNavJob: Job? = null
+    private var galleryJob: Job? = null
     private var browseGeneration: Long = 0L
 
     private val rootsCache = ConcurrentHashMap<String, RootsResponse>()
@@ -279,7 +283,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     lastSortKey = sortKey
                     lastFilterKey = filterKey
                     val path = _ui.value.currentPath
-                    if (path.isNotBlank() && !_ui.value.isSpaceHogsMode) {
+                    if (_ui.value.isGalleryMode) {
+                        loadAllFilesGallery(activeHost, prefs)
+                    } else if (path.isNotBlank() && !_ui.value.isSpaceHogsMode) {
                         loadFolder(activeHost, path, prefs)
                     }
                 }
@@ -580,6 +586,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     needsAllFilesPermission = host.isLocalDevice && !localRepo.hasAllFilesAccess(),
                     selectedPaths = emptySet(),
                     isSpaceHogsMode = false,
+                    isGalleryMode = false,
                     searchQuery = "",
                     drives = cachedRoots.drives,
                     quickFolders = cachedRoots.quickFolders,
@@ -601,6 +608,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     needsAllFilesPermission = host.isLocalDevice && !localRepo.hasAllFilesAccess(),
                     selectedPaths = emptySet(),
                     isSpaceHogsMode = false,
+                    isGalleryMode = false,
                     searchQuery = "",
                 )
             }
@@ -661,7 +669,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val host = activeHost()
         folderNavJob?.cancel()
         folderNavJob = viewModelScope.launch {
-            _ui.update { it.copy(isSpaceHogsMode = false, selectedPaths = emptySet()) }
+            _ui.update { it.copy(isSpaceHogsMode = false, isGalleryMode = false, selectedPaths = emptySet()) }
             loadFolder(host, path, preferences.value)
         }
     }
@@ -727,7 +735,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (path.isBlank()) return
 
         viewModelScope.launch {
-            _ui.update { it.copy(isLoading = true, isSpaceHogsMode = true, selectedPaths = emptySet()) }
+            _ui.update { it.copy(isLoading = true, isSpaceHogsMode = true, isGalleryMode = false, selectedPaths = emptySet()) }
             runCatching {
                 if (host.isLocalDevice) localRepo.findLargest(path, 80)
                 else api.getLargest(host, path, filter = "video", limit = 80)
@@ -757,15 +765,105 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun enterAllFilesGallery(resetSortToNewest: Boolean = true) {
+        val host = activeHost()
+        val curPrefs = preferences.value
+        val targetPrefs = if (resetSortToNewest) {
+            curPrefs.copy(sortBy = SortBy.DATE, sortDescending = true, viewMode = ViewMode.GALLERY)
+        } else curPrefs
+        if (resetSortToNewest && targetPrefs != curPrefs) {
+            viewModelScope.launch { prefsRepo.update { targetPrefs } }
+        }
+        loadAllFilesGallery(host, targetPrefs)
+    }
+
+    private fun loadAllFilesGallery(host: SavedHost, prefs: UserPreferences) {
+        galleryJob?.cancel()
+        galleryJob = viewModelScope.launch {
+            _ui.update {
+                it.copy(
+                    isLoading = true,
+                    isGalleryMode = true,
+                    isSpaceHogsMode = false,
+                    selectedPaths = emptySet(),
+                )
+            }
+            val q = _ui.value.searchQuery.trim()
+            val fallbackPath = _ui.value.drives.firstOrNull()?.path
+                ?: _ui.value.currentPath
+            runCatching {
+                if (host.isLocalDevice) {
+                    localRepo.listAllDeviceFiles(
+                        sortBy = prefs.sortBy,
+                        descending = prefs.sortDescending,
+                        filter = prefs.mediaFilter,
+                        query = q,
+                        limit = 2000,
+                    )
+                } else {
+                    try {
+                        api.getGallery(
+                            host = host,
+                            sort = prefs.sortBy.apiKey,
+                            order = if (prefs.sortDescending) "desc" else "asc",
+                            filter = prefs.mediaFilter.apiKey,
+                            query = q,
+                            limit = 1500,
+                        )
+                    } catch (err: Exception) {
+                        if (fallbackPath.isNotBlank() && (err.message?.contains("404") == true || err.message?.contains("Unknown route") == true)) {
+                            api.listFolder(
+                                host = host,
+                                path = fallbackPath,
+                                sort = prefs.sortBy.apiKey,
+                                order = if (prefs.sortDescending) "desc" else "asc",
+                                filter = prefs.mediaFilter.apiKey,
+                                query = q,
+                            )
+                        } else {
+                            throw err
+                        }
+                    }
+                }
+            }.onSuccess { resp ->
+                _ui.update {
+                    it.copy(
+                        isLoading = false,
+                        folderName = "All Files Gallery",
+                        files = resp.files,
+                        listFolders = emptyList(),
+                        errorMessage = null,
+                    )
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                handleStorageFailure(err, err.message ?: "Gallery scan failed")
+            }
+        }
+    }
+
+    fun exitAllFilesGallery() {
+        val host = activeHost()
+        val path = _ui.value.currentPath.ifBlank { _ui.value.drives.firstOrNull()?.path.orEmpty() }
+        _ui.update { it.copy(isGalleryMode = false) }
+        if (path.isNotBlank()) {
+            viewModelScope.launch { loadFolder(host, path, preferences.value) }
+        }
+    }
+
     fun onSearchQueryChanged(query: String) {
         _ui.update { it.copy(searchQuery = query) }
         val host = activeHost()
         val path = _ui.value.currentPath
-        if (path.isBlank()) return
+        if (!_ui.value.isGalleryMode && path.isBlank()) return
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             delay(250)
-            loadFolder(host, path, preferences.value)
+            if (_ui.value.isGalleryMode) {
+                loadAllFilesGallery(host, preferences.value)
+            } else {
+                loadFolder(host, path, preferences.value)
+            }
         }
     }
 

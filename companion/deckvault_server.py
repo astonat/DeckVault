@@ -42,7 +42,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.5.14"
+APP_VERSION = "1.5.15"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -4304,6 +4304,8 @@ def make_handler(rt: CompanionRuntime):
                         self._send_file(safe, cache_seconds=3600)
                 elif route == "/api/largest":
                     self._handle_largest(qs)
+                elif route == "/api/gallery":
+                    self._handle_gallery(qs)
                 elif route == "/api/fleet/discover":
                     devices = discover_all_lan_hosts(
                         rt.config.data["host_id"],
@@ -5897,6 +5899,165 @@ def make_handler(rt: CompanionRuntime):
 
             items = [entry[2] for entry in sorted(heap, key=lambda x: x[0], reverse=True)]
             self._send_json(HTTPStatus.OK, {"path": safe, "files": items})
+
+        def _handle_gallery(self, qs: dict[str, list[str]]) -> None:
+            raw_path = (qs.get("path") or [""])[0].strip()
+            sort_by = (qs.get("sort") or ["date"])[0]
+            order = (qs.get("order") or ["desc"])[0]
+            media_filter = (qs.get("filter") or ["all"])[0]
+            query = (qs.get("q") or [""])[0].strip().lower()
+            limit = max(50, min(5000, int((qs.get("limit") or ["1500"])[0] or "1500")))
+
+            if raw_path:
+                scan_roots = [rt.config.resolve_safe_path(raw_path)]
+            else:
+                candidates: list[str] = []
+                home = Path.home()
+                for sub in ("Desktop", "Downloads", "Videos", "Pictures", "Documents", "Music"):
+                    p = home / sub
+                    if p.is_dir():
+                        candidates.append(str(p))
+                for prov in (rt.config.data.get("cloud_providers", []) or []):
+                    cp = str((prov or {}).get("path", "")).strip()
+                    if cp and os.path.isdir(cp):
+                        candidates.append(cp)
+                gd_dir = str(rt.config.data.get("gdrive_backup_dir", "") or "").strip()
+                if gd_dir and os.path.isdir(gd_dir):
+                    candidates.append(gd_dir)
+                sys_drive = os.path.splitdrive(os.environ.get("SystemRoot", "C:\\Windows"))[0].lower()
+                for root in rt.config.get_roots():
+                    norm_r = os.path.abspath(root)
+                    if os.name == "nt":
+                        drv = os.path.splitdrive(norm_r)[0].lower()
+                        if drv == sys_drive and len(norm_r) <= 3:
+                            continue
+                    if os.path.isdir(norm_r):
+                        candidates.append(norm_r)
+                # Deduplicate and skip child paths if a parent is already included
+                normed = sorted({os.path.abspath(c) for c in candidates}, key=lambda x: len(x))
+                scan_roots = []
+                for cand in normed:
+                    cl = cand.lower()
+                    if not any(
+                        os.path.commonpath([cl, prev.lower()]) == prev.lower()
+                        for prev in scan_roots
+                        if os.path.splitdrive(cl)[0] == os.path.splitdrive(prev.lower())[0]
+                    ):
+                        scan_roots.append(cand)
+
+            skip_dirs = set(DiskIndexer.SKIP_NAMES) | {
+                "Windows", "Program Files", "Program Files (x86)", "ProgramData",
+                "AppData", "$Recycle.Bin", "System Volume Information", "node_modules", ".git",
+            }
+            skip_dirs_l = {s.lower() for s in skip_dirs}
+
+            import heapq
+            deadline = time.monotonic() + 4.5
+            max_scanned = 60_000
+            scanned = 0
+            seq = 0
+            total_bytes = 0
+            media_count = 0
+            reverse = order != "asc"
+            use_heap = sort_by in ("date", "size")
+            heap: list[tuple[Any, int, dict[str, Any]]] = []
+            collected: list[dict[str, Any]] = []
+            uncached_videos: list[tuple[str, os.stat_result]] = []
+
+            for scan_root in scan_roots:
+                if time.monotonic() >= deadline or scanned >= max_scanned:
+                    break
+                for root_dir, dirs, filenames in os.walk(scan_root):
+                    dirs[:] = [d for d in dirs if d.lower() not in skip_dirs_l and not d.startswith(".")]
+                    if time.monotonic() >= deadline or scanned >= max_scanned:
+                        break
+                    for fn in filenames:
+                        if fn in DiskIndexer.SKIP_NAMES or fn.startswith("."):
+                            continue
+                        scanned += 1
+                        if query and query not in fn.lower():
+                            if scanned >= max_scanned or time.monotonic() >= deadline:
+                                break
+                            continue
+                        mtype = classify_media_type(fn)
+                        if media_filter == "video" and mtype != "video":
+                            continue
+                        if media_filter == "image" and mtype != "image":
+                            continue
+                        if media_filter == "audio" and mtype != "audio":
+                            continue
+                        if media_filter == "media" and mtype not in ("video", "image"):
+                            continue
+                        full = os.path.join(root_dir, fn)
+                        try:
+                            st = os.stat(full, follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if media_filter == "large" and st.st_size < 100 * 1024 * 1024:
+                            continue
+                        total_bytes += st.st_size
+                        if mtype in ("video", "image"):
+                            media_count += 1
+                        cached_meta = None
+                        if mtype == "video":
+                            cached_meta = rt.cache.get(full, st.st_mtime_ns, st.st_size)
+                            if cached_meta is None and len(uncached_videos) < 24:
+                                uncached_videos.append((full, st))
+                        item = {
+                            "name": fn,
+                            "path": full,
+                            "sizeBytes": st.st_size,
+                            "modifiedMs": int(st.st_mtime * 1000),
+                            "mediaType": mtype,
+                            "extension": os.path.splitext(fn)[1].lower().lstrip("."),
+                            "meta": cached_meta,
+                        }
+                        if use_heap:
+                            metric = item["modifiedMs"] if sort_by == "date" else item["sizeBytes"]
+                            heap_key = metric if reverse else -metric
+                            seq += 1
+                            if len(heap) < limit:
+                                heapq.heappush(heap, (heap_key, seq, item))
+                            elif heap_key > heap[0][0]:
+                                heapq.heapreplace(heap, (heap_key, seq, item))
+                        else:
+                            collected.append(item)
+                        if scanned >= max_scanned or time.monotonic() >= deadline:
+                            break
+
+            if uncached_videos and rt.media.ffprobe:
+                for vp, vst in uncached_videos:
+                    rt.media.queue_background_probe(vp, vst)
+
+            if use_heap:
+                items = [entry[2] for entry in sorted(heap, key=lambda x: x[0], reverse=True)]
+            else:
+                if sort_by == "name":
+                    collected.sort(key=lambda f: f["name"].lower(), reverse=reverse)
+                elif sort_by == "duration":
+                    collected.sort(
+                        key=lambda f: (f["meta"]["durationMs"] if f["meta"] else 0, f["sizeBytes"]),
+                        reverse=reverse,
+                    )
+                elif sort_by == "type":
+                    collected.sort(key=lambda f: (f["mediaType"], f["name"].lower()), reverse=reverse)
+                else:
+                    collected.sort(key=lambda f: f["modifiedMs"], reverse=reverse)
+                items = collected[:limit]
+
+            self._send_json(HTTPStatus.OK, {
+                "path": "__gallery__",
+                "name": "All Files Gallery",
+                "parentPath": "",
+                "totalSizeBytes": total_bytes,
+                "fileCount": len(items),
+                "mediaCount": media_count,
+                "diskFreeBytes": 0,
+                "diskTotalBytes": 0,
+                "indexer": rt.indexer.status(),
+                "folders": [],
+                "files": items,
+            })
 
     return DeckVaultHandler
 

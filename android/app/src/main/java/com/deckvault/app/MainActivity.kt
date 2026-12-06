@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.TabletAndroid
 import androidx.compose.material.icons.rounded.Queue
 import androidx.compose.material.icons.rounded.Settings
@@ -385,12 +386,15 @@ private fun DeckVaultRoot(
                             savedHosts = prefs.hosts,
                             activeHost = activeHost,
                             isSpaceHogsMode = ui.isSpaceHogsMode,
+                            isGalleryMode = ui.isGalleryMode,
                             showAllDrivesDashboard = ui.showAllDrivesDashboard,
                             activeQueueCount = activeQueueCount,
                             spaceSavedBytes = ui.spaceSavedBytes,
                             folderPaneCollapsed = folderPaneCollapsed,
                             onToggleCollapseFolders = { folderPaneCollapsed = !folderPaneCollapsed },
                             onSelectHost = { vm.selectHost(it) },
+                            onOpenGallery = { vm.enterAllFilesGallery(true) },
+                            onExitGallery = { vm.exitAllFilesGallery() },
                             onOpenAllDrives = { vm.openAllDrivesDashboard() },
                             onOpenQueue = { vm.openQueueSheet() },
                             onOpenHostManager = { vm.openHostsModal() },
@@ -494,6 +498,7 @@ private fun DeckVaultRoot(
                                 files = ui.files,
                                 isLoading = ui.isLoading,
                                 isSpaceHogsMode = ui.isSpaceHogsMode,
+                                isGalleryMode = ui.isGalleryMode,
                                 searchQuery = ui.searchQuery,
                                 recursiveSearch = ui.recursiveSearch,
                                 prefs = prefs,
@@ -502,6 +507,8 @@ private fun DeckVaultRoot(
                                 showOpenFoldersButton = folderPaneCollapsed,
                                 onOpenFoldersDrawer = { folderPaneCollapsed = false },
                                 onExitSpaceHogs = { vm.exitSpaceHogs() },
+                                onOpenGallery = { vm.enterAllFilesGallery(true) },
+                                onExitGallery = { vm.exitAllFilesGallery() },
                                 onSearchQueryChange = { vm.onSearchQueryChanged(it) },
                                 onToggleRecursiveSearch = { vm.toggleRecursiveSearch() },
                                 onSelectFolder = { vm.navigateFolder(it) },
@@ -609,6 +616,7 @@ private fun DeckVaultRoot(
                         files = ui.files,
                         isLoading = ui.isLoading,
                         isSpaceHogsMode = ui.isSpaceHogsMode,
+                        isGalleryMode = ui.isGalleryMode,
                         searchQuery = ui.searchQuery,
                         recursiveSearch = ui.recursiveSearch,
                         prefs = prefs,
@@ -617,6 +625,8 @@ private fun DeckVaultRoot(
                         showOpenFoldersButton = true,
                         onOpenFoldersDrawer = { scope.launch { drawerState.open() } },
                         onExitSpaceHogs = { vm.exitSpaceHogs() },
+                        onOpenGallery = { vm.enterAllFilesGallery(true) },
+                        onExitGallery = { vm.exitAllFilesGallery() },
                         onSearchQueryChange = { vm.onSearchQueryChanged(it) },
                         onToggleRecursiveSearch = { vm.toggleRecursiveSearch() },
                         onSelectFolder = { vm.navigateFolder(it) },
@@ -995,12 +1005,15 @@ private fun ExpressiveSideRail(
     savedHosts: List<com.deckvault.app.model.SavedHost>,
     activeHost: com.deckvault.app.model.SavedHost?,
     isSpaceHogsMode: Boolean,
+    isGalleryMode: Boolean,
     showAllDrivesDashboard: Boolean,
     activeQueueCount: Int,
     spaceSavedBytes: Long,
     folderPaneCollapsed: Boolean,
     onToggleCollapseFolders: () -> Unit,
     onSelectHost: (com.deckvault.app.model.SavedHost) -> Unit,
+    onOpenGallery: () -> Unit,
+    onExitGallery: () -> Unit,
     onOpenAllDrives: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenHostManager: () -> Unit,
@@ -1022,10 +1035,27 @@ private fun ExpressiveSideRail(
         modifier = Modifier.width(68.dp).fillMaxHeight(),
     ) {
         NavigationRailItem(
-            selected = !folderPaneCollapsed && !isSpaceHogsMode && !showAllDrivesDashboard,
-            onClick = { if (folderPaneCollapsed) onToggleCollapseFolders() },
+            selected = !folderPaneCollapsed && !isSpaceHogsMode && !isGalleryMode && !showAllDrivesDashboard,
+            onClick = {
+                if (isGalleryMode) onExitGallery()
+                else if (folderPaneCollapsed) onToggleCollapseFolders()
+            },
             icon = { Icon(Icons.Rounded.Folder, contentDescription = "Folders") },
             label = { Text("Browse", maxLines = 1) },
+            colors = NavigationRailItemDefaults.colors(
+                selectedIconColor = MaterialTheme.colorScheme.primary,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                unselectedIconColor = OledColors.TextSecondary,
+                unselectedTextColor = OledColors.TextSecondary,
+            ),
+        )
+
+        NavigationRailItem(
+            selected = isGalleryMode,
+            onClick = { if (isGalleryMode) onExitGallery() else onOpenGallery() },
+            icon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = "All Files Gallery") },
+            label = { Text("Gallery", maxLines = 1) },
             colors = NavigationRailItemDefaults.colors(
                 selectedIconColor = MaterialTheme.colorScheme.primary,
                 selectedTextColor = MaterialTheme.colorScheme.primary,

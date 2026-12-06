@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.InsertDriveFile
@@ -144,6 +145,7 @@ fun MediaBrowserPane(
     files: List<FileItem>,
     isLoading: Boolean,
     isSpaceHogsMode: Boolean,
+    isGalleryMode: Boolean = false,
     searchQuery: String,
     recursiveSearch: Boolean,
     prefs: UserPreferences,
@@ -152,6 +154,8 @@ fun MediaBrowserPane(
     showOpenFoldersButton: Boolean,
     onOpenFoldersDrawer: () -> Unit,
     onExitSpaceHogs: () -> Unit,
+    onOpenGallery: () -> Unit = {},
+    onExitGallery: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onToggleRecursiveSearch: () -> Unit,
     onSelectFolder: (String) -> Unit,
@@ -203,6 +207,7 @@ fun MediaBrowserPane(
         prefs.mediaFilter,
         prefs.viewMode,
         isSpaceHogsMode,
+        isGalleryMode,
     ) {
         gridState.scrollToItem(0)
         listState.scrollToItem(0)
@@ -276,15 +281,19 @@ fun MediaBrowserPane(
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = if (isSpaceHogsMode) "Largest Space Hogs" else folderName.ifBlank { host?.displayName ?: "Files & Media" },
+                                text = when {
+                                    isGalleryMode -> "All Files Gallery"
+                                    isSpaceHogsMode -> "Largest Space Hogs"
+                                    else -> folderName.ifBlank { host?.displayName ?: "Files & Media" }
+                                },
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = OledColors.TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (isSpaceHogsMode) {
+                            if (isSpaceHogsMode || isGalleryMode) {
                                 Surface(
-                                    onClick = onExitSpaceHogs,
+                                    onClick = if (isGalleryMode) onExitGallery else onExitSpaceHogs,
                                     shape = RoundedCornerShape(50),
                                     color = MaterialTheme.colorScheme.tertiaryContainer,
                                 ) {
@@ -299,9 +308,9 @@ fun MediaBrowserPane(
                         }
                         Text(
                             text = buildString {
-                                if (totalFolderSizeBytes >= 0 && !isSpaceHogsMode) {
+                                if (totalFolderSizeBytes >= 0 && !isSpaceHogsMode && !isGalleryMode) {
                                     append(Formatters.formatBytes(totalFolderSizeBytes))
-                                } else if (currentPath.isNotBlank()) {
+                                } else if (!isGalleryMode && currentPath.isNotBlank()) {
                                     append(currentPath)
                                 }
                                 if (files.isNotEmpty()) {
@@ -313,6 +322,20 @@ fun MediaBrowserPane(
                             color = OledColors.TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Surface(
+                        onClick = { if (isGalleryMode) onExitGallery() else onOpenGallery() },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isGalleryMode) MaterialTheme.colorScheme.primaryContainer else OledColors.CardSurface,
+                        border = BorderStroke(1.dp, if (isGalleryMode) MaterialTheme.colorScheme.primary else OledColors.HairlineBorder),
+                    ) {
+                        Icon(
+                            Icons.Rounded.PhotoLibrary,
+                            contentDescription = "All Files Gallery",
+                            tint = if (isGalleryMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(9.dp).size(18.dp),
                         )
                     }
 
@@ -598,15 +621,19 @@ fun MediaBrowserPane(
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = if (isSpaceHogsMode) "Largest Space Hogs" else folderName.ifBlank { "Files & Media" },
+                                text = when {
+                                    isGalleryMode -> "All Files Gallery"
+                                    isSpaceHogsMode -> "Largest Space Hogs"
+                                    else -> folderName.ifBlank { "Files & Media" }
+                                },
                                 style = MaterialTheme.typography.titleLarge,
                                 color = OledColors.TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (isSpaceHogsMode) {
+                            if (isSpaceHogsMode || isGalleryMode) {
                                 Surface(
-                                    onClick = onExitSpaceHogs,
+                                    onClick = if (isGalleryMode) onExitGallery else onExitSpaceHogs,
                                     shape = RoundedCornerShape(50),
                                     color = MaterialTheme.colorScheme.tertiaryContainer,
                                 ) {
