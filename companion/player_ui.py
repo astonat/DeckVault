@@ -144,7 +144,7 @@ POPOUT_PLAYER_HTML = r"""<!doctype html>
 
 <!-- Slim Auto-Hiding Top Titlebar -->
 <div class="top-bar" id="topBar">
-  <div class="drag-strip" id="dragRegion">
+  <div class="drag-strip pywebview-drag-region" id="dragRegion">
     <span class="brand-dot"></span>
     <span class="vid-title" id="vidTitle">DeckVault Player</span>
     <span class="meta-tag" id="metaTag" style="display:none">HD</span>
@@ -858,11 +858,37 @@ function initInteractions(){
     }
   });
 
-  // Stage click, double-click fullscreen, right-click menu, mouse wheel volume
+  // Stage click, double-click fullscreen, drag-to-move, right-click menu, mouse wheel volume
   const wrap = document.getElementById("stageWrap");
   let clickTimer = null;
+  let stageDragged = false;
+  wrap.onmousedown = async (e)=>{
+    if(e.button !== 0 || !window.pywebview?.api || st.isFullscreen) return;
+    if(e.target.closest("#topBar,#botBar,#optMenu,#ctxMenu,.win-edge,#emptyDrop")) return;
+    stageDragged = false;
+    const sx = e.screenX, sy = e.screenY;
+    let bounds = null;
+    try{ bounds = await window.pywebview.api.get_bounds(); }catch{ return; }
+    const move = (ev)=>{
+      const dx = ev.screenX - sx, dy = ev.screenY - sy;
+      if(!stageDragged && (Math.abs(dx) > 5 || Math.abs(dy) > 5)){
+        stageDragged = true;
+        clearTimeout(clickTimer);
+      }
+      if(stageDragged && bounds){
+        window.pywebview.api.set_bounds(bounds.x + dx, bounds.y + dy, bounds.w, bounds.h);
+      }
+    };
+    const up = ()=>{
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
   wrap.onclick = (e)=>{
     closeMenus();
+    if(stageDragged){ stageDragged = false; return; }
     if(e.target.closest("#topBar,#botBar,#optMenu,#ctxMenu")) return;
     clearTimeout(clickTimer);
     clickTimer = setTimeout(()=>{ if(st.path) togglePlay(); }, 185);
