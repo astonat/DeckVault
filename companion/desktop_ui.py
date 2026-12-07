@@ -163,11 +163,11 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .selected .sel-check{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
   .thumb-wrap{position:relative;width:100%;aspect-ratio:var(--card-aspect,16/10);background:#07080b;overflow:hidden;display:flex;align-items:center;justify-content:center}
   .thumb-wrap img{width:100%;height:100%;object-fit:cover;display:block}
-  .sb-hover{position:absolute;inset:0;background-repeat:no-repeat;display:none;pointer-events:none}
-  .sb-bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.55);display:none;pointer-events:none;z-index:3}
+  .sb-hover{position:absolute;inset:0;background-repeat:no-repeat;background-color:#000;display:none;pointer-events:none;z-index:2}
+  .sb-bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.55);display:none;pointer-events:none;z-index:4}
   .sb-bar-fill{height:100%;width:0%;background:var(--primary);box-shadow:0 0 8px var(--primary)}
-  .sb-time{position:absolute;top:7px;right:7px;background:rgba(0,0,0,.84);color:#fff;border:1px solid rgba(255,255,255,.18);padding:2px 7px;border-radius:7px;font-size:10px;font-weight:700;font-family:Consolas,monospace;display:none;pointer-events:none;z-index:3}
-  .sb-loading{position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.10),transparent);background-size:200% 100%;animation:dvShimmer 1.1s infinite;display:none;pointer-events:none;z-index:2}
+  .sb-time{position:absolute;top:7px;right:7px;background:rgba(0,0,0,.84);color:#fff;border:1px solid rgba(255,255,255,.18);padding:2px 7px;border-radius:7px;font-size:10px;font-weight:700;font-family:Consolas,monospace;display:none;pointer-events:none;z-index:4}
+  .sb-loading{position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.10),transparent);background-size:200% 100%;animation:dvShimmer 1.1s infinite;display:none;pointer-events:none;z-index:3}
   @keyframes dvShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
   .badge{position:absolute;bottom:6px;right:6px;background:rgba(0,0,0,.8);border:1px solid rgba(255,255,255,.12);padding:2px 6px;border-radius:6px;font-size:10px;font-weight:700}
   .badge.tl{right:auto;left:6px;top:auto;bottom:6px}
@@ -2730,7 +2730,7 @@ function renderFilters(){
   });
 }
 
-function attachCardScrubber(tw, sbUrl, durationMs){
+function attachCardScrubber(tw, sbUrl, durationMs, frameUrlFn){
   if(!tw || !sbUrl) return;
   const sbh = tw.querySelector(".sb-hover");
   const sbb = tw.querySelector(".sb-bar");
@@ -2738,7 +2738,7 @@ function attachCardScrubber(tw, sbUrl, durationMs){
   const sbt = tw.querySelector(".sb-time");
   const sbl = tw.querySelector(".sb-loading");
   if(!sbh) return;
-  let sbArmed = false, sbLoaded = false, sbTimer = null, lastFrac = 0;
+  let sbArmed = false, sbLoaded = false, sbFailed = false, sbTimer = null, frameTimer = null, lastFrac = 0;
   const durSec = Math.max(0, (durationMs || 0) / 1000);
   const paintFrame = (frac) => {
     lastFrac = frac;
@@ -2749,6 +2749,25 @@ function attachCardScrubber(tw, sbUrl, durationMs){
       sbt.textContent = durSec > 0 ? `${fmtDur(frac * durationMs)} / ${fmtDur(durationMs)}` : `${Math.round(frac * 100)}%`;
     }
     if(durSec > 0) tw.dataset.scrubSec = (frac * durSec).toFixed(2);
+    if(sbFailed && frameUrlFn && durationMs > 0){
+      if(frameTimer) clearTimeout(frameTimer);
+      frameTimer = setTimeout(() => {
+        if(!sbArmed) return;
+        const ms = Math.max(0, Math.round(lastFrac * durationMs));
+        const fUrl = frameUrlFn(ms);
+        const fi = new Image();
+        fi.onload = () => {
+          if(!sbArmed) return;
+          if(sbl) sbl.style.display = "none";
+          sbh.style.backgroundImage = `url("${fUrl}")`;
+          sbh.style.backgroundSize = "cover";
+          sbh.style.backgroundPosition = "center";
+          sbh.style.display = "block";
+        };
+        fi.src = fUrl;
+      }, 120);
+      return;
+    }
     if(!sbLoaded) return;
     if(sbl) sbl.style.display = "none";
     const sidx = Math.floor(frac * 25), col = sidx % 5, row = Math.floor(sidx / 5);
@@ -2762,7 +2781,7 @@ function attachCardScrubber(tw, sbUrl, durationMs){
       sbArmed = true;
       if(!sbLoaded && sbl) sbl.style.display = "block";
       paintFrame(lastFrac);
-      if(!sbLoaded){
+      if(!sbLoaded && !sbFailed){
         const img = new Image();
         img.onload = () => {
           sbLoaded = true;
@@ -2770,7 +2789,11 @@ function attachCardScrubber(tw, sbUrl, durationMs){
           sbh.style.backgroundSize = "500% 500%";
           if(sbArmed) paintFrame(lastFrac);
         };
-        img.onerror = () => { if(sbl) sbl.style.display = "none"; };
+        img.onerror = () => {
+          sbFailed = true;
+          if(sbl) sbl.style.display = "none";
+          if(sbArmed) paintFrame(lastFrac);
+        };
         img.src = sbUrl;
       }
     }, 120);
@@ -2783,6 +2806,7 @@ function attachCardScrubber(tw, sbUrl, durationMs){
   };
   tw.onmouseleave = () => {
     if(sbTimer){ clearTimeout(sbTimer); sbTimer = null; }
+    if(frameTimer){ clearTimeout(frameTimer); frameTimer = null; }
     sbArmed = false;
     delete tw.dataset.scrubSec;
     sbh.style.display = "none";
@@ -2845,7 +2869,7 @@ function renderBrowser(){
       const sbDiv = sbUrl ? `<div class="sb-loading"></div><div class="sb-hover"></div><div class="sb-bar"><div class="sb-bar-fill"></div></div><span class="sb-time"></span>` : "";
       const metaRight = prefs.showDates && f.modifiedMs ? fmtDateTime(f.modifiedMs) : (f.extension||"").toUpperCase();
       el.innerHTML=`<div class="sel-check" data-act="sel">${sel?"✓":""}</div><div class="thumb-wrap">${thHtml}${sbDiv}${resBadge}${dur}</div><div class="card-body">${prefs.showFilenames?`<div class="card-title" title="${f.name}">${f.name}</div>`:""}<div class="card-meta"><span>${prefs.showSizes?fmt(f.sizeBytes):""}</span><span>${metaRight}</span></div><div class="card-actions"><button class="mini-btn" data-act="sel">${sel?"✓":"Select"}</button>${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="move">Move</button><button class="mini-btn" data-act="more">•••</button></div></div>`;
-      if(sbUrl) attachCardScrubber(el.querySelector(".thumb-wrap"), sbUrl, f.meta?.durationMs || 0);
+      if(sbUrl) attachCardScrubber(el.querySelector(".thumb-wrap"), sbUrl, f.meta?.durationMs || 0, (ms)=>hostMediaUrl(state.activeHostId, "/api/video/frame", {path:f.path, ms, w:320}));
     }else{
       const thHtml = thumbUrl ? `<img class="list-thumb" loading="lazy" decoding="async" src="${thumbUrl}" draggable="false"/>` : `<div class="list-thumb">${(f.extension||"FILE").toUpperCase()}</div>`;
       const dtHtml = (prefs.showDates && f.modifiedMs) ? ` • ${fmtDateTime(f.modifiedMs)}` : "";
@@ -4540,7 +4564,7 @@ function renderSplitBrowser(){
       const sbDiv = sbUrl ? `<div class="sb-loading"></div><div class="sb-hover"></div><div class="sb-bar"><div class="sb-bar-fill"></div></div><span class="sb-time"></span>` : "";
       const metaRight = prefs.showDates && f.modifiedMs ? fmtDateTime(f.modifiedMs) : (f.extension||"").toUpperCase();
       el.innerHTML=`<div class="sel-check" data-act="sel">${sel?"✓":""}</div><div class="thumb-wrap">${thHtml}${sbDiv}${resBadge}${dur}</div><div class="card-body"><div class="card-title" title="${escHtml(f.name)}">${escHtml(f.name)}</div><div class="card-meta"><span>${fmt(f.sizeBytes)}</span><span>${metaRight}</span></div><div class="card-actions"><button class="mini-btn" data-act="sel">${sel?"✓":"Select"}</button>${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="move">Move</button><button class="mini-btn" data-act="more">•••</button></div></div>`;
-      if(sbUrl) attachCardScrubber(el.querySelector(".thumb-wrap"), sbUrl, f.meta?.durationMs || 0);
+      if(sbUrl) attachCardScrubber(el.querySelector(".thumb-wrap"), sbUrl, f.meta?.durationMs || 0, (ms)=>hostMediaUrl(state.split.hostId, "/api/video/frame", {path:f.path, ms, w:320}));
     }else{
       const thHtml = thumbUrl ? `<img class="list-thumb" loading="lazy" decoding="async" src="${thumbUrl}" draggable="false"/>` : `<div class="list-thumb">${(f.extension||"FILE").toUpperCase()}</div>`;
       const dtHtml = (prefs.showDates && f.modifiedMs) ? ` • ${fmtDateTime(f.modifiedMs)}` : "";

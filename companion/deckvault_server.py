@@ -1212,15 +1212,15 @@ class MediaService:
                             frac = (i + 0.5) / total_frames
                             t_s = max(0.0, min(dur_s - 0.1, dur_s * frac))
                             cmd = [
-                                self.ffmpeg, "-threads", "1", "-skip_frame", "nokey",
-                                "-ss", f"{t_s:.3f}", "-noaccurate_seek", "-i", path,
+                                self.ffmpeg, "-threads", "1", "-err_detect", "ignore_err",
+                                "-ss", f"{t_s:.3f}", "-i", path,
                                 "-an", "-sn", "-dn", "-frames:v", "1",
                                 "-vf", f"scale={cell_w}:{cell_h}:force_original_aspect_ratio=decrease,pad={cell_w}:{cell_h}:(ow-iw)/2:(oh-ih)/2:black",
                                 "-q:v", "6", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
                             ]
                             try:
                                 res = subprocess.run(
-                                    cmd, capture_output=True, check=True, timeout=8,
+                                    cmd, capture_output=True, check=True, timeout=12,
                                     creationflags=SUBPROCESS_FLAGS,
                                 )
                                 return i, res.stdout if res.stdout else None
@@ -1253,7 +1253,7 @@ class MediaService:
                         )
                         cmd = [
                             self.ffmpeg, "-y", "-threads", "1", "-filter_threads", "1",
-                            "-skip_frame", "nokey", "-i", path,
+                            "-err_detect", "ignore_err", "-i", path,
                             "-an", "-sn", "-dn", "-frames:v", "1",
                             "-vf", vf, "-q:v", "5", str(tmp_out),
                         ]
@@ -1281,7 +1281,7 @@ class MediaService:
         tmp_out = out_path.with_suffix(f".{threading.get_ident()}.tmp.jpg")
         seek_s = bucket_ms / 1000.0
         cmd = [
-            self.ffmpeg, "-y", "-threads", "1", "-skip_frame", "nokey",
+            self.ffmpeg, "-y", "-threads", "1", "-err_detect", "ignore_err",
             "-ss", f"{seek_s:.3f}", "-i", path,
             "-an", "-sn", "-dn", "-frames:v", "1",
             "-vf", f"scale='min({width},iw)':-2",
