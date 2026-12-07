@@ -13,23 +13,43 @@ DESKTOP_APP_HTML = r"""<!doctype html>
     --primary:#60a5fa; --on-primary:#051c3d; --primary-container:#1a438a; --on-primary-container:#dbeafe;
     --secondary:#38bdf8; --secondary-container:#123b59; --tertiary:#a5b4fc;
     --success:#7ad6a2; --warn:#f0c674; --danger:#f28b96;
+    --ui-radius:15px; --glow-strength:0; --ui-font:"Segoe UI Variable","Segoe UI",Inter,-apple-system,sans-serif; --ambient-bg:none;
   }
   body.surf-neon .brand-dot{box-shadow:0 0 11px var(--primary)}
   body.surf-neon .chip.active{box-shadow:0 0 10px color-mix(in srgb,var(--primary) 35%,transparent)}
   body.surf-neon .pill-btn.primary{box-shadow:0 0 14px color-mix(in srgb,var(--primary) 38%,transparent)}
   body.surf-neon .media-card:hover{border-color:color-mix(in srgb,var(--primary) 55%,var(--border))}
   body.surf-neon .media-card.selected{box-shadow:0 0 0 1px var(--primary),0 0 14px color-mix(in srgb,var(--primary) 28%,transparent)}
+  body.has-glow .brand-dot{box-shadow:0 0 calc(6px + 12px * var(--glow-strength)) var(--primary)}
+  body.has-glow .chip.active{box-shadow:0 0 calc(14px * var(--glow-strength)) color-mix(in srgb,var(--primary) 42%,transparent)}
+  body.has-glow .pill-btn.primary{box-shadow:0 0 calc(18px * var(--glow-strength)) color-mix(in srgb,var(--primary) 45%,transparent)}
+  body.has-glow .media-card.selected{box-shadow:0 0 0 1px var(--primary),0 0 calc(18px * var(--glow-strength)) color-mix(in srgb,var(--primary) 38%,transparent)}
+  body.surf-glass .titlebar,body.surf-glass .tree-pane,body.surf-glass .inspector,body.surf-glass .dialog,body.surf-glass .rail{background:color-mix(in srgb,var(--panel) 74%,transparent);backdrop-filter:blur(14px) saturate(1.25);-webkit-backdrop-filter:blur(14px) saturate(1.25)}
+  body.surf-glass .media-card,body.surf-glass .section-card,body.surf-glass .drive-card{background:color-mix(in srgb,var(--card) 72%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-color:color-mix(in srgb,var(--primary) 20%,rgba(255,255,255,.12))}
+  body.surf-light ::-webkit-scrollbar-thumb{background:rgba(0,0,0,.22)}
+  body.surf-light .swatch-dot{border-color:rgba(0,0,0,.18)}
+  body.surf-light .badge{background:rgba(255,255,255,.88);color:#111827;border-color:rgba(0,0,0,.12)}
+  body.surf-light .sel-check{background:rgba(255,255,255,.85);border-color:rgba(0,0,0,.45)}
+  #ambientCanvas{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:95;display:none}
+  body.ambient-on #ambientCanvas{display:block}
+  body.ambient-behind #ambientCanvas{z-index:1}
   .theme-swatch-row{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
-  .swatch-card{flex-shrink:0;min-width:96px;padding:8px 10px;border-radius:12px;border:1px solid var(--border);background:var(--elev);cursor:pointer;display:flex;flex-direction:column;gap:6px;text-align:left;transition:border-color .14s,transform .1s}
+  .theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:7px;max-height:224px;overflow-y:auto;padding-right:3px}
+  .swatch-card{flex-shrink:0;min-width:96px;padding:7px 9px;border-radius:calc(var(--ui-radius) * 0.8);border:1px solid var(--border);background:var(--elev);cursor:pointer;display:flex;flex-direction:column;gap:5px;text-align:left;transition:border-color .14s,transform .1s}
   .swatch-card:hover{border-color:var(--primary)}
   .swatch-card.active{border-color:var(--primary);background:var(--primary-container);color:var(--on-primary-container,var(--text))}
   .swatch-dots{display:flex;align-items:center;gap:4px}
-  .swatch-dot{width:13px;height:13px;border-radius:50%;border:1px solid rgba(255,255,255,.22)}
-  .swatch-name{font-size:11px;font-weight:700;white-space:nowrap}
+  .swatch-dot{width:12px;height:12px;border-radius:50%;border:1px solid rgba(255,255,255,.22)}
+  .swatch-name{font-size:11px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .color-pick-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .color-pill{display:flex;align-items:center;gap:8px;padding:6px 9px;border-radius:11px;border:1px solid var(--border);background:var(--elev);font-size:11px}
+  .color-well{width:24px;height:24px;padding:0;border:none;border-radius:7px;background:transparent;cursor:pointer;flex-shrink:0}
+  .color-well::-webkit-color-swatch-wrapper{padding:0}
+  .color-well::-webkit-color-swatch{border:1px solid rgba(255,255,255,.25);border-radius:6px}
 
   *{box-sizing:border-box;user-select:none}
   input,textarea,pre,.selectable{user-select:text}
-  html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font-family:"Segoe UI Variable","Segoe UI",Inter,-apple-system,sans-serif;overflow:hidden}
+  html,body{height:100%;margin:0;background:var(--bg);background-image:var(--ambient-bg);color:var(--text);font-family:var(--ui-font);overflow:hidden}
   button,input,select{font:inherit;color:var(--text)}
   ::-webkit-scrollbar{width:7px;height:7px}
   ::-webkit-scrollbar-thumb{background:var(--high);border-radius:99px}
@@ -134,7 +154,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .marquee-rect{position:fixed;border:1.5px solid var(--primary);background:rgba(142,184,255,.16);border-radius:4px;pointer-events:none;z-index:45;display:none}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(175px,calc((100% - (var(--grid-cols,4) - 1) * 10px) / var(--grid-cols,4))),1fr));gap:10px}
   .grid.auto{grid-template-columns:repeat(auto-fill,minmax(var(--card-min,195px),1fr))}
-  .media-card{background:var(--card);border:1px solid var(--border);border-radius:15px;overflow:hidden;cursor:pointer;display:flex;flex-direction:column;position:relative;transition:border-color .14s,transform .1s}
+  .media-card{background:var(--card);border:1px solid var(--border);border-radius:var(--ui-radius);overflow:hidden;cursor:pointer;display:flex;flex-direction:column;position:relative;transition:border-color .14s,transform .1s}
   .media-card:hover{border-color:var(--high)}
   .media-card.focused{border-color:var(--secondary)}
   .media-card.selected{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary);background:var(--elev)}
@@ -223,7 +243,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .dialog{width:min(780px,96vw);max-height:88vh;background:var(--panel);border:1px solid var(--border);border-radius:22px;display:flex;flex-direction:column;overflow:hidden}
   .dialog-hdr{padding:14px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px}
   .dialog-body{padding:16px 18px;overflow-y:auto;display:flex;flex-direction:column;gap:13px}
-  .section-card{background:var(--card);border:1px solid var(--border);border-radius:15px;padding:13px;display:flex;flex-direction:column;gap:9px}
+  .section-card{background:var(--card);border:1px solid var(--border);border-radius:var(--ui-radius);padding:13px;display:flex;flex-direction:column;gap:9px}
   .drives-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:10px}
   .drive-card{background:var(--panel);border:1px solid var(--border);border-radius:13px;padding:12px;cursor:pointer;display:flex;flex-direction:column;gap:5px}
   .drive-card:hover{border-color:var(--primary)}
@@ -308,6 +328,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 </style>
 </head>
 <body>
+<canvas id="ambientCanvas" aria-hidden="true"></canvas>
 
 <!-- Frameless Edge/Corner Resize Grips (Active inside Desktop App) -->
 <div id="winEdges" style="display:none">
@@ -995,26 +1016,207 @@ const PALETTE_SPECS = {
     tonalBg: "#0e0e12", tonalPanel: "#14151a", tonalCard: "#1a1b21", tonalElevated: "#22232b", tonalHighest: "#2b2c36", tonalBorder: "#2e303a",
     textPrimary: "#ededef", textSecondary: "#a0a1ac",
   },
+  synthwave: {
+    label: "Synthwave Neon",
+    primary: "#ff4fd8", onPrimary: "#3d0230", primaryContainer: "#7c1265", onPrimaryContainer: "#ffd6f5",
+    secondary: "#22d3ee", secondaryContainer: "#0c4a5e", tertiary: "#facc15",
+    tonalBg: "#12081c", tonalPanel: "#1b0d29", tonalCard: "#231236", tonalElevated: "#2e1846", tonalHighest: "#3b2059", tonalBorder: "#532c7d",
+    textPrimary: "#fdf2ff", textSecondary: "#e2a9ec",
+  },
+  sakura: {
+    label: "Sakura Blossom",
+    primary: "#f9a8d4", onPrimary: "#420d28", primaryContainer: "#7a234e", onPrimaryContainer: "#fce7f3",
+    secondary: "#fda4af", secondaryContainer: "#691d2b", tertiary: "#f5d0fe",
+    tonalBg: "#180d14", tonalPanel: "#22131c", tonalCard: "#2b1924", tonalElevated: "#38212f", tonalHighest: "#46293b", tonalBorder: "#5e3850",
+    textPrimary: "#fff1f7", textSecondary: "#e5adc6",
+  },
+  "solar-orange": {
+    label: "Solar Flare",
+    primary: "#fb923c", onPrimary: "#3b1802", primaryContainer: "#8a3808", onPrimaryContainer: "#ffedd5",
+    secondary: "#facc15", secondaryContainer: "#5c4505", tertiary: "#f87171",
+    tonalBg: "#190e07", tonalPanel: "#24150b", tonalCard: "#2e1b0f", tonalElevated: "#3d2515", tonalHighest: "#4d2f1b", tonalBorder: "#694126",
+    textPrimary: "#fff7ed", textSecondary: "#f0b48a",
+  },
+  "toxic-lime": {
+    label: "Acid Lime",
+    primary: "#a3e635", onPrimary: "#1d2e04", primaryContainer: "#3d620b", onPrimaryContainer: "#ecfccb",
+    secondary: "#34d399", secondaryContainer: "#0d5239", tertiary: "#bef264",
+    tonalBg: "#0b1407", tonalPanel: "#111e0b", tonalCard: "#17290f", tonalElevated: "#1f3715", tonalHighest: "#28461b", tonalBorder: "#365f24",
+    textPrimary: "#f7fee7", textSecondary: "#b5db84",
+  },
+  glacier: {
+    label: "Glacier Ice",
+    primary: "#38bdf8", onPrimary: "#03263a", primaryContainer: "#0c4e75", onPrimaryContainer: "#e0f2fe",
+    secondary: "#67e8f9", secondaryContainer: "#104c59", tertiary: "#bae6fd",
+    tonalBg: "#07131a", tonalPanel: "#0c1d27", tonalCard: "#112734", tonalElevated: "#183445", tonalHighest: "#1f4257", tonalBorder: "#295873",
+    textPrimary: "#f0f9ff", textSecondary: "#8dcbe8",
+  },
+  ultraviolet: {
+    label: "Ultraviolet",
+    primary: "#818cf8", onPrimary: "#14184f", primaryContainer: "#343b9c", onPrimaryContainer: "#e0e7ff",
+    secondary: "#c084fc", secondaryContainer: "#52218a", tertiary: "#60a5fa",
+    tonalBg: "#0c0d1f", tonalPanel: "#13152e", tonalCard: "#191c3d", tonalElevated: "#222652", tonalHighest: "#2b3066", tonalBorder: "#3b428a",
+    textPrimary: "#eef2ff", textSecondary: "#a8b0ef",
+  },
+  "ruby-fire": {
+    label: "Ruby Ember",
+    primary: "#f43f5e", onPrimary: "#450512", primaryContainer: "#94112c", onPrimaryContainer: "#ffe4e6",
+    secondary: "#fb923c", secondaryContainer: "#6b2b08", tertiary: "#fda4af",
+    tonalBg: "#1a080d", tonalPanel: "#260d14", tonalCard: "#32111b", tonalElevated: "#411724", tonalHighest: "#521d2d", tonalBorder: "#6e283e",
+    textPrimary: "#fff1f2", textSecondary: "#f099a8",
+  },
+  "gold-luxe": {
+    label: "Champagne Gold",
+    primary: "#eab308", onPrimary: "#332502", primaryContainer: "#785706", onPrimaryContainer: "#fef9c3",
+    secondary: "#fde047", secondaryContainer: "#594b07", tertiary: "#f59e0b",
+    tonalBg: "#141108", tonalPanel: "#1d190c", tonalCard: "#262110", tonalElevated: "#332c16", tonalHighest: "#42391d", tonalBorder: "#594d27",
+    textPrimary: "#fefce8", textSecondary: "#d9c678",
+  },
+  "ayu-mirage": {
+    label: "Ayu Mirage",
+    primary: "#ffcc66", onPrimary: "#332404", primaryContainer: "#694e14", onPrimaryContainer: "#fff3d6",
+    secondary: "#73d0ff", secondaryContainer: "#154663", tertiary: "#d4bfff",
+    tonalBg: "#1f2430", tonalPanel: "#242936", tonalCard: "#2a303f", tonalElevated: "#32394b", tonalHighest: "#3b4358", tonalBorder: "#465068",
+    textPrimary: "#cbccc6", textSecondary: "#8a919e",
+  },
+  "ayu-dark": {
+    label: "Ayu Dark",
+    primary: "#ffb454", onPrimary: "#331e02", primaryContainer: "#69420e", onPrimaryContainer: "#ffebd1",
+    secondary: "#59c2ff", secondaryContainer: "#103f5e", tertiary: "#d2a6ff",
+    tonalBg: "#0b0e14", tonalPanel: "#0f131a", tonalCard: "#141922", tonalElevated: "#1b212d", tonalHighest: "#232b3a", tonalBorder: "#2d374a",
+    textPrimary: "#bfbdb6", textSecondary: "#7d8594",
+  },
+  catppuccin: {
+    label: "Catppuccin",
+    primary: "#cba6f7", onPrimary: "#2b1647", primaryContainer: "#53357a", onPrimaryContainer: "#f2e8ff",
+    secondary: "#f5c2e7", secondaryContainer: "#663459", tertiary: "#89b4fa",
+    tonalBg: "#1e1e2e", tonalPanel: "#242437", tonalCard: "#2b2b40", tonalElevated: "#34344d", tonalHighest: "#3e3e5c", tonalBorder: "#4c4c6e",
+    textPrimary: "#cdd6f4", textSecondary: "#a6adc8",
+  },
+  "tokyo-night": {
+    label: "Tokyo Night",
+    primary: "#7aa2f7", onPrimary: "#0c1b42", primaryContainer: "#24407d", onPrimaryContainer: "#dbeafe",
+    secondary: "#bb9af7", secondaryContainer: "#462f78", tertiary: "#7dcfff",
+    tonalBg: "#16161e", tonalPanel: "#1a1b26", tonalCard: "#212331", tonalElevated: "#292c3e", tonalHighest: "#33374d", tonalBorder: "#414868",
+    textPrimary: "#c0caf5", textSecondary: "#8994c2",
+  },
+  nord: {
+    label: "Nord Frost",
+    primary: "#88c0d0", onPrimary: "#0d262e", primaryContainer: "#264e5c", onPrimaryContainer: "#dff4fa",
+    secondary: "#81a1c1", secondaryContainer: "#293d54", tertiary: "#b48ead",
+    tonalBg: "#242933", tonalPanel: "#2a303c", tonalCard: "#313846", tonalElevated: "#3b4252", tonalHighest: "#434c5e", tonalBorder: "#4c566a",
+    textPrimary: "#eceff4", textSecondary: "#aeb8cc",
+  },
+  dracula: {
+    label: "Dracula",
+    primary: "#bd93f9", onPrimary: "#240e47", primaryContainer: "#4c2c7d", onPrimaryContainer: "#f1e8ff",
+    secondary: "#ff79c6", secondaryContainer: "#6e224f", tertiary: "#8be9fd",
+    tonalBg: "#1e1f29", tonalPanel: "#242633", tonalCard: "#2b2d3c", tonalElevated: "#343749", tonalHighest: "#3f4359", tonalBorder: "#4e536e",
+    textPrimary: "#f8f8f2", textSecondary: "#a4adc9",
+  },
+  gruvbox: {
+    label: "Gruvbox Warm",
+    primary: "#fabd2f", onPrimary: "#332202", primaryContainer: "#6b4b08", onPrimaryContainer: "#fef3c7",
+    secondary: "#fe8019", secondaryContainer: "#692c06", tertiary: "#b8bb26",
+    tonalBg: "#1d2021", tonalPanel: "#242424", tonalCard: "#2c2b29", tonalElevated: "#363330", tonalHighest: "#423e3a", tonalBorder: "#544e48",
+    textPrimary: "#ebdbb2", textSecondary: "#bdae93",
+  },
+  "monochrome-ice": {
+    label: "Silver Ice",
+    primary: "#f4f4f5", onPrimary: "#141416", primaryContainer: "#323238", onPrimaryContainer: "#ffffff",
+    secondary: "#a1a1aa", secondaryContainer: "#27272c", tertiary: "#d4d4d8",
+    tonalBg: "#0a0a0c", tonalPanel: "#121215", tonalCard: "#19191e", tonalElevated: "#222229", tonalHighest: "#2c2c35", tonalBorder: "#393944",
+    textPrimary: "#fafafa", textSecondary: "#a1a1aa",
+  },
 };
 
 const SURFACE_STYLES = {
   tonal: { label: "Tonal Dark", subtitle: "Rich Material 3 color-tinted surfaces" },
   hybrid: { label: "OLED + Tonal", subtitle: "Pure #000000 backdrop with tinted Material cards" },
   neon: { label: "OLED Neon", subtitle: "Pure #000000 backdrop with vivid glowing accents" },
+  glass: { label: "Frosted Glass", subtitle: "Translucent blurred panels over a tinted aurora backdrop" },
+  midnight: { label: "Midnight Aurora", subtitle: "Deep ambient gradient backdrop with crisp matte cards" },
+  light: { label: "Daylight Clean", subtitle: "Crisp light Material 3 surfaces tinted with your palette" },
 };
 
-function lerpHex(hexA, hexB, t){
-  const parse = (h) => {
-    const clean = h.replace("#", "");
-    const n = parseInt(clean, 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+function hexToRgb(hex){
+  const clean = String(hex || "#000000").replace("#", "");
+  const full = clean.length === 3 ? clean.split("").map(c => c + c).join("") : clean.padEnd(6, "0").slice(0, 6);
+  const n = parseInt(full, 16) || 0;
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function rgbToHex(r, g, b){
+  const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  return "#" + [clamp(r), clamp(g), clamp(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+}
+function rgbToHsl(r, g, b){
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  let h = 0, s = 0, l = (max + min) / 2;
+  if(max !== min){
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if(max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if(max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+  }
+  return [h * 360, s * 100, l * 100];
+}
+function hslToRgb(h, s, l){
+  h = ((h % 360) + 360) % 360 / 360;
+  s = Math.max(0, Math.min(100, s)) / 100;
+  l = Math.max(0, Math.min(100, l)) / 100;
+  if(s === 0){ const v = l * 255; return [v, v, v]; }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hue2rgb = (t) => {
+    if(t < 0) t += 1; if(t > 1) t -= 1;
+    if(t < 1/6) return p + (q - p) * 6 * t;
+    if(t < 1/2) return q;
+    if(t < 2/3) return p + (q - p) * (2/3 - t) * 6;
+    return p;
   };
-  const [r1, g1, b1] = parse(hexA);
-  const [r2, g2, b2] = parse(hexB);
-  const r = Math.round(r1 + (r2 - r1) * t);
-  const g = Math.round(g1 + (g2 - g1) * t);
-  const b = Math.round(b1 + (b2 - b1) * t);
-  return "#" + [r, g, b].map(x => x.toString(16).padStart(2, "0")).join("");
+  return [hue2rgb(h + 1/3) * 255, hue2rgb(h) * 255, hue2rgb(h - 1/3) * 255];
+}
+function shiftHexHsl(hex, hueDelta = 0, satMult = 1, lightDelta = 0){
+  const [r, g, b] = hexToRgb(hex);
+  const [h, s, l] = rgbToHsl(r, g, b);
+  const [nr, ng, nb] = hslToRgb(h + hueDelta, s * satMult, l + lightDelta);
+  return rgbToHex(nr, ng, nb);
+}
+function isHexLight(hex){
+  const [r, g, b] = hexToRgb(hex);
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 152;
+}
+function buildCustomSpec(accentHex, secondaryHex, bgBaseHex){
+  const p = /^#[0-9a-fA-F]{6}$/.test(accentHex || "") ? accentHex : "#60a5fa";
+  const sec = /^#[0-9a-fA-F]{6}$/.test(secondaryHex || "") ? secondaryHex : shiftHexHsl(p, 35, 1, 0);
+  const bg = /^#[0-9a-fA-F]{6}$/.test(bgBaseHex || "") ? bgBaseHex : lerpHex("#0b0d14", p, 0.08);
+  return {
+    label: "Custom",
+    primary: p,
+    onPrimary: isHexLight(p) ? "#0a0e17" : "#f8fafc",
+    primaryContainer: lerpHex(bg, p, 0.30),
+    onPrimaryContainer: lerpHex(p, "#ffffff", 0.72),
+    secondary: sec,
+    secondaryContainer: lerpHex(bg, sec, 0.26),
+    tertiary: shiftHexHsl(p, -35, 0.95, 6),
+    tonalBg: bg,
+    tonalPanel: lerpHex(bg, "#ffffff", 0.04),
+    tonalCard: lerpHex(bg, "#ffffff", 0.08),
+    tonalElevated: lerpHex(bg, "#ffffff", 0.13),
+    tonalHighest: lerpHex(bg, "#ffffff", 0.18),
+    tonalBorder: lerpHex(lerpHex(bg, "#ffffff", 0.16), p, 0.18),
+    textPrimary: "#f1f5f9",
+    textSecondary: lerpHex("#94a3b8", p, 0.16),
+  };
+}
+
+function lerpHex(hexA, hexB, t){
+  const [r1, g1, b1] = hexToRgb(hexA);
+  const [r2, g2, b2] = hexToRgb(hexB);
+  return rgbToHex(r1 + (r2 - r1) * t, g1 + (g2 - g1) * t, b1 + (b2 - b1) * t);
 }
 
 function normalizePaletteKey(raw){
@@ -1026,8 +1228,35 @@ function normalizePaletteKey(raw){
 function applyMaterialTheme(paletteKey, surfaceKey){
   const pKey = normalizePaletteKey(paletteKey);
   const sKey = SURFACE_STYLES[surfaceKey] ? surfaceKey : "hybrid";
-  const spec = PALETTE_SPECS[pKey];
-  let bg, panel, card, elev, high, border, muted, primary, success, warn, danger;
+  const baseSpec = prefs?.useCustomColors
+    ? buildCustomSpec(prefs.customAccent, prefs.customSecondary, prefs.customBg)
+    : PALETTE_SPECS[pKey];
+  const hueD = Number(prefs?.hueShift || 0);
+  const satM = Math.max(0.5, Math.min(1.5, Number(prefs?.satBoost ?? 100) / 100));
+  const shadeD = Number(prefs?.shadeShift || 0);
+  const txAccent = (h) => (hueD === 0 && satM === 1) ? h : shiftHexHsl(h, hueD, satM, 0);
+  const txSurf = (h) => (hueD === 0 && satM === 1 && shadeD === 0) ? h : shiftHexHsl(h, hueD, satM, shadeD * 0.45);
+  const spec = {
+    ...baseSpec,
+    primary: txAccent(baseSpec.primary),
+    secondary: txAccent(baseSpec.secondary),
+    tertiary: txAccent(baseSpec.tertiary),
+    primaryContainer: txSurf(baseSpec.primaryContainer),
+    secondaryContainer: txSurf(baseSpec.secondaryContainer),
+    tonalBg: txSurf(baseSpec.tonalBg),
+    tonalPanel: txSurf(baseSpec.tonalPanel),
+    tonalCard: txSurf(baseSpec.tonalCard),
+    tonalElevated: txSurf(baseSpec.tonalElevated),
+    tonalHighest: txSurf(baseSpec.tonalHighest),
+    tonalBorder: txSurf(baseSpec.tonalBorder),
+  };
+  let bg, panel, card, elev, high, border, textMain, muted, primary, onPrimary, primCont, onPrimCont, secCont, success, warn, danger;
+  let ambientBg = "none";
+  textMain = spec.textPrimary;
+  onPrimary = isHexLight(spec.primary) ? "#0a0e17" : "#f8fafc";
+  primCont = spec.primaryContainer;
+  onPrimCont = spec.onPrimaryContainer;
+  secCont = spec.secondaryContainer;
   if(sKey === "tonal"){
     bg = spec.tonalBg; panel = spec.tonalPanel; card = spec.tonalCard; elev = spec.tonalElevated;
     high = spec.tonalHighest; border = spec.tonalBorder; muted = spec.textSecondary; primary = spec.primary;
@@ -1040,8 +1269,38 @@ function applyMaterialTheme(paletteKey, surfaceKey){
     high = lerpHex("#000000", spec.tonalHighest, 0.80);
     border = lerpHex(spec.tonalBorder, spec.primary, 0.56);
     muted = lerpHex(spec.textSecondary, spec.primary, 0.14);
-    primary = pKey === "plain-black" ? spec.primary : lerpHex(spec.primary, "#ffffff", 0.10);
+    primary = (pKey === "plain-black" && !prefs?.useCustomColors) ? spec.primary : lerpHex(spec.primary, "#ffffff", 0.10);
     success = "#5ee89a"; warn = "#fbbf24"; danger = "#fb7185";
+  }else if(sKey === "glass"){
+    bg = lerpHex("#04060b", spec.tonalBg, 0.75);
+    panel = spec.tonalPanel; card = spec.tonalCard; elev = spec.tonalElevated; high = spec.tonalHighest;
+    border = lerpHex(spec.tonalBorder, spec.primary, 0.34);
+    muted = spec.textSecondary; primary = spec.primary;
+    success = "#7ad6a2"; warn = "#f0c674"; danger = "#f28b96";
+    ambientBg = `radial-gradient(circle at 14% 16%, color-mix(in srgb, ${primary} 22%, transparent), transparent 44%), radial-gradient(circle at 86% 82%, color-mix(in srgb, ${spec.secondary} 18%, transparent), transparent 48%)`;
+  }else if(sKey === "midnight"){
+    bg = lerpHex("#030408", spec.tonalBg, 0.60);
+    panel = lerpHex("#060810", spec.tonalPanel, 0.78);
+    card = spec.tonalCard; elev = spec.tonalElevated; high = spec.tonalHighest;
+    border = lerpHex(spec.tonalBorder, spec.primary, 0.30);
+    muted = spec.textSecondary; primary = spec.primary;
+    success = "#7ad6a2"; warn = "#f0c674"; danger = "#f28b96";
+    ambientBg = `radial-gradient(ellipse at 18% 0%, color-mix(in srgb, ${primary} 19%, transparent), transparent 52%), radial-gradient(ellipse at 90% 100%, color-mix(in srgb, ${spec.secondary} 15%, transparent), transparent 50%)`;
+  }else if(sKey === "light"){
+    primary = shiftHexHsl(spec.primary, 0, 1.05, isHexLight(spec.primary) ? -22 : -8);
+    onPrimary = "#ffffff";
+    bg = lerpHex("#f5f7fb", primary, 0.05);
+    panel = lerpHex("#ffffff", primary, 0.03);
+    card = "#ffffff";
+    elev = lerpHex("#eef2f7", primary, 0.06);
+    high = lerpHex("#dfe5ef", primary, 0.10);
+    border = lerpHex("#d0d7e3", primary, 0.18);
+    textMain = "#111827";
+    muted = "#4b5563";
+    primCont = lerpHex("#ffffff", primary, 0.16);
+    onPrimCont = "#0f172a";
+    secCont = lerpHex("#ffffff", spec.secondary, 0.14);
+    success = "#16a34a"; warn = "#d97706"; danger = "#dc2626";
   }else{
     bg = "#000000";
     panel = lerpHex("#000000", spec.tonalPanel, 0.72);
@@ -1050,6 +1309,16 @@ function applyMaterialTheme(paletteKey, surfaceKey){
     muted = spec.textSecondary; primary = spec.primary;
     success = "#7ad6a2"; warn = "#f0c674"; danger = "#f28b96";
   }
+  if(prefs?.ambientMesh && ambientBg === "none" && sKey !== "light"){
+    ambientBg = `radial-gradient(circle at 12% 14%, color-mix(in srgb, ${primary} 15%, transparent), transparent 46%), radial-gradient(circle at 88% 88%, color-mix(in srgb, ${spec.secondary} 12%, transparent), transparent 48%)`;
+  }
+  const fontMap = {
+    system: '"Segoe UI Variable","Segoe UI",Inter,-apple-system,sans-serif',
+    sans: 'Inter,"Segoe UI",Roboto,Helvetica,Arial,sans-serif',
+    rounded: '"SF Pro Rounded","Nunito","Segoe UI Variable",Quicksand,sans-serif',
+    mono: '"Cascadia Code","JetBrains Mono",Consolas,monospace',
+  };
+  const glowNorm = Math.max(0, Math.min(1, Number(prefs?.glowIntensity ?? (sKey === "neon" ? 80 : 25)) / 100));
   const rs = document.documentElement.style;
   rs.setProperty("--bg", bg);
   rs.setProperty("--panel", panel);
@@ -1057,26 +1326,51 @@ function applyMaterialTheme(paletteKey, surfaceKey){
   rs.setProperty("--elev", elev);
   rs.setProperty("--high", high);
   rs.setProperty("--border", border);
-  rs.setProperty("--text", spec.textPrimary);
+  rs.setProperty("--text", textMain);
   rs.setProperty("--muted", muted);
   rs.setProperty("--primary", primary);
-  rs.setProperty("--on-primary", spec.onPrimary);
-  rs.setProperty("--primary-container", spec.primaryContainer);
-  rs.setProperty("--on-primary-container", spec.onPrimaryContainer);
+  rs.setProperty("--on-primary", onPrimary);
+  rs.setProperty("--primary-container", primCont);
+  rs.setProperty("--on-primary-container", onPrimCont);
   rs.setProperty("--secondary", spec.secondary);
-  rs.setProperty("--secondary-container", spec.secondaryContainer);
+  rs.setProperty("--secondary-container", secCont);
   rs.setProperty("--tertiary", spec.tertiary);
   rs.setProperty("--success", success);
   rs.setProperty("--warn", warn);
   rs.setProperty("--danger", danger);
+  rs.setProperty("--ui-radius", Math.max(4, Math.min(22, Number(prefs?.uiRadius ?? 15))) + "px");
+  rs.setProperty("--glow-strength", String(glowNorm));
+  rs.setProperty("--ui-font", fontMap[prefs?.uiFont] || fontMap.system);
+  rs.setProperty("--ambient-bg", ambientBg);
   document.body.classList.toggle("surf-neon", sKey === "neon");
-  document.body.classList.toggle("soft", sKey === "tonal");
+  document.body.classList.toggle("surf-glass", sKey === "glass");
+  document.body.classList.toggle("surf-midnight", sKey === "midnight");
+  document.body.classList.toggle("surf-light", sKey === "light");
+  document.body.classList.toggle("soft", sKey === "tonal" || sKey === "light");
+  document.body.classList.toggle("has-glow", glowNorm > 0.02);
 }
 
 const DEFAULT_PREFS = {
   pureBlack: true,
   surfaceStyle: "hybrid",
   palette: "cobalt",
+  useCustomColors: false,
+  customAccent: "#60a5fa",
+  customSecondary: "#c084fc",
+  customBg: "#091324",
+  hueShift: 0,
+  satBoost: 100,
+  shadeShift: 0,
+  uiRadius: 15,
+  glowIntensity: 25,
+  uiFont: "system",
+  ambientMesh: false,
+  ambientEffect: "none",
+  ambientDensity: 70,
+  ambientSpeed: 100,
+  ambientOpacity: 65,
+  ambientTint: false,
+  ambientPauseOnVideo: true,
   viewMode: localStorage.getItem("dv_view") || "gallery",
   sort: localStorage.getItem("dv_sort") || "size:desc",
   gridCols: 0, // 0 = auto responsive
@@ -1282,9 +1576,208 @@ function initDesktopChrome(){
 window.addEventListener("pywebviewready", initDesktopChrome);
 function winAction(fn){ if(window.pywebview?.api?.[fn]) window.pywebview.api[fn](); }
 
+/* AyuGram-Style Ambient Weather & Particle Engine */
+const AmbientEngine = (() => {
+  let rafId = 0;
+  let lastTs = 0;
+  let particles = [];
+  let activeEffect = "none";
+  let resizeBound = false;
+  let shootingStar = null;
+  let matrixCols = [];
+
+  function getCanvas(){ return document.getElementById("ambientCanvas"); }
+  function resize(){
+    const c = getCanvas(); if(!c) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    c.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+    c.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+    const ctx = c.getContext("2d");
+    if(ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function makeParticle(effect, w, h, randomY){
+    const y = randomY ? Math.random() * h : (effect === "embers" ? h + 12 : -14);
+    if(effect === "snow"){
+      return { x: Math.random() * w, y, r: 1.2 + Math.random() * 2.8, vy: 22 + Math.random() * 38, vx: -8 + Math.random() * 16, phase: Math.random() * 6.28, amp: 10 + Math.random() * 18, a: 0.35 + Math.random() * 0.55 };
+    }
+    if(effect === "rain"){
+      return { x: Math.random() * (w + 120) - 60, y, len: 12 + Math.random() * 18, vy: 420 + Math.random() * 260, vx: -55 - Math.random() * 35, lw: 0.8 + Math.random() * 0.9, a: 0.22 + Math.random() * 0.42 };
+    }
+    if(effect === "sakura"){
+      return { x: Math.random() * w, y, r: 3.5 + Math.random() * 4.5, vy: 28 + Math.random() * 32, vx: 14 + Math.random() * 26, rot: Math.random() * 6.28, vrot: (Math.random() - 0.5) * 2.2, phase: Math.random() * 6.28, a: 0.45 + Math.random() * 0.4 };
+    }
+    if(effect === "embers"){
+      return { x: Math.random() * w, y, r: 1.1 + Math.random() * 2.4, vy: -(32 + Math.random() * 52), vx: (Math.random() - 0.5) * 24, phase: Math.random() * 6.28, life: 0.4 + Math.random() * 0.6 };
+    }
+    if(effect === "fireflies"){
+      return { x: Math.random() * w, y: Math.random() * h, r: 1.8 + Math.random() * 2.8, vx: (Math.random() - 0.5) * 22, vy: (Math.random() - 0.5) * 18, phase: Math.random() * 6.28, pulse: 1.1 + Math.random() * 1.6 };
+    }
+    if(effect === "stars"){
+      return { x: Math.random() * w, y: Math.random() * h, r: 0.6 + Math.random() * 1.6, phase: Math.random() * 6.28, pulse: 0.8 + Math.random() * 2.2, a: 0.25 + Math.random() * 0.75 };
+    }
+    return { x: Math.random() * w, y };
+  }
+  function targetCount(effect){
+    const d = Math.max(15, Math.min(180, Number(prefs?.ambientDensity ?? 70))) / 100;
+    const base = effect === "rain" ? 115 : effect === "stars" ? 130 : effect === "sakura" ? 42 : effect === "fireflies" ? 36 : 80;
+    return Math.max(10, Math.round(base * d));
+  }
+  function seed(effect){
+    const w = window.innerWidth || 1280, h = window.innerHeight || 720;
+    const cnt = targetCount(effect);
+    particles = [];
+    for(let i = 0; i < cnt; i++) particles.push(makeParticle(effect, w, h, true));
+    if(effect === "matrix"){
+      const cols = Math.max(16, Math.floor(w / 22));
+      matrixCols = Array.from({ length: cols }, () => Math.random() * h);
+    }
+    shootingStar = null;
+  }
+  function accentRgb(){
+    const raw = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#60a5fa";
+    const [r, g, b] = hexToRgb(raw.startsWith("#") ? raw : "#60a5fa");
+    return `${r},${g},${b}`;
+  }
+  function step(ts){
+    rafId = requestAnimationFrame(step);
+    if(document.hidden) { lastTs = ts; return; }
+    if(prefs?.ambientPauseOnVideo && document.getElementById("videoOverlay")?.classList.contains("open")){ lastTs = ts; return; }
+    const c = getCanvas(); if(!c) return;
+    const ctx = c.getContext("2d"); if(!ctx) return;
+    const dt = Math.min(0.05, Math.max(0.001, (ts - (lastTs || ts)) / 1000));
+    lastTs = ts;
+    const w = window.innerWidth || 1280, h = window.innerHeight || 720;
+    const spd = Math.max(0.25, Math.min(2.5, Number(prefs?.ambientSpeed ?? 100) / 100));
+    const op = Math.max(0.08, Math.min(1, Number(prefs?.ambientOpacity ?? 65) / 100));
+    const tint = !!prefs?.ambientTint;
+    const acc = accentRgb();
+    const lightMode = document.body.classList.contains("surf-light");
+
+    const want = targetCount(activeEffect);
+    while(particles.length < want) particles.push(makeParticle(activeEffect, w, h, true));
+    if(particles.length > want) particles.length = want;
+
+    ctx.clearRect(0, 0, w, h);
+    const tSec = ts / 1000;
+
+    if(activeEffect === "snow"){
+      const rgb = tint ? acc : (lightMode ? "71,85,105" : "240,246,255");
+      for(const p of particles){
+        p.y += p.vy * spd * dt;
+        p.x += (p.vx + Math.sin(tSec * 1.1 + p.phase) * p.amp) * spd * dt;
+        if(p.y > h + 10){ p.y = -10; p.x = Math.random() * w; }
+        if(p.x > w + 15) p.x = -15; else if(p.x < -15) p.x = w + 15;
+        ctx.fillStyle = `rgba(${rgb},${(p.a * op).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.283); ctx.fill();
+      }
+    }else if(activeEffect === "rain"){
+      const rgb = tint ? acc : (lightMode ? "59,130,246" : "170,210,255");
+      ctx.lineCap = "round";
+      for(const p of particles){
+        p.y += p.vy * spd * dt;
+        p.x += p.vx * spd * dt;
+        if(p.y > h + 24){ p.y = -24; p.x = Math.random() * (w + 120) - 40; }
+        ctx.strokeStyle = `rgba(${rgb},${(p.a * op).toFixed(3)})`;
+        ctx.lineWidth = p.lw;
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.032, p.y - p.len); ctx.stroke();
+      }
+    }else if(activeEffect === "sakura"){
+      const rgb = tint ? acc : "249,168,212";
+      for(const p of particles){
+        p.y += p.vy * spd * dt;
+        p.x += (p.vx + Math.sin(tSec * 1.3 + p.phase) * 20) * spd * dt;
+        p.rot += p.vrot * spd * dt;
+        if(p.y > h + 16){ p.y = -14; p.x = Math.random() * w; }
+        if(p.x > w + 20) p.x = -20;
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+        ctx.fillStyle = `rgba(${rgb},${(p.a * op).toFixed(3)})`;
+        ctx.beginPath(); ctx.ellipse(0, 0, p.r, p.r * 0.56, 0, 0, 6.283); ctx.fill();
+        ctx.restore();
+      }
+    }else if(activeEffect === "embers"){
+      for(const p of particles){
+        p.y += p.vy * spd * dt;
+        p.x += (p.vx + Math.sin(tSec * 2.2 + p.phase) * 16) * spd * dt;
+        if(p.y < -16){ p.y = h + 12; p.x = Math.random() * w; }
+        const fade = Math.max(0.1, Math.min(1, p.y / (h * 0.85)));
+        const rgb = tint ? acc : (p.r > 2.2 ? "251,146,60" : "250,204,21");
+        ctx.fillStyle = `rgba(${rgb},${(fade * 0.85 * op).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.283); ctx.fill();
+      }
+    }else if(activeEffect === "fireflies"){
+      const rgb = tint ? acc : "190,242,100";
+      for(const p of particles){
+        p.x += (p.vx + Math.sin(tSec * 0.7 + p.phase) * 10) * spd * dt;
+        p.y += (p.vy + Math.cos(tSec * 0.6 + p.phase) * 10) * spd * dt;
+        if(p.x < -20) p.x = w + 20; if(p.x > w + 20) p.x = -20;
+        if(p.y < -20) p.y = h + 20; if(p.y > h + 20) p.y = -20;
+        const glow = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(tSec * p.pulse + p.phase));
+        const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 4.2);
+        grad.addColorStop(0, `rgba(${rgb},${(glow * op).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 4.2, 0, 6.283); ctx.fill();
+      }
+    }else if(activeEffect === "stars"){
+      const rgb = tint ? acc : (lightMode ? "71,85,105" : "235,244,255");
+      for(const p of particles){
+        const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(tSec * p.pulse + p.phase));
+        ctx.fillStyle = `rgba(${rgb},${(p.a * tw * op).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.283); ctx.fill();
+      }
+      if(!shootingStar && Math.random() < 0.006 * spd){
+        shootingStar = { x: Math.random() * w * 0.8, y: Math.random() * h * 0.4, vx: 620, vy: 280, life: 1 };
+      }
+      if(shootingStar){
+        shootingStar.x += shootingStar.vx * spd * dt;
+        shootingStar.y += shootingStar.vy * spd * dt;
+        shootingStar.life -= dt * 1.8;
+        if(shootingStar.life <= 0) shootingStar = null;
+        else {
+          ctx.strokeStyle = `rgba(${rgb},${(shootingStar.life * op).toFixed(3)})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.moveTo(shootingStar.x, shootingStar.y); ctx.lineTo(shootingStar.x - 42, shootingStar.y - 19); ctx.stroke();
+        }
+      }
+    }else if(activeEffect === "matrix"){
+      const chars = "01DECKVAULTアイウエオカキクケコ";
+      const rgb = acc;
+      ctx.font = "13px Consolas, monospace";
+      for(let i = 0; i < matrixCols.length; i++){
+        const x = i * 22 + 6;
+        const y = matrixCols[i];
+        const ch = chars[Math.floor((y + i * 7) / 14) % chars.length];
+        ctx.fillStyle = `rgba(${rgb},${(0.7 * op).toFixed(3)})`;
+        ctx.fillText(ch, x, y);
+        ctx.fillStyle = `rgba(${rgb},${(0.28 * op).toFixed(3)})`;
+        ctx.fillText(chars[(i + 3) % chars.length], x, y - 16);
+        matrixCols[i] += (95 + (i % 5) * 24) * spd * dt;
+        if(matrixCols[i] > h + 24) matrixCols[i] = -Math.random() * 140;
+      }
+    }
+  }
+  function sync(){
+    const eff = prefs?.ambientEffect || "none";
+    document.body.classList.toggle("ambient-on", eff !== "none");
+    if(eff === "none"){
+      activeEffect = "none";
+      if(rafId){ cancelAnimationFrame(rafId); rafId = 0; }
+      const c = getCanvas();
+      if(c){ const ctx = c.getContext("2d"); if(ctx) ctx.clearRect(0, 0, c.width, c.height); }
+      return;
+    }
+    if(!resizeBound){ resizeBound = true; window.addEventListener("resize", resize); }
+    resize();
+    if(eff !== activeEffect){ activeEffect = eff; seed(eff); }
+    if(!rafId){ lastTs = performance.now(); rafId = requestAnimationFrame(step); }
+  }
+  return { sync };
+})();
+
 /* Apply Theme, Grid Size & Panel Adjustments */
 function applyVisualPrefs(){
   applyMaterialTheme(prefs.palette, prefs.surfaceStyle);
+  AmbientEngine.sync();
   document.getElementById("sideRail").classList.toggle("hidden", !prefs.showRail);
   const insp = document.getElementById("inspPane");
   insp.classList.toggle("hidden", !prefs.showInspector);
@@ -4426,15 +4919,57 @@ window.addEventListener("dragover",e=>{if(e.dataTransfer?.types?.includes("Files
 window.addEventListener("dragleave",e=>{if(!e.relatedTarget)document.getElementById("dropMask").classList.remove("open")});
 window.addEventListener("drop",e=>{if(e.dataTransfer?.files?.length){e.preventDefault();document.getElementById("dropMask").classList.remove("open");uploadLocalFiles(e.dataTransfer.files)}});
 
-/* Comprehensive Settings Modal (Matching All Android Material Themes, Surface Styles & Controls) */
+function liveThemePref(key, val, lblId, suffix=""){
+  prefs[key] = val;
+  if(lblId){ const el = document.getElementById(lblId); if(el) el.textContent = String(val) + suffix; }
+  applyVisualPrefs();
+}
+function randomizeThemeColors(){
+  const rh = () => Math.floor(Math.random() * 360);
+  const h1 = rh(), h2 = (h1 + 35 + Math.floor(Math.random() * 110)) % 360;
+  const toHex = (h, s, l) => { const [r, g, b] = hslToRgb(h, s, l); return rgbToHex(r, g, b); };
+  prefs.useCustomColors = true;
+  prefs.customAccent = toHex(h1, 78 + Math.random() * 18, 62 + Math.random() * 10);
+  prefs.customSecondary = toHex(h2, 75 + Math.random() * 20, 62 + Math.random() * 10);
+  prefs.customBg = toHex(h1, 35, 6);
+  prefs.hueShift = 0; prefs.satBoost = 100; prefs.shadeShift = 0;
+  savePrefs(); applyVisualPrefs(); openSettingsModal();
+}
+function resetColorTweaks(){
+  prefs.hueShift = 0; prefs.satBoost = 100; prefs.shadeShift = 0;
+  prefs.glowIntensity = prefs.surfaceStyle === "neon" ? 80 : 25;
+  prefs.uiRadius = 15;
+  savePrefs(); applyVisualPrefs(); openSettingsModal();
+}
+function copyThemePreset(){
+  const keys = ["palette","surfaceStyle","useCustomColors","customAccent","customSecondary","customBg","hueShift","satBoost","shadeShift","uiRadius","glowIntensity","uiFont","ambientMesh","ambientEffect","ambientDensity","ambientSpeed","ambientOpacity","ambientTint","ambientPauseOnVideo"];
+  const obj = {};
+  keys.forEach(k => obj[k] = prefs[k]);
+  const code = JSON.stringify(obj);
+  if(navigator.clipboard?.writeText) navigator.clipboard.writeText(code).then(()=>showToast("Theme preset copied to clipboard")).catch(()=>showThemedPrompt("Copy Theme Preset Code", code, code, ()=>{}));
+  else showThemedPrompt("Copy Theme Preset Code", code, code, ()=>{});
+}
+function pasteThemePreset(){
+  showThemedPrompt("Paste Theme Preset Code", "Paste a DeckVault theme JSON code below:", "", (raw)=>{
+    if(!raw) return;
+    try{
+      const obj = JSON.parse(raw);
+      Object.assign(prefs, obj);
+      prefs.pureBlack = (prefs.surfaceStyle !== "tonal" && prefs.surfaceStyle !== "light");
+      savePrefs(); applyVisualPrefs(); openSettingsModal(); showToast("Theme preset applied!");
+    }catch{ showToast("Invalid theme code"); }
+  });
+}
+
+/* Comprehensive Settings Modal (Full Color Studio, Surface Styles, Ambient Weather & Controls) */
 function openSettingsModal(){
   const ip=state.localIps[0]||"127.0.0.1";
   const body=document.getElementById("settingsBody");
   const curPal = normalizePaletteKey(prefs.palette);
   const curSurf = SURFACE_STYLES[prefs.surfaceStyle] ? prefs.surfaceStyle : "hybrid";
   const swatchesHtml = Object.entries(PALETTE_SPECS).map(([key, sp])=>{
-    const active = curPal === key;
-    return `<button class="swatch-card ${active?"active":""}" onclick="setPref('palette','${key}');openSettingsModal()">
+    const active = !prefs.useCustomColors && curPal === key;
+    return `<button class="swatch-card ${active?"active":""}" onclick="prefs.useCustomColors=false;setPref('palette','${key}');openSettingsModal()">
       <div class="swatch-dots">
         <span class="swatch-dot" style="background:${sp.primary}"></span>
         <span class="swatch-dot" style="background:${sp.secondary}"></span>
@@ -4445,16 +4980,69 @@ function openSettingsModal(){
   }).join("");
   const surfChipsHtml = Object.entries(SURFACE_STYLES).map(([key, st])=>{
     const active = curSurf === key;
-    return `<button class="chip ${active?"active":""}" onclick="prefs.surfaceStyle='${key}';prefs.pureBlack=( '${key}' !== 'tonal' );savePrefs();applyVisualPrefs();openSettingsModal()">${st.label}</button>`;
+    return `<button class="chip ${active?"active":""}" onclick="prefs.surfaceStyle='${key}';prefs.pureBlack=( '${key}' !== 'tonal' && '${key}' !== 'light' );savePrefs();applyVisualPrefs();openSettingsModal()">${st.label}</button>`;
   }).join("");
+  const effChipsHtml = [
+    ["none","Off"],["snow","Snow"],["rain","Rain"],["sakura","Sakura"],
+    ["embers","Embers"],["fireflies","Fireflies"],["stars","Stars"],["matrix","Matrix"]
+  ].map(([k,lbl])=>`<button class="chip ${(prefs.ambientEffect||"none")===k?"active":""}" onclick="prefs.ambientEffect='${k}';savePrefs();applyVisualPrefs();openSettingsModal()">${lbl}</button>`).join("");
+  const fontChipsHtml = [
+    ["system","System"],["sans","Clean Sans"],["rounded","Rounded"],["mono","Mono"]
+  ].map(([k,lbl])=>`<button class="chip ${(prefs.uiFont||"system")===k?"active":""}" onclick="prefs.uiFont='${k}';savePrefs();applyVisualPrefs();openSettingsModal()">${lbl}</button>`).join("");
   body.innerHTML=`
     <div class="section-card">
-      <strong style="font-size:13px">Appearance &amp; Material 3 Theme</strong>
-      <div style="font-size:11px;color:var(--muted)">Color Palette (Full Android Material Theme Library)</div>
-      <div class="theme-swatch-row">${swatchesHtml}</div>
-      <div style="font-size:11px;color:var(--muted);margin-top:4px">Dark Surface Style</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <strong style="font-size:13px">Appearance &amp; Color Studio</strong>
+        <div style="display:flex;gap:6px">
+          <button class="mini-btn" onclick="copyThemePreset()">Copy Theme</button>
+          <button class="mini-btn" onclick="pasteThemePreset()">Paste Theme</button>
+        </div>
+      </div>
+      <div style="font-size:11px;color:var(--muted)">Color Palette (${Object.keys(PALETTE_SPECS).length} Curated Themes)</div>
+      <div class="theme-grid">${swatchesHtml}</div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;flex-wrap:wrap">
+        <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer"><input type="checkbox" ${prefs.useCustomColors?"checked":""} onchange="prefs.useCustomColors=this.checked;savePrefs();applyVisualPrefs();openSettingsModal()"/><span><b>Custom Any-Color Picker</b></span></label>
+        <div style="display:flex;gap:6px">
+          <button class="mini-btn" onclick="randomizeThemeColors()">Randomize</button>
+          <button class="mini-btn" onclick="resetColorTweaks()">Reset Tweaks</button>
+        </div>
+      </div>
+      <div class="color-pick-row">
+        <label class="color-pill"><input class="color-well" type="color" value="${prefs.customAccent||"#60a5fa"}" oninput="prefs.useCustomColors=true;liveThemePref('customAccent',this.value,'lblAcc')" onchange="savePrefs()"/><div><div style="font-weight:700">Accent</div><div id="lblAcc" style="font-size:10px;color:var(--muted)">${prefs.customAccent||"#60a5fa"}</div></div></label>
+        <label class="color-pill"><input class="color-well" type="color" value="${prefs.customSecondary||"#c084fc"}" oninput="prefs.useCustomColors=true;liveThemePref('customSecondary',this.value,'lblSec')" onchange="savePrefs()"/><div><div style="font-weight:700">Secondary</div><div id="lblSec" style="font-size:10px;color:var(--muted)">${prefs.customSecondary||"#c084fc"}</div></div></label>
+        <label class="color-pill"><input class="color-well" type="color" value="${prefs.customBg||"#091324"}" oninput="prefs.useCustomColors=true;liveThemePref('customBg',this.value,'lblBg')" onchange="savePrefs()"/><div><div style="font-weight:700">Base Tint</div><div id="lblBg" style="font-size:10px;color:var(--muted)">${prefs.customBg||"#091324"}</div></div></label>
+      </div>
+
+      <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Hue Shift (All Shades)</span><b id="lblHue">${prefs.hueShift||0}&deg;</b></div><input type="range" min="-180" max="180" step="2" value="${prefs.hueShift||0}" oninput="liveThemePref('hueShift',Number(this.value),'lblHue','°')" onchange="savePrefs()" style="width:100%"/></div>
+      <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Color Vibrancy / Saturation</span><b id="lblSat">${prefs.satBoost??100}%</b></div><input type="range" min="50" max="150" step="2" value="${prefs.satBoost??100}" oninput="liveThemePref('satBoost',Number(this.value),'lblSat','%')" onchange="savePrefs()" style="width:100%"/></div>
+      <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Surface Shade / Depth</span><b id="lblShade">${prefs.shadeShift||0}</b></div><input type="range" min="-20" max="25" step="1" value="${prefs.shadeShift||0}" oninput="liveThemePref('shadeShift',Number(this.value),'lblShade','')" onchange="savePrefs()" style="width:100%"/></div>
+
+      <div style="font-size:11px;color:var(--muted);margin-top:4px">Surface Style</div>
       <div class="chip-row">${surfChipsHtml}</div>
       <div style="font-size:11px;color:var(--muted)">${SURFACE_STYLES[curSurf].subtitle}</div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px">
+        <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Corner Roundness</span><b id="lblRad">${prefs.uiRadius??15}px</b></div><input type="range" min="4" max="22" step="1" value="${prefs.uiRadius??15}" oninput="liveThemePref('uiRadius',Number(this.value),'lblRad','px')" onchange="savePrefs()" style="width:100%"/></div>
+        <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Accent Glow</span><b id="lblGlow">${prefs.glowIntensity??25}%</b></div><input type="range" min="0" max="100" step="5" value="${prefs.glowIntensity??25}" oninput="liveThemePref('glowIntensity',Number(this.value),'lblGlow','%')" onchange="savePrefs()" style="width:100%"/></div>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:12px;flex-wrap:wrap">
+        <span>Font Style</span>
+        <div class="chip-row">${fontChipsHtml}</div>
+      </div>
+      <label style="display:flex;justify-content:space-between;font-size:12px"><span>Ambient Aurora Backdrop Mesh</span><input type="checkbox" ${prefs.ambientMesh?"checked":""} onchange="setPref('ambientMesh',this.checked)"/></label>
+    </div>
+
+    <div class="section-card">
+      <strong style="font-size:13px">Ambient Weather &amp; Particles (AyuGram-Style)</strong>
+      <div class="chip-row">${effChipsHtml}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">
+        <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Density</span><b id="lblAmbD">${prefs.ambientDensity??70}%</b></div><input type="range" min="20" max="160" step="5" value="${prefs.ambientDensity??70}" oninput="liveThemePref('ambientDensity',Number(this.value),'lblAmbD','%')" onchange="savePrefs()" style="width:100%"/></div>
+        <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Speed</span><b id="lblAmbS">${prefs.ambientSpeed??100}%</b></div><input type="range" min="30" max="220" step="5" value="${prefs.ambientSpeed??100}" oninput="liveThemePref('ambientSpeed',Number(this.value),'lblAmbS','%')" onchange="savePrefs()" style="width:100%"/></div>
+        <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Opacity</span><b id="lblAmbO">${prefs.ambientOpacity??65}%</b></div><input type="range" min="15" max="100" step="5" value="${prefs.ambientOpacity??65}" oninput="liveThemePref('ambientOpacity',Number(this.value),'lblAmbO','%')" onchange="savePrefs()" style="width:100%"/></div>
+      </div>
+      <label style="display:flex;justify-content:space-between;font-size:12px"><span>Tint Particles with Theme Accent</span><input type="checkbox" ${prefs.ambientTint?"checked":""} onchange="setPref('ambientTint',this.checked)"/></label>
+      <label style="display:flex;justify-content:space-between;font-size:12px"><span>Pause Particles During Video Playback</span><input type="checkbox" ${prefs.ambientPauseOnVideo!==false?"checked":""} onchange="setPref('ambientPauseOnVideo',this.checked)"/></label>
     </div>
     <div class="section-card">
       <strong style="font-size:13px">Panels &amp; Folder Tree</strong>
