@@ -1213,9 +1213,9 @@ class MediaService:
                             t_s = max(0.0, min(dur_s - 0.1, dur_s * frac))
                             cmd = [
                                 self.ffmpeg, "-threads", "1", "-err_detect", "ignore_err",
-                                "-ss", f"{t_s:.3f}", "-i", path,
+                                "-ss", f"{t_s:.3f}", "-i", path, "-map", "0:v:0",
                                 "-an", "-sn", "-dn", "-frames:v", "1",
-                                "-vf", f"scale={cell_w}:{cell_h}:force_original_aspect_ratio=decrease,pad={cell_w}:{cell_h}:(ow-iw)/2:(oh-ih)/2:black",
+                                "-vf", f"scale={cell_w}:{cell_h}:force_original_aspect_ratio=decrease,setsar=1",
                                 "-q:v", "6", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
                             ]
                             try:
@@ -1233,8 +1233,12 @@ class MediaService:
                                     continue
                                 try:
                                     tile = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+                                    if tile.width > cell_w or tile.height > cell_h:
+                                        tile.thumbnail((cell_w, cell_h))
                                     r, c = i // cols, i % cols
-                                    sheet.paste(tile, (c * cell_w, r * cell_h))
+                                    ox = (cell_w - tile.width) // 2
+                                    oy = (cell_h - tile.height) // 2
+                                    sheet.paste(tile, (c * cell_w + ox, r * cell_h + oy))
                                     tile.close()
                                     got_any = True
                                 except Exception:
@@ -1282,7 +1286,7 @@ class MediaService:
         seek_s = bucket_ms / 1000.0
         cmd = [
             self.ffmpeg, "-y", "-threads", "1", "-err_detect", "ignore_err",
-            "-ss", f"{seek_s:.3f}", "-i", path,
+            "-ss", f"{seek_s:.3f}", "-i", path, "-map", "0:v:0",
             "-an", "-sn", "-dn", "-frames:v", "1",
             "-vf", f"scale='min({width},iw)':-2",
             "-q:v", "4", str(tmp_out),
