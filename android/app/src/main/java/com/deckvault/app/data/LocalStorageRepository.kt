@@ -758,9 +758,10 @@ class LocalStorageRepository(private val context: Context) {
         rootPath: String?,
         filter: MediaFilter = MediaFilter.ALL,
         limit: Int = 100,
+        allowEmpty: Boolean = false,
     ): SearchResponse = withContext(Dispatchers.IO) {
         val q = query.trim().lowercase(Locale.US)
-        if (q.isBlank()) return@withContext SearchResponse()
+        if (q.isBlank() && !allowEmpty) return@withContext SearchResponse()
         if (!hasAllFilesAccess()) {
             val allVideos = queryMediaStoreCollection(MEDIASTORE_VIDEOS, SortBy.DATE, true, filter).files
             val allPhotos = queryMediaStoreCollection(MEDIASTORE_IMAGES, SortBy.DATE, true, filter).files

@@ -871,7 +871,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(recursiveSearch = !it.recursiveSearch) }
         val host = activeHost()
         val path = _ui.value.currentPath
-        if (path.isNotBlank() && _ui.value.searchQuery.isNotBlank()) {
+        if (path.isNotBlank()) {
             viewModelScope.launch { loadFolder(host, path, preferences.value) }
         }
     }
@@ -880,7 +880,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val myGen = ++browseGeneration
         val treeSort = _ui.value.treeSortMode
         val query = _ui.value.searchQuery.trim()
-        val recursive = _ui.value.recursiveSearch && query.isNotBlank()
+        val recursive = _ui.value.recursiveSearch
         val fKey = folderCacheKey(host.hostId, path, prefs, if (recursive) "" else query)
         val tKey = treeCacheKey(host.hostId, path, treeSort)
         var cachedList = if (!recursive) folderCache.get(fKey) else null
@@ -938,18 +938,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val listDef = async { resolveListFolder(host, path, prefs, if (recursive) "" else query) }
                     val recDef = if (recursive) {
                         async {
-                            val searched = if (host.isLocalDevice) {
-                                localRepo.searchFiles(query, path, prefs.mediaFilter, 100).files
+                            if (!host.isLocalDevice && query.isBlank()) {
+                                val order = if (prefs.sortDescending) "desc" else "asc"
+                                api.listFolder(host, path, prefs.sortBy.apiKey, order, prefs.mediaFilter.apiKey, "", recursive = true).files
                             } else {
-                                api.search(host, path, query).files
+                                val searched = if (host.isLocalDevice) {
+                                    localRepo.searchFiles(query, path, prefs.mediaFilter, 500, allowEmpty = true).files
+                                } else {
+                                    api.search(host, path, query).files
+                                }
+                                val comparator = when (prefs.sortBy.apiKey) {
+                                    "size" -> compareBy<FileItem> { it.sizeBytes }
+                                    "date" -> compareBy<FileItem> { it.modifiedMs }
+                                    "type" -> compareBy<FileItem> { it.extension.lowercase() }.thenBy { it.name.lowercase() }
+                                    else -> compareBy<FileItem> { it.name.lowercase() }
+                                }
+                                if (prefs.sortDescending) searched.sortedWith(comparator.reversed()) else searched.sortedWith(comparator)
                             }
-                            val comparator = when (prefs.sortBy.apiKey) {
-                                "size" -> compareBy<FileItem> { it.sizeBytes }
-                                "date" -> compareBy<FileItem> { it.modifiedMs }
-                                "type" -> compareBy<FileItem> { it.extension.lowercase() }.thenBy { it.name.lowercase() }
-                                else -> compareBy<FileItem> { it.name.lowercase() }
-                            }
-                            if (prefs.sortDescending) searched.sortedWith(comparator.reversed()) else searched.sortedWith(comparator)
                         }
                     } else null
 

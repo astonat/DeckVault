@@ -576,9 +576,11 @@ final class DeckVaultClientStore: ObservableObject {
             return
         }
 
-        if recursiveSearch && !trimmedQ.isEmpty {
-            await performRecursiveSearch(host: host, path: path, query: trimmedQ, gen: myGen)
-            return
+        if recursiveSearch {
+            if !trimmedQ.isEmpty {
+                await performRecursiveSearch(host: host, path: path, query: trimmedQ, gen: myGen)
+                return
+            }
         }
 
         var qItems = [
@@ -587,6 +589,9 @@ final class DeckVaultClientStore: ObservableObject {
             URLQueryItem(name: "order", value: order),
             URLQueryItem(name: "filter", value: filter)
         ]
+        if recursiveSearch {
+            qItems.append(URLQueryItem(name: "recursive", value: "1"))
+        }
         if !trimmedQ.isEmpty {
             qItems.append(URLQueryItem(name: "q", value: trimmedQ))
         }
@@ -1541,6 +1546,13 @@ final class DeckVaultClientStore: ObservableObject {
         }
     }
 
+    func toggleRecursiveSearch() {
+        recursiveSearch.toggle()
+        if !currentPath.isEmpty {
+            Task { await loadFolder(path: currentPath) }
+        }
+    }
+
     func thumbnailURL(for file: FileItemIOS, width: Int = 360) -> URL? {
         guard let host = activeHost, !host.isLocalDevice else { return nil }
         let route = file.isVideo ? "/api/video/thumbnail" : "/api/image"
@@ -1593,6 +1605,22 @@ final class DeckVaultClientStore: ObservableObject {
         }
         comps.queryItems = [
             URLQueryItem(name: "path", value: file.path),
+            URLQueryItem(name: "token", value: host.token)
+        ]
+        return comps.url
+    }
+
+    func storyboardURL(for file: FileItemIOS, cols: Int = 4, rows: Int = 4) -> URL? {
+        guard let host = activeHost, !host.isLocalDevice, file.isVideo else { return nil }
+        var comps = URLComponents()
+        comps.scheme = "http"
+        comps.host = host.ip
+        comps.port = host.port
+        comps.path = "/api/video/storyboard"
+        comps.queryItems = [
+            URLQueryItem(name: "path", value: file.path),
+            URLQueryItem(name: "cols", value: String(cols)),
+            URLQueryItem(name: "rows", value: String(rows)),
             URLQueryItem(name: "token", value: host.token)
         ]
         return comps.url

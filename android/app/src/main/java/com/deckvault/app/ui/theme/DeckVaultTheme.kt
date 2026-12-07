@@ -10,13 +10,16 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.graphics.ColorUtils
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -317,6 +320,68 @@ private fun presetSpecFor(palette: AccentPalette): PalettePresetSpec = when (pal
         textPrimary = Color(0xFFEDEDEF),
         textSecondary = Color(0xFFA0A1AC),
     )
+    AccentPalette.SYNTHWAVE -> quickSpec(0xFFFF4FD8, 0xFF22D3EE, 0xFFFACC15, 0xFF12081C)
+    AccentPalette.SAKURA -> quickSpec(0xFFF9A8D4, 0xFFFDA4AF, 0xFFF5D0FE, 0xFF180D14)
+    AccentPalette.SOLAR_ORANGE -> quickSpec(0xFFFB923C, 0xFFFACC15, 0xFFF87171, 0xFF190E07)
+    AccentPalette.TOXIC_LIME -> quickSpec(0xFFA3E635, 0xFF34D399, 0xFFBEF264, 0xFF0B1407)
+    AccentPalette.GLACIER -> quickSpec(0xFF38BDF8, 0xFF67E8F9, 0xFFBAE6FD, 0xFF07131A)
+    AccentPalette.ULTRAVIOLET -> quickSpec(0xFF818CF8, 0xFFC084FC, 0xFF60A5FA, 0xFF0C0D1F)
+    AccentPalette.RUBY_FIRE -> quickSpec(0xFFF43F5E, 0xFFFB923C, 0xFFFDA4AF, 0xFF1A080D)
+    AccentPalette.GOLD_LUXE -> quickSpec(0xFFEAB308, 0xFFFDE047, 0xFFF59E0B, 0xFF141108)
+    AccentPalette.AYU_MIRAGE -> quickSpec(0xFFFFCC66, 0xFF73D0FF, 0xFFD4BFFF, 0xFF1F2430, textP = 0xFFCBCCC6, textS = 0xFF8A919E)
+    AccentPalette.AYU_DARK -> quickSpec(0xFFFFB454, 0xFF59C2FF, 0xFFD2A6FF, 0xFF0B0E14, textP = 0xFFBFBDB6, textS = 0xFF7D8594)
+    AccentPalette.CATPPUCCIN -> quickSpec(0xFFCBA6F7, 0xFFF5C2E7, 0xFF89B4FA, 0xFF1E1E2E, textP = 0xFFCDD6F4, textS = 0xFFA6ADC8)
+    AccentPalette.TOKYO_NIGHT -> quickSpec(0xFF7AA2F7, 0xFFBB9AF7, 0xFF7DCFFF, 0xFF16161E, textP = 0xFFC0CAF5, textS = 0xFF8994C2)
+    AccentPalette.NORD -> quickSpec(0xFF88C0D0, 0xFF81A1C1, 0xFFB48EAD, 0xFF242933, textP = 0xFFECEFF4, textS = 0xFFAEB8CC)
+    AccentPalette.DRACULA -> quickSpec(0xFFBD93F9, 0xFFFF79C6, 0xFF8BE9FD, 0xFF1E1F29, textP = 0xFFF8F8F2, textS = 0xFFA4ADC9)
+    AccentPalette.GRUVBOX -> quickSpec(0xFFFABD2F, 0xFFFE8019, 0xFFB8BB26, 0xFF1D2021, textP = 0xFFEBDBB2, textS = 0xFFBDAE93)
+    AccentPalette.MONOCHROME_ICE -> quickSpec(0xFFF4F4F5, 0xFFA1A1AA, 0xFFD4D4D8, 0xFF0A0A0C, textP = 0xFFFAFAFA, textS = 0xFFA1A1AA)
+}
+
+private fun quickSpec(
+    pHex: Long,
+    sHex: Long,
+    tHex: Long,
+    bgHex: Long,
+    textP: Long = 0xFFF1F5F9,
+    textS: Long = 0xFF94A3B8,
+): PalettePresetSpec {
+    val p = Color(pHex)
+    val s = Color(sHex)
+    val t = Color(tHex)
+    val bg = Color(bgHex)
+    return PalettePresetSpec(
+        primary = p,
+        onPrimary = if (ColorUtils.calculateLuminance(p.toArgb()) > 0.45) Color(0xFF0A0E17) else Color(0xFFF8FAFC),
+        primaryContainer = lerp(bg, p, 0.30f),
+        onPrimaryContainer = lerp(p, Color.White, 0.72f),
+        secondary = s,
+        onSecondary = Color(0xFF0A0E17),
+        secondaryContainer = lerp(bg, s, 0.26f),
+        onSecondaryContainer = lerp(s, Color.White, 0.72f),
+        tertiary = t,
+        onTertiary = Color(0xFF0A0E17),
+        tertiaryContainer = lerp(bg, t, 0.24f),
+        onTertiaryContainer = lerp(t, Color.White, 0.72f),
+        tonalBg = bg,
+        tonalPanel = lerp(bg, Color.White, 0.04f),
+        tonalCard = lerp(bg, Color.White, 0.08f),
+        tonalElevated = lerp(bg, Color.White, 0.13f),
+        tonalHighest = lerp(bg, Color.White, 0.18f),
+        tonalBorder = lerp(lerp(bg, Color.White, 0.16f), p, 0.18f),
+        textPrimary = Color(textP),
+        textSecondary = lerp(Color(textS), p, 0.14f),
+    )
+}
+
+private fun shiftColorHsl(color: Color, hueDeltaDeg: Float, satMult: Float, lightDeltaPct: Float): Color {
+    if (hueDeltaDeg == 0f && satMult == 1f && lightDeltaPct == 0f) return color
+    val hsl = FloatArray(3)
+    ColorUtils.colorToHSL(color.toArgb(), hsl)
+    hsl[0] = ((hsl[0] + hueDeltaDeg) % 360f + 360f) % 360f
+    hsl[1] = (hsl[1] * satMult).coerceIn(0f, 1f)
+    hsl[2] = (hsl[2] + lightDeltaPct / 100f).coerceIn(0.02f, 0.98f)
+    return Color(ColorUtils.HSLToColor(hsl))
 }
 
 private fun surfacesForSpec(
@@ -362,17 +427,59 @@ private fun surfacesForSpec(
         warningMuted = Color(0xFFFBBF24),
         dangerMuted = Color(0xFFFB7185),
     )
+    ThemeSurfaceStyle.FROSTED_GLASS -> DeckSurfaceTokens(
+        background = lerp(Color(0xFF04060B), spec.tonalBg, 0.75f),
+        panelSurface = spec.tonalPanel.copy(alpha = 0.84f),
+        cardSurface = spec.tonalCard.copy(alpha = 0.80f),
+        elevatedSurface = spec.tonalElevated.copy(alpha = 0.86f),
+        highestSurface = spec.tonalHighest.copy(alpha = 0.92f),
+        hairlineBorder = lerp(spec.tonalBorder, spec.primary, 0.34f),
+        textPrimary = spec.textPrimary,
+        textSecondary = spec.textSecondary,
+        successMuted = Color(0xFF7AD6A2),
+        warningMuted = Color(0xFFF0C674),
+        dangerMuted = Color(0xFFF28B96),
+    )
+    ThemeSurfaceStyle.MIDNIGHT_AURORA -> DeckSurfaceTokens(
+        background = lerp(Color(0xFF030408), spec.tonalBg, 0.60f),
+        panelSurface = lerp(Color(0xFF060810), spec.tonalPanel, 0.78f),
+        cardSurface = spec.tonalCard,
+        elevatedSurface = spec.tonalElevated,
+        highestSurface = spec.tonalHighest,
+        hairlineBorder = lerp(spec.tonalBorder, spec.primary, 0.30f),
+        textPrimary = spec.textPrimary,
+        textSecondary = spec.textSecondary,
+        successMuted = Color(0xFF7AD6A2),
+        warningMuted = Color(0xFFF0C674),
+        dangerMuted = Color(0xFFF28B96),
+    )
+    ThemeSurfaceStyle.DAYLIGHT_CLEAN -> DeckSurfaceTokens(
+        background = lerp(Color(0xFFF5F7FB), spec.primary, 0.05f),
+        panelSurface = lerp(Color(0xFFFFFFFF), spec.primary, 0.03f),
+        cardSurface = Color(0xFFFFFFFF),
+        elevatedSurface = lerp(Color(0xFFEEF2F7), spec.primary, 0.06f),
+        highestSurface = lerp(Color(0xFFDFE5EF), spec.primary, 0.10f),
+        hairlineBorder = lerp(Color(0xFFD0D7E3), spec.primary, 0.18f),
+        textPrimary = Color(0xFF111827),
+        textSecondary = Color(0xFF4B5563),
+        successMuted = Color(0xFF16A34A),
+        warningMuted = Color(0xFFD97706),
+        dangerMuted = Color(0xFFDC2626),
+    )
 }
 
 private fun buildThemeTokensAndScheme(
     palette: AccentPalette,
     surfaceStyle: ThemeSurfaceStyle,
     dynamicBase: ColorScheme?,
+    hueShift: Float = 0f,
+    satBoost: Float = 100f,
+    shadeShift: Float = 0f,
 ): Pair<DeckSurfaceTokens, ColorScheme> {
     if (palette == AccentPalette.DYNAMIC_YOU) {
         if (dynamicBase != null) {
             val dynamicSurfaces = when (surfaceStyle) {
-                ThemeSurfaceStyle.TONAL_DARK -> DeckSurfaceTokens(
+                ThemeSurfaceStyle.TONAL_DARK, ThemeSurfaceStyle.FROSTED_GLASS, ThemeSurfaceStyle.MIDNIGHT_AURORA -> DeckSurfaceTokens(
                     background = dynamicBase.background,
                     panelSurface = dynamicBase.surfaceContainerLow,
                     cardSurface = dynamicBase.surfaceContainer,
@@ -411,6 +518,19 @@ private fun buildThemeTokensAndScheme(
                     warningMuted = Color(0xFFFBBF24),
                     dangerMuted = dynamicBase.error,
                 )
+                ThemeSurfaceStyle.DAYLIGHT_CLEAN -> DeckSurfaceTokens(
+                    background = lerp(Color(0xFFF5F7FB), dynamicBase.primary, 0.05f),
+                    panelSurface = lerp(Color(0xFFFFFFFF), dynamicBase.primary, 0.03f),
+                    cardSurface = Color(0xFFFFFFFF),
+                    elevatedSurface = lerp(Color(0xFFEEF2F7), dynamicBase.primary, 0.06f),
+                    highestSurface = lerp(Color(0xFFDFE5EF), dynamicBase.primary, 0.10f),
+                    hairlineBorder = lerp(Color(0xFFD0D7E3), dynamicBase.primary, 0.18f),
+                    textPrimary = Color(0xFF111827),
+                    textSecondary = Color(0xFF4B5563),
+                    successMuted = Color(0xFF16A34A),
+                    warningMuted = Color(0xFFD97706),
+                    dangerMuted = Color(0xFFDC2626),
+                )
             }
             val dynamicScheme = dynamicBase.copy(
                 background = dynamicSurfaces.background,
@@ -429,45 +549,92 @@ private fun buildThemeTokensAndScheme(
         return buildThemeTokensAndScheme(AccentPalette.COBALT, surfaceStyle, null)
     }
 
-    val spec = presetSpecFor(palette)
-    val surfaces = surfacesForSpec(spec, surfaceStyle)
-    val scheme = darkColorScheme(
-        primary = if (surfaceStyle == ThemeSurfaceStyle.OLED_NEON && palette != AccentPalette.PLAIN_BLACK) {
-            lerp(spec.primary, Color.White, 0.10f)
-        } else {
-            spec.primary
-        },
-        onPrimary = spec.onPrimary,
-        primaryContainer = spec.primaryContainer,
-        onPrimaryContainer = spec.onPrimaryContainer,
-        secondary = spec.secondary,
-        onSecondary = spec.onSecondary,
-        secondaryContainer = spec.secondaryContainer,
-        onSecondaryContainer = spec.onSecondaryContainer,
-        tertiary = spec.tertiary,
-        onTertiary = spec.onTertiary,
-        tertiaryContainer = spec.tertiaryContainer,
-        onTertiaryContainer = spec.onTertiaryContainer,
-        background = surfaces.background,
-        onBackground = surfaces.textPrimary,
-        surface = surfaces.background,
-        onSurface = surfaces.textPrimary,
-        surfaceVariant = surfaces.elevatedSurface,
-        onSurfaceVariant = surfaces.textSecondary,
-        surfaceDim = surfaces.background,
-        surfaceBright = surfaces.highestSurface,
-        surfaceContainerLowest = surfaces.background,
-        surfaceContainerLow = surfaces.panelSurface,
-        surfaceContainer = surfaces.cardSurface,
-        surfaceContainerHigh = surfaces.elevatedSurface,
-        surfaceContainerHighest = surfaces.highestSurface,
-        outline = lerp(surfaces.hairlineBorder, spec.primary, 0.25f),
-        outlineVariant = surfaces.hairlineBorder,
-        error = surfaces.dangerMuted,
-        onError = Color(0xFF281013),
-        errorContainer = Color(0xFF3E1E22),
-        onErrorContainer = Color(0xFFF3D5D8),
+    val baseSpec = presetSpecFor(palette)
+    val satM = (satBoost / 100f).coerceIn(0.5f, 1.5f)
+    val spec = baseSpec.copy(
+        primary = shiftColorHsl(baseSpec.primary, hueShift, satM, 0f),
+        secondary = shiftColorHsl(baseSpec.secondary, hueShift, satM, 0f),
+        tertiary = shiftColorHsl(baseSpec.tertiary, hueShift, satM, 0f),
+        primaryContainer = shiftColorHsl(baseSpec.primaryContainer, hueShift, satM, shadeShift * 0.45f),
+        secondaryContainer = shiftColorHsl(baseSpec.secondaryContainer, hueShift, satM, shadeShift * 0.45f),
+        tonalBg = shiftColorHsl(baseSpec.tonalBg, hueShift, satM, shadeShift * 0.45f),
+        tonalPanel = shiftColorHsl(baseSpec.tonalPanel, hueShift, satM, shadeShift * 0.45f),
+        tonalCard = shiftColorHsl(baseSpec.tonalCard, hueShift, satM, shadeShift * 0.45f),
+        tonalElevated = shiftColorHsl(baseSpec.tonalElevated, hueShift, satM, shadeShift * 0.45f),
+        tonalHighest = shiftColorHsl(baseSpec.tonalHighest, hueShift, satM, shadeShift * 0.45f),
+        tonalBorder = shiftColorHsl(baseSpec.tonalBorder, hueShift, satM, shadeShift * 0.45f),
     )
+    val surfaces = surfacesForSpec(spec, surfaceStyle)
+    val scheme = if (surfaceStyle == ThemeSurfaceStyle.DAYLIGHT_CLEAN) {
+        val lightPrimary = shiftColorHsl(spec.primary, 0f, 1.05f, -12f)
+        lightColorScheme(
+            primary = lightPrimary,
+            onPrimary = Color.White,
+            primaryContainer = lerp(Color.White, lightPrimary, 0.16f),
+            onPrimaryContainer = Color(0xFF0F172A),
+            secondary = shiftColorHsl(spec.secondary, 0f, 1.05f, -12f),
+            onSecondary = Color.White,
+            secondaryContainer = lerp(Color.White, spec.secondary, 0.14f),
+            onSecondaryContainer = Color(0xFF0F172A),
+            tertiary = spec.tertiary,
+            onTertiary = Color.White,
+            background = surfaces.background,
+            onBackground = surfaces.textPrimary,
+            surface = surfaces.background,
+            onSurface = surfaces.textPrimary,
+            surfaceVariant = surfaces.elevatedSurface,
+            onSurfaceVariant = surfaces.textSecondary,
+            surfaceDim = surfaces.elevatedSurface,
+            surfaceBright = surfaces.cardSurface,
+            surfaceContainerLowest = surfaces.cardSurface,
+            surfaceContainerLow = surfaces.panelSurface,
+            surfaceContainer = surfaces.cardSurface,
+            surfaceContainerHigh = surfaces.elevatedSurface,
+            surfaceContainerHighest = surfaces.highestSurface,
+            outline = surfaces.hairlineBorder,
+            outlineVariant = surfaces.hairlineBorder,
+            error = surfaces.dangerMuted,
+            onError = Color.White,
+        )
+    } else {
+        darkColorScheme(
+            primary = if (surfaceStyle == ThemeSurfaceStyle.OLED_NEON && palette != AccentPalette.PLAIN_BLACK) {
+                lerp(spec.primary, Color.White, 0.10f)
+            } else {
+                spec.primary
+            },
+            onPrimary = spec.onPrimary,
+            primaryContainer = spec.primaryContainer,
+            onPrimaryContainer = spec.onPrimaryContainer,
+            secondary = spec.secondary,
+            onSecondary = spec.onSecondary,
+            secondaryContainer = spec.secondaryContainer,
+            onSecondaryContainer = spec.onSecondaryContainer,
+            tertiary = spec.tertiary,
+            onTertiary = spec.onTertiary,
+            tertiaryContainer = spec.tertiaryContainer,
+            onTertiaryContainer = spec.onTertiaryContainer,
+            background = surfaces.background,
+            onBackground = surfaces.textPrimary,
+            surface = surfaces.background,
+            onSurface = surfaces.textPrimary,
+            surfaceVariant = surfaces.elevatedSurface,
+            onSurfaceVariant = surfaces.textSecondary,
+            surfaceDim = surfaces.background,
+            surfaceBright = surfaces.highestSurface,
+            surfaceContainerLowest = surfaces.background,
+            surfaceContainerLow = surfaces.panelSurface,
+            surfaceContainer = surfaces.cardSurface,
+            surfaceContainerHigh = surfaces.elevatedSurface,
+            surfaceContainerHighest = surfaces.highestSurface,
+            outline = lerp(surfaces.hairlineBorder, spec.primary, 0.25f),
+            outlineVariant = surfaces.hairlineBorder,
+            error = surfaces.dangerMuted,
+            onError = Color(0xFF281013),
+            errorContainer = Color(0xFF3E1E22),
+            onErrorContainer = Color(0xFFF3D5D8),
+        )
+    }
     return surfaces to scheme
 }
 
@@ -500,6 +667,9 @@ fun DeckVaultTheme(
     accentPalette: AccentPalette = AccentPalette.DYNAMIC_YOU,
     pureBlackBackground: Boolean = true,
     surfaceStyle: ThemeSurfaceStyle = if (pureBlackBackground) ThemeSurfaceStyle.HYBRID_OLED else ThemeSurfaceStyle.TONAL_DARK,
+    hueShift: Float = 0f,
+    satBoost: Float = 100f,
+    shadeShift: Float = 0f,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -513,6 +683,9 @@ fun DeckVaultTheme(
         palette = accentPalette,
         surfaceStyle = surfaceStyle,
         dynamicBase = dynamicBase,
+        hueShift = hueShift,
+        satBoost = satBoost,
+        shadeShift = shadeShift,
     )
 
     CompositionLocalProvider(LocalDeckSurfaces provides surfaces) {

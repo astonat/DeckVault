@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.deckvault.app.model.AccentPalette
+import com.deckvault.app.model.AmbientEffect
 import com.deckvault.app.model.CardAspect
 import com.deckvault.app.model.FoldLayoutMode
 import com.deckvault.app.model.SavedHost
@@ -175,6 +176,78 @@ fun SettingsDialog(
                             text = prefs.surfaceStyle.subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = surfaces.textSecondary,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Hue Shift (${prefs.hueShift.roundToInt()}°)", style = MaterialTheme.typography.bodySmall, color = surfaces.textPrimary)
+                            Text(
+                                text = "Reset",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { onUpdatePrefs { it.copy(hueShift = 0f, satBoost = 100f, shadeShift = 0f) } },
+                            )
+                        }
+                        Slider(
+                            value = prefs.hueShift,
+                            onValueChange = { v -> onUpdatePrefs { it.copy(hueShift = v) } },
+                            valueRange = -180f..180f,
+                        )
+                        Text("Color Vibrancy (${prefs.satBoost.roundToInt()}%)", style = MaterialTheme.typography.bodySmall, color = surfaces.textPrimary)
+                        Slider(
+                            value = prefs.satBoost,
+                            onValueChange = { v -> onUpdatePrefs { it.copy(satBoost = v) } },
+                            valueRange = 50f..150f,
+                        )
+                        Text("Surface Shade (${prefs.shadeShift.roundToInt()})", style = MaterialTheme.typography.bodySmall, color = surfaces.textPrimary)
+                        Slider(
+                            value = prefs.shadeShift,
+                            onValueChange = { v -> onUpdatePrefs { it.copy(shadeShift = v) } },
+                            valueRange = -20f..25f,
+                        )
+                    }
+
+                    // 1b. AyuGram-Style Ambient Weather & Particles
+                    SettingsSection(title = "Ambient Weather & Particles") {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        ) {
+                            AmbientEffect.entries.forEach { eff ->
+                                FilterChip(
+                                    selected = prefs.ambientEffect == eff,
+                                    onClick = { onUpdatePrefs { it.copy(ambientEffect = eff) } },
+                                    label = { Text(eff.label, style = MaterialTheme.typography.labelMedium) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = matteChipColors(),
+                                )
+                            }
+                        }
+                        Text("Density (${prefs.ambientDensity.roundToInt()}%)", style = MaterialTheme.typography.bodySmall, color = surfaces.textPrimary)
+                        Slider(
+                            value = prefs.ambientDensity,
+                            onValueChange = { v -> onUpdatePrefs { it.copy(ambientDensity = v) } },
+                            valueRange = 20f..160f,
+                        )
+                        Text("Speed (${prefs.ambientSpeed.roundToInt()}%)", style = MaterialTheme.typography.bodySmall, color = surfaces.textPrimary)
+                        Slider(
+                            value = prefs.ambientSpeed,
+                            onValueChange = { v -> onUpdatePrefs { it.copy(ambientSpeed = v) } },
+                            valueRange = 30f..220f,
+                        )
+                        Text("Opacity (${prefs.ambientOpacity.roundToInt()}%)", style = MaterialTheme.typography.bodySmall, color = surfaces.textPrimary)
+                        Slider(
+                            value = prefs.ambientOpacity,
+                            onValueChange = { v -> onUpdatePrefs { it.copy(ambientOpacity = v) } },
+                            valueRange = 15f..100f,
+                        )
+                        SettingsToggleRow(
+                            title = "Tint Particles with Theme Accent",
+                            checked = prefs.ambientTint,
+                            onCheckedChange = { c -> onUpdatePrefs { it.copy(ambientTint = c) } },
                         )
                     }
 
@@ -567,6 +640,22 @@ private fun PaletteSwatchCard(
         AccentPalette.MATTE_SAGE -> Color(0xFFA8C2B2)
         AccentPalette.MATTE_CLAY -> Color(0xFFD1B3A7)
         AccentPalette.PLAIN_BLACK -> Color(0xFFE2E2E7)
+        AccentPalette.SYNTHWAVE -> Color(0xFFFF4FD8)
+        AccentPalette.SAKURA -> Color(0xFFF9A8D4)
+        AccentPalette.SOLAR_ORANGE -> Color(0xFFFB923C)
+        AccentPalette.TOXIC_LIME -> Color(0xFFA3E635)
+        AccentPalette.GLACIER -> Color(0xFF38BDF8)
+        AccentPalette.ULTRAVIOLET -> Color(0xFF818CF8)
+        AccentPalette.RUBY_FIRE -> Color(0xFFF43F5E)
+        AccentPalette.GOLD_LUXE -> Color(0xFFEAB308)
+        AccentPalette.AYU_MIRAGE -> Color(0xFFFFCC66)
+        AccentPalette.AYU_DARK -> Color(0xFFFFB454)
+        AccentPalette.CATPPUCCIN -> Color(0xFFCBA6F7)
+        AccentPalette.TOKYO_NIGHT -> Color(0xFF7AA2F7)
+        AccentPalette.NORD -> Color(0xFF88C0D0)
+        AccentPalette.DRACULA -> Color(0xFFBD93F9)
+        AccentPalette.GRUVBOX -> Color(0xFFFABD2F)
+        AccentPalette.MONOCHROME_ICE -> Color(0xFFF4F4F5)
     }
     val swatchBg = when (palette) {
         AccentPalette.DYNAMIC_YOU -> Color(0xFF171B2E)
@@ -580,6 +669,22 @@ private fun PaletteSwatchCard(
         AccentPalette.MATTE_SAGE -> Color(0xFF131B16)
         AccentPalette.MATTE_CLAY -> Color(0xFF1B1513)
         AccentPalette.PLAIN_BLACK -> Color(0xFF000000)
+        AccentPalette.SYNTHWAVE -> Color(0xFF1B0D29)
+        AccentPalette.SAKURA -> Color(0xFF22131C)
+        AccentPalette.SOLAR_ORANGE -> Color(0xFF24150B)
+        AccentPalette.TOXIC_LIME -> Color(0xFF111E0B)
+        AccentPalette.GLACIER -> Color(0xFF0C1D27)
+        AccentPalette.ULTRAVIOLET -> Color(0xFF13152E)
+        AccentPalette.RUBY_FIRE -> Color(0xFF260D14)
+        AccentPalette.GOLD_LUXE -> Color(0xFF1D190C)
+        AccentPalette.AYU_MIRAGE -> Color(0xFF242936)
+        AccentPalette.AYU_DARK -> Color(0xFF0F131A)
+        AccentPalette.CATPPUCCIN -> Color(0xFF242437)
+        AccentPalette.TOKYO_NIGHT -> Color(0xFF1A1B26)
+        AccentPalette.NORD -> Color(0xFF2A303C)
+        AccentPalette.DRACULA -> Color(0xFF242633)
+        AccentPalette.GRUVBOX -> Color(0xFF242424)
+        AccentPalette.MONOCHROME_ICE -> Color(0xFF121215)
     }
 
     Surface(

@@ -767,6 +767,56 @@ struct SettingsSheetView: View {
                             .font(.caption2)
                             .foregroundStyle(theme.textSecondary)
                     }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Hue Shift (\(Int(prefs.hueShift))°)")
+                                .font(.caption)
+                                .foregroundStyle(theme.textPrimary)
+                            Spacer()
+                            Button("Reset") {
+                                prefs.hueShift = 0
+                                prefs.satBoost = 100
+                                prefs.shadeShift = 0
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.primary)
+                        }
+                        Slider(value: $prefs.hueShift, in: -180...180, step: 2)
+                        Text("Color Vibrancy (\(Int(prefs.satBoost))%)")
+                            .font(.caption)
+                            .foregroundStyle(theme.textPrimary)
+                        Slider(value: $prefs.satBoost, in: 50...150, step: 2)
+                        Text("Surface Shade (\(Int(prefs.shadeShift)))")
+                            .font(.caption)
+                            .foregroundStyle(theme.textPrimary)
+                        Slider(value: $prefs.shadeShift, in: -20...25, step: 1)
+                    }
+                }
+
+                Section("Ambient Weather & Particles") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(AmbientEffectIOS.allCases) { eff in
+                                let sel = prefs.ambientEffect == eff
+                                Button(eff.label) {
+                                    prefs.ambientEffect = eff
+                                }
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(sel ? theme.primaryContainer : theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 10))
+                                .foregroundStyle(sel ? theme.onPrimaryContainer : theme.textSecondary)
+                            }
+                        }
+                    }
+                    Text("Density (\(Int(prefs.ambientDensity))%)").font(.caption)
+                    Slider(value: $prefs.ambientDensity, in: 20...160, step: 5)
+                    Text("Speed (\(Int(prefs.ambientSpeed))%)").font(.caption)
+                    Slider(value: $prefs.ambientSpeed, in: 30...220, step: 5)
+                    Text("Opacity (\(Int(prefs.ambientOpacity))%)").font(.caption)
+                    Slider(value: $prefs.ambientOpacity, in: 15...100, step: 5)
+                    Toggle("Tint Particles with Theme Accent", isOn: $prefs.ambientTint)
                 }
 
                 Section("Folders & Navigation") {

@@ -101,6 +101,7 @@ private struct BrowseTabView: View {
 
     var body: some View {
         let theme = prefs.theme
+        ZStack {
         NavigationStack {
             VStack(spacing: 0) {
                 topHeaderBar(theme: theme)
@@ -116,6 +117,17 @@ private struct BrowseTabView: View {
             }
             .background(theme.background.ignoresSafeArea())
             .navigationBarHidden(true)
+        }
+        AmbientParticlesOverlayIOS(
+            effect: prefs.ambientEffect,
+            densityPct: prefs.ambientDensity,
+            speedPct: prefs.ambientSpeed,
+            opacityPct: prefs.ambientOpacity,
+            tintWithAccent: prefs.ambientTint,
+            accentColor: theme.primary,
+            isLightSurface: prefs.surfaceStyle == .daylightClean,
+            paused: activeVideoItem != nil
+        )
         }
         .sheet(isPresented: $showPairSheet) {
             PairDeviceSheet(store: store)
@@ -654,12 +666,12 @@ private struct BrowseTabView: View {
                 HStack(spacing: 6) {
                     if store.activeHost?.isLocalDevice != true {
                         Button {
-                            store.recursiveSearch.toggle()
+                            store.toggleRecursiveSearch()
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.turn.down.right")
                                     .font(.caption2)
-                                Text(store.recursiveSearch ? "Subfolders" : "This Folder")
+                                Text(store.recursiveSearch ? "Include Subfolders: On" : "Include Subfolders")
                             }
                             .font(.caption2.weight(.semibold))
                             .padding(.horizontal, 9)
@@ -1022,7 +1034,14 @@ private struct BrowseTabView: View {
         } label: {
             VStack(alignment: .leading, spacing: 0) {
                 ZStack {
-                    if (file.isVideo || file.isImage), let host = store.activeHost {
+                    if file.isVideo, let host = store.activeHost, !host.isLocalDevice, let sbUrl = store.storyboardURL(for: file) {
+                        VideoScrubThumbIOS(
+                            host: host,
+                            file: file,
+                            storyboardURL: sbUrl,
+                            accent: theme.primary
+                        )
+                    } else if (file.isVideo || file.isImage), let host = store.activeHost {
                         CachedThumbView(host: host, file: file, width: 420)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .clipped()
@@ -1472,4 +1491,96 @@ struct ImageGalleryContext: Identifiable {
 struct ShareURLItem: Identifiable {
     let id = UUID()
     let url: URL
+}
+
+struct VideoScrubThumbIOS: View {
+    let host: SavedHostIOS
+    let file: FileItemIOS
+    let storyboardURL: URL
+    let accent: Color
+
+    @State private var sheetImage: UIImage? = nil
+    @State private var isLoadingSheet = false
+    @State private var isScrubbing = false
+    @State private var scrubFrac: Double = 0
+
+    private func croppedFrame(from img: UIImage, index: Int) -> UIImage? {
+        guard let cg = img.cgImage else { return nil }
+        let cols = 4, rows = 4
+        let idx = max(0, min(15, index))
+        let c = idx % cols, r = idx / cols
+        let cw = cg.width / cols, ch = cg.height / rows
+        let rect = CGRect(x: c * cw, y: r * ch, width: cw, height: ch)
+        guard let sub = cg.cropping(to: rect) else { return nil }
+        return UIImage(cgImage: sub)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                CachedThumbView(host: host, file: file, width: 420)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+
+                if isScrubbing, let sheet = sheetImage,
+                   let frame = croppedFrame(from: sheet, index: Int(scrubFrac * 16.0)) {
+                    Image(uiImage: frame)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                }
+
+                if isScrubbing {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            if let dur = file.meta?.durationMs, dur > 0 {
+                                let curMs = Int64(Double(dur) * scrubFrac)
+                                Text("\(DeckVaultFormatters.formatDuration(curMs)) / \(DeckVaultFormatters.formatDuration(dur))")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 6))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .padding(6)
+                        Spacer()
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(Color.black.opacity(0.55)).frame(height: 3.5)
+                            Rectangle().fill(accent).frame(width: max(0, geo.size.width * scrubFrac), height: 3.5)
+                        }
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 10)
+                    .onChanged { val in
+                        let w = max(1.0, geo.size.width)
+                        scrubFrac = max(0.0, min(0.999, val.location.x / w))
+                        isScrubbing = true
+                        if sheetImage == nil && !isLoadingSheet {
+                            isLoadingSheet = true
+                            Task {
+                                if let (data, resp) = try? await URLSession.shared.data(from: storyboardURL),
+                                   (resp as? HTTPURLResponse)?.statusCode == 200,
+                                   let ui = UIImage(data: data) {
+                                    await MainActor.run {
+                                        self.sheetImage = ui
+                                        self.isLoadingSheet = false
+                                    }
+                                } else {
+                                    await MainActor.run { self.isLoadingSheet = false }
+                                }
+                            }
+                        }
+                    }
+                    .onEnded { _ in
+                        isScrubbing = false
+                    }
+            )
+        }
+    }
 }

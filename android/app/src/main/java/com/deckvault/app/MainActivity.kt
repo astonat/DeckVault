@@ -103,8 +103,10 @@ import okio.Path.Companion.toOkioPath
 import java.io.File
 import com.deckvault.app.data.DeckVaultLocalFetcherFactory
 import com.deckvault.app.model.FoldLayoutMode
+import com.deckvault.app.model.ThemeSurfaceStyle
 import com.deckvault.app.peer.DeckVaultPeerService
 import com.deckvault.app.ui.components.AllDrivesDashboard
+import com.deckvault.app.ui.components.AmbientParticlesOverlay
 import com.deckvault.app.ui.components.AnyFileViewerOverlay
 import com.deckvault.app.ui.components.AudioPlayerOverlay
 import com.deckvault.app.ui.components.FloatingQueueMiniBar
@@ -211,6 +213,9 @@ class MainActivity : ComponentActivity() {
                 accentPalette = prefs.accentPalette,
                 pureBlackBackground = prefs.pureBlackBackground,
                 surfaceStyle = prefs.surfaceStyle,
+                hueShift = prefs.hueShift,
+                satBoost = prefs.satBoost,
+                shadeShift = prefs.shadeShift,
             ) {
                 DeckVaultRoot(
                     vm = vm,
@@ -996,6 +1001,17 @@ private fun DeckVaultRoot(
                     )
                 }
             }
+
+            AmbientParticlesOverlay(
+                effect = prefs.ambientEffect,
+                densityPct = prefs.ambientDensity,
+                speedPct = prefs.ambientSpeed,
+                opacityPct = prefs.ambientOpacity,
+                tintWithAccent = prefs.ambientTint,
+                accentColor = MaterialTheme.colorScheme.primary,
+                isLightSurface = prefs.surfaceStyle == ThemeSurfaceStyle.DAYLIGHT_CLEAN,
+                paused = ui.activeVideoFile != null,
+            )
         }
     }
 }

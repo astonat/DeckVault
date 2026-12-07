@@ -164,6 +164,11 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .thumb-wrap{position:relative;width:100%;aspect-ratio:var(--card-aspect,16/10);background:#07080b;overflow:hidden;display:flex;align-items:center;justify-content:center}
   .thumb-wrap img{width:100%;height:100%;object-fit:cover;display:block}
   .sb-hover{position:absolute;inset:0;background-repeat:no-repeat;display:none;pointer-events:none}
+  .sb-bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.55);display:none;pointer-events:none;z-index:3}
+  .sb-bar-fill{height:100%;width:0%;background:var(--primary);box-shadow:0 0 8px var(--primary)}
+  .sb-time{position:absolute;top:7px;right:7px;background:rgba(0,0,0,.84);color:#fff;border:1px solid rgba(255,255,255,.18);padding:2px 7px;border-radius:7px;font-size:10px;font-weight:700;font-family:Consolas,monospace;display:none;pointer-events:none;z-index:3}
+  .sb-loading{position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.10),transparent);background-size:200% 100%;animation:dvShimmer 1.1s infinite;display:none;pointer-events:none;z-index:2}
+  @keyframes dvShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
   .badge{position:absolute;bottom:6px;right:6px;background:rgba(0,0,0,.8);border:1px solid rgba(255,255,255,.12);padding:2px 6px;border-radius:6px;font-size:10px;font-weight:700}
   .badge.tl{right:auto;left:6px;top:auto;bottom:6px}
   .card-body{padding:8px 10px;display:flex;flex-direction:column;gap:4px}
@@ -1389,6 +1394,7 @@ const DEFAULT_PREFS = {
   showFilenames: true,
   showDates: true,
   hoverStoryboard: true,
+  clickScrubJump: true,
   autoPlayVideos: true,
   defaultSpeed: 1.0,
   seekStep: 10,
@@ -2724,6 +2730,68 @@ function renderFilters(){
   });
 }
 
+function attachCardScrubber(tw, sbUrl, durationMs){
+  if(!tw || !sbUrl) return;
+  const sbh = tw.querySelector(".sb-hover");
+  const sbb = tw.querySelector(".sb-bar");
+  const sbbf = tw.querySelector(".sb-bar-fill");
+  const sbt = tw.querySelector(".sb-time");
+  const sbl = tw.querySelector(".sb-loading");
+  if(!sbh) return;
+  let sbArmed = false, sbLoaded = false, sbTimer = null, lastFrac = 0;
+  const durSec = Math.max(0, (durationMs || 0) / 1000);
+  const paintFrame = (frac) => {
+    lastFrac = frac;
+    if(sbbf) sbbf.style.width = (frac * 100).toFixed(2) + "%";
+    if(sbb) sbb.style.display = "block";
+    if(sbt){
+      sbt.style.display = "block";
+      sbt.textContent = durSec > 0 ? `${fmtDur(frac * durationMs)} / ${fmtDur(durationMs)}` : `${Math.round(frac * 100)}%`;
+    }
+    if(durSec > 0) tw.dataset.scrubSec = (frac * durSec).toFixed(2);
+    if(!sbLoaded) return;
+    if(sbl) sbl.style.display = "none";
+    const sidx = Math.floor(frac * 25), col = sidx % 5, row = Math.floor(sidx / 5);
+    sbh.style.display = "block";
+    sbh.style.backgroundPosition = `${col * 25}% ${row * 25}%`;
+  };
+  tw.onmouseenter = (ev) => {
+    const rect = tw.getBoundingClientRect();
+    lastFrac = Math.max(0, Math.min(0.999, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+    sbTimer = setTimeout(() => {
+      sbArmed = true;
+      if(!sbLoaded && sbl) sbl.style.display = "block";
+      paintFrame(lastFrac);
+      if(!sbLoaded){
+        const img = new Image();
+        img.onload = () => {
+          sbLoaded = true;
+          sbh.style.backgroundImage = `url("${sbUrl}")`;
+          sbh.style.backgroundSize = "500% 500%";
+          if(sbArmed) paintFrame(lastFrac);
+        };
+        img.onerror = () => { if(sbl) sbl.style.display = "none"; };
+        img.src = sbUrl;
+      }
+    }, 120);
+  };
+  tw.onmousemove = (mv) => {
+    const rect = tw.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(0.999, (mv.clientX - rect.left) / Math.max(1, rect.width)));
+    lastFrac = frac;
+    if(sbArmed) paintFrame(frac);
+  };
+  tw.onmouseleave = () => {
+    if(sbTimer){ clearTimeout(sbTimer); sbTimer = null; }
+    sbArmed = false;
+    delete tw.dataset.scrubSec;
+    sbh.style.display = "none";
+    if(sbb) sbb.style.display = "none";
+    if(sbt) sbt.style.display = "none";
+    if(sbl) sbl.style.display = "none";
+  };
+}
+
 function renderBrowser(){
   const area=document.getElementById("browserArea");
   area.querySelectorAll("img").forEach(im=>{ try{ im.removeAttribute("src"); }catch{} });
@@ -2762,7 +2830,7 @@ function renderBrowser(){
       ? hostMediaUrl(state.activeHostId, "/api/video/thumbnail", {path:f.path, w:480})
       : (f.mediaType==="image" ? hostMediaUrl(state.activeHostId, "/api/image", {path:f.path, w:480}) : "");
     const sbUrl = (f.mediaType==="video" && prefs.hoverStoryboard)
-      ? hostMediaUrl(state.activeHostId, "/api/video/storyboard", {path:f.path, cols:4, rows:4}) : "";
+      ? hostMediaUrl(state.activeHostId, "/api/video/storyboard", {path:f.path, cols:5, rows:5}) : "";
 
     const el=document.createElement("div");
     el.className=(prefs.viewMode==="gallery"?"media-card":"list-row")+(sel?" selected":"")+(foc?" focused":"");
@@ -2774,33 +2842,10 @@ function renderBrowser(){
       const dur = (prefs.showDuration && f.meta?.durationMs) ? `<span class="badge">${fmtDur(f.meta.durationMs)}</span>` : "";
       const resTxt = prefs.showResolution ? fmtRes(f.meta?.width, f.meta?.height) : "";
       const resBadge = resTxt ? `<span class="badge tl">${resTxt}</span>` : "";
-      const sbDiv = sbUrl ? `<div class="sb-hover"></div>` : "";
+      const sbDiv = sbUrl ? `<div class="sb-loading"></div><div class="sb-hover"></div><div class="sb-bar"><div class="sb-bar-fill"></div></div><span class="sb-time"></span>` : "";
       const metaRight = prefs.showDates && f.modifiedMs ? fmtDateTime(f.modifiedMs) : (f.extension||"").toUpperCase();
       el.innerHTML=`<div class="sel-check" data-act="sel">${sel?"✓":""}</div><div class="thumb-wrap">${thHtml}${sbDiv}${resBadge}${dur}</div><div class="card-body">${prefs.showFilenames?`<div class="card-title" title="${f.name}">${f.name}</div>`:""}<div class="card-meta"><span>${prefs.showSizes?fmt(f.sizeBytes):""}</span><span>${metaRight}</span></div><div class="card-actions"><button class="mini-btn" data-act="sel">${sel?"✓":"Select"}</button>${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="move">Move</button><button class="mini-btn" data-act="more">•••</button></div></div>`;
-      if(sbUrl){
-        const tw = el.querySelector(".thumb-wrap"), sbh = el.querySelector(".sb-hover");
-        let sbArmed = false, sbTimer = null;
-        tw.onmouseenter = () => {
-          sbTimer = setTimeout(()=>{
-            sbArmed = true;
-            sbh.style.backgroundImage = `url("${sbUrl}")`;
-            sbh.style.backgroundSize = "400% 400%";
-          }, 220);
-        };
-        tw.onmousemove = (mv) => {
-          if(!sbArmed) return;
-          const rect = tw.getBoundingClientRect();
-          const frac = Math.max(0, Math.min(0.999, (mv.clientX - rect.left) / Math.max(1, rect.width)));
-          const sidx = Math.floor(frac * 16), col = sidx % 4, row = Math.floor(sidx / 4);
-          sbh.style.display = "block";
-          sbh.style.backgroundPosition = `${col*(100/3)}% ${row*(100/3)}%`;
-        };
-        tw.onmouseleave = () => {
-          if(sbTimer){ clearTimeout(sbTimer); sbTimer = null; }
-          sbArmed = false;
-          sbh.style.display = "none";
-        };
-      }
+      if(sbUrl) attachCardScrubber(el.querySelector(".thumb-wrap"), sbUrl, f.meta?.durationMs || 0);
     }else{
       const thHtml = thumbUrl ? `<img class="list-thumb" loading="lazy" decoding="async" src="${thumbUrl}" draggable="false"/>` : `<div class="list-thumb">${(f.extension||"FILE").toUpperCase()}</div>`;
       const dtHtml = (prefs.showDates && f.modifiedMs) ? ` • ${fmtDateTime(f.modifiedMs)}` : "";
@@ -2828,7 +2873,13 @@ function renderBrowser(){
         handleSelectClick(idx, f.path, false);
       }
     };
-    el.ondblclick=(ev)=>{ if(!ev.target?.dataset?.act && !state.selectMode) openFileViewer(f, false); };
+    el.ondblclick=(ev)=>{
+      if(!ev.target?.dataset?.act && !state.selectMode){
+        const tw = el.querySelector(".thumb-wrap");
+        const jumpSec = (prefs.clickScrubJump !== false && tw?.dataset?.scrubSec) ? parseFloat(tw.dataset.scrubSec) || 0 : 0;
+        openFileViewer(f, false, "", jumpSec);
+      }
+    };
     el.oncontextmenu=(ev)=>showCtxMenu(ev, f, state.activeHostId);
     wrap.appendChild(el);
   });
@@ -3242,12 +3293,12 @@ function buildExecTargetOptions(sourceHostId){
   }
   return opts;
 }
-function openFileViewer(f, openStudio, hostOverride=""){
+function openFileViewer(f, openStudio, hostOverride="", startSec=0){
   const fHost = hostOverride || state.activeHostId;
   state.activeFile=f;
   state.activeFileHostId=fHost;
   const ext=("."+(f.extension||"")).toLowerCase();
-  if(f.mediaType==="video") openVideoOverlay(f, openStudio, fHost);
+  if(f.mediaType==="video") openVideoOverlay(f, openStudio, fHost, startSec);
   else if(f.mediaType==="image") openImageOverlay(f, fHost);
   else if(f.mediaType==="audio") openDocOverlay(f, `<audio src="${hostMediaUrl(fHost,"/api/stream",{path:f.path})}" controls autoplay style="width:min(560px,90vw)"></audio>`, fHost);
   else if(ext===".pdf") openDocOverlay(f, `<iframe src="${hostMediaUrl(fHost,"/api/stream",{path:f.path})}" style="width:100%;height:100%;border:0;border-radius:12px"></iframe>`, fHost);
@@ -3316,7 +3367,7 @@ function seekVideoTo(sec){
   }
 }
 
-function openVideoOverlay(f, openStudio, hostOverride=""){
+function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
   const fHost = hostOverride || state.activeFileHostId || state.activeHostId;
   state.activeFile=f;
   state.activeFileHostId=fHost;
@@ -3330,6 +3381,7 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
   state.dragTargetSec = 0;
   state.seekRaf = 0;
   state.vidDurationSec = (f.meta?.durationMs || 0) / 1000.0;
+  state.pendingStartSec = Math.max(0, Number(startSec) || 0);
   document.getElementById("vidFill").style.width = "0%";
   document.getElementById("vidBuf").style.width = "0%";
   const _phInit = document.getElementById("trimPlayhead");
@@ -3400,6 +3452,10 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
     const fd = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
     const d = Math.max(1, state.isTranscode ? (state.vidDurationSec || fd || 1) : (fd || state.vidDurationSec || 1));
     state.vidDurationSec = d;
+    if(!state.isTranscode && state.pendingStartSec > 0.2 && state.pendingStartSec < d){
+      v.currentTime = state.pendingStartSec;
+      state.pendingStartSec = 0;
+    }
     const inEl = document.getElementById("inRange"), outEl = document.getElementById("outRange");
     inEl.max = d; outEl.max = d;
     if(!state.trimInitialized){
@@ -3448,7 +3504,8 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
   }
 
   if(needsLiveTranscode(f)){
-    startTranscodeStream(0);
+    startTranscodeStream(state.pendingStartSec || 0);
+    state.pendingStartSec = 0;
   }else{
     v.src=hostMediaUrl(fHost,"/api/stream",{path:f.path, v:Date.now()});
     if(prefs.autoPlayVideos !== false){ v.play().catch(()=>{}); }
@@ -4469,7 +4526,7 @@ function renderSplitBrowser(){
       ? hostMediaUrl(state.split.hostId,"/api/video/thumbnail",{path:f.path,w:480})
       : (f.mediaType==="image" ? hostMediaUrl(state.split.hostId,"/api/image",{path:f.path,w:480}) : "");
     const sbUrl = (f.mediaType==="video" && prefs.hoverStoryboard)
-      ? hostMediaUrl(state.split.hostId,"/api/video/storyboard",{path:f.path,cols:4,rows:4}) : "";
+      ? hostMediaUrl(state.split.hostId,"/api/video/storyboard",{path:f.path,cols:5,rows:5}) : "";
     const el=document.createElement("div");
     el.className=(state.split.viewMode==="gallery"?"media-card":"list-row")+(sel?" selected":"");
     el.dataset.path=f.path;
@@ -4480,16 +4537,10 @@ function renderSplitBrowser(){
       const dur = (prefs.showDuration && f.meta?.durationMs) ? `<span class="badge">${fmtDur(f.meta.durationMs)}</span>` : "";
       const resTxt = prefs.showResolution ? fmtRes(f.meta?.width, f.meta?.height) : "";
       const resBadge = resTxt ? `<span class="badge tl">${resTxt}</span>` : "";
-      const sbDiv = sbUrl ? `<div class="sb-hover"></div>` : "";
+      const sbDiv = sbUrl ? `<div class="sb-loading"></div><div class="sb-hover"></div><div class="sb-bar"><div class="sb-bar-fill"></div></div><span class="sb-time"></span>` : "";
       const metaRight = prefs.showDates && f.modifiedMs ? fmtDateTime(f.modifiedMs) : (f.extension||"").toUpperCase();
       el.innerHTML=`<div class="sel-check" data-act="sel">${sel?"✓":""}</div><div class="thumb-wrap">${thHtml}${sbDiv}${resBadge}${dur}</div><div class="card-body"><div class="card-title" title="${escHtml(f.name)}">${escHtml(f.name)}</div><div class="card-meta"><span>${fmt(f.sizeBytes)}</span><span>${metaRight}</span></div><div class="card-actions"><button class="mini-btn" data-act="sel">${sel?"✓":"Select"}</button>${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="move">Move</button><button class="mini-btn" data-act="more">•••</button></div></div>`;
-      if(sbUrl){
-        const tw=el.querySelector(".thumb-wrap"), sbh=el.querySelector(".sb-hover");
-        let sbArmed=false, sbTimer=null;
-        tw.onmouseenter=()=>{ sbTimer=setTimeout(()=>{ sbArmed=true; sbh.style.backgroundImage=`url("${sbUrl}")`; sbh.style.backgroundSize="400% 400%"; }, 220); };
-        tw.onmousemove=(mv)=>{ if(!sbArmed) return; const rect=tw.getBoundingClientRect(); const frac=Math.max(0,Math.min(0.999,(mv.clientX-rect.left)/Math.max(1,rect.width))); const sidx=Math.floor(frac*16), col=sidx%4, row=Math.floor(sidx/4); sbh.style.display="block"; sbh.style.backgroundPosition=`${col*(100/3)}% ${row*(100/3)}%`; };
-        tw.onmouseleave=()=>{ if(sbTimer){clearTimeout(sbTimer);sbTimer=null;} sbArmed=false; sbh.style.display="none"; };
-      }
+      if(sbUrl) attachCardScrubber(el.querySelector(".thumb-wrap"), sbUrl, f.meta?.durationMs || 0);
     }else{
       const thHtml = thumbUrl ? `<img class="list-thumb" loading="lazy" decoding="async" src="${thumbUrl}" draggable="false"/>` : `<div class="list-thumb">${(f.extension||"FILE").toUpperCase()}</div>`;
       const dtHtml = (prefs.showDates && f.modifiedMs) ? ` • ${fmtDateTime(f.modifiedMs)}` : "";
@@ -4516,7 +4567,13 @@ function renderSplitBrowser(){
         handleSplitSelectClick(idx, f.path, false);
       }
     };
-    el.ondblclick=(ev)=>{ if(!ev.target?.dataset?.act) openFileViewer(f, false, state.split.hostId); };
+    el.ondblclick=(ev)=>{
+      if(!ev.target?.dataset?.act){
+        const tw = el.querySelector(".thumb-wrap");
+        const jumpSec = (prefs.clickScrubJump !== false && tw?.dataset?.scrubSec) ? parseFloat(tw.dataset.scrubSec) || 0 : 0;
+        openFileViewer(f, false, state.split.hostId, jumpSec);
+      }
+    };
     el.oncontextmenu=(ev)=>showCtxMenu(ev, f, state.split.hostId);
     wrap.appendChild(el);
   });
@@ -5105,6 +5162,7 @@ function openSettingsModal(){
       <div><div style="display:flex;justify-content:space-between;font-size:12px"><span>Auto Card Width</span><b>${prefs.cardMinPx} px</b></div><input type="range" min="130" max="340" step="10" value="${prefs.cardMinPx}" oninput="setPref('cardMinPx',Number(this.value))" style="width:100%"/></div>
       <label style="display:flex;justify-content:space-between;font-size:12px"><span>Compact List Rows</span><input type="checkbox" ${prefs.compactList?"checked":""} onchange="setPref('compactList',this.checked)"/></label>
       <label style="display:flex;justify-content:space-between;font-size:12px"><span>Hover Storyboard Scrubbing on Video Cards</span><input type="checkbox" ${prefs.hoverStoryboard?"checked":""} onchange="setPref('hoverStoryboard',this.checked)"/></label>
+      <label style="display:flex;justify-content:space-between;font-size:12px"><span>Jump to Scrubbed Timestamp on Double-Click</span><input type="checkbox" ${prefs.clickScrubJump!==false?"checked":""} onchange="setPref('clickScrubJump',this.checked)"/></label>
       <label style="display:flex;justify-content:space-between;font-size:12px"><span>Show File Sizes</span><input type="checkbox" ${prefs.showSizes?"checked":""} onchange="setPref('showSizes',this.checked)"/></label>
       <label style="display:flex;justify-content:space-between;font-size:12px"><span>Show Duration Badges</span><input type="checkbox" ${prefs.showDuration?"checked":""} onchange="setPref('showDuration',this.checked)"/></label>
       <label style="display:flex;justify-content:space-between;font-size:12px"><span>Show Resolution Badges (4K/1080p)</span><input type="checkbox" ${prefs.showResolution?"checked":""} onchange="setPref('showResolution',this.checked)"/></label>

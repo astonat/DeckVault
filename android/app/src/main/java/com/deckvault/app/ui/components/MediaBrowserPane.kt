@@ -553,7 +553,7 @@ fun MediaBrowserPane(
                         selected = recursiveSearch,
                         onClick = onToggleRecursiveSearch,
                         leadingIcon = { Icon(Icons.Rounded.SubdirectoryArrowRight, null, Modifier.size(15.dp)) },
-                        label = { Text(if (recursiveSearch) "Subfolders" else "This Folder", style = MaterialTheme.typography.labelMedium) },
+                        label = { Text(if (recursiveSearch) "Include Subfolders: On" else "Include Subfolders", style = MaterialTheme.typography.labelMedium) },
                         shape = RoundedCornerShape(10.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -824,7 +824,7 @@ fun MediaBrowserPane(
                         selected = recursiveSearch,
                         onClick = onToggleRecursiveSearch,
                         leadingIcon = { Icon(Icons.Rounded.SubdirectoryArrowRight, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                        label = { Text(if (recursiveSearch) "All Subfolders" else "This Folder", style = MaterialTheme.typography.labelMedium) },
+                        label = { Text(if (recursiveSearch) "Include Subfolders: On" else "Include Subfolders", style = MaterialTheme.typography.labelMedium) },
                         shape = RoundedCornerShape(12.dp),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,

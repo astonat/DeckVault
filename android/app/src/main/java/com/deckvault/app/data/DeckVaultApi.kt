@@ -145,13 +145,17 @@ class DeckVaultApi {
         order: String,
         filter: String,
         query: String = "",
+        recursive: Boolean = false,
     ): ListResponse = withContext(Dispatchers.IO) {
         val url = buildUrl(host, "/api/list")
             .addQueryParameter("path", path)
             .addQueryParameter("sort", sort)
             .addQueryParameter("order", order)
             .addQueryParameter("filter", filter)
-            .apply { if (query.isNotBlank()) addQueryParameter("q", query) }
+            .apply {
+                if (query.isNotBlank()) addQueryParameter("q", query)
+                if (recursive) addQueryParameter("recursive", "1")
+            }
             .build()
         executeAuthedGet(host, url, ListResponse.serializer())
     }
