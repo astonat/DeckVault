@@ -276,9 +276,10 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .hud-top{position:absolute;top:0;left:0;right:0;background:linear-gradient(180deg,rgba(0,0,0,.85),transparent);padding:12px 18px;display:flex;align-items:center;gap:10px;transition:opacity .25s;z-index:8}
   .hud-bottom{background:var(--panel);border-top:1px solid var(--border);padding:10px 16px;display:flex;flex-direction:column;gap:8px;flex-shrink:0}
   .timeline-wrap{position:relative;height:20px;display:flex;align-items:center;cursor:pointer}
-  .timeline-track{width:100%;height:6px;background:var(--high);border-radius:99px;position:relative;overflow:hidden}
-  .timeline-buf{position:absolute;top:0;bottom:0;left:0;background:rgba(255,255,255,.18)}
-  .timeline-fill{position:absolute;top:0;bottom:0;left:0;background:var(--primary)}
+  .timeline-track{width:100%;height:6px;background:var(--high);border-radius:99px;position:relative;overflow:visible}
+  .timeline-buf{position:absolute;top:0;bottom:0;left:0;background:rgba(255,255,255,.10);border-radius:99px}
+  .timeline-fill{position:absolute;top:0;bottom:0;left:0;background:var(--primary);border-radius:99px}
+  .timeline-fill::after{content:"";position:absolute;right:-5px;top:50%;transform:translateY(-50%);width:10px;height:10px;border-radius:50%;background:var(--primary);box-shadow:0 0 0 2px rgba(0,0,0,.55)}
   .timeline-ab{position:absolute;top:0;bottom:0;background:rgba(165,199,180,.35);display:none}
   .timeline-thumb-tip{position:absolute;bottom:24px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:4px;display:none;flex-direction:column;align-items:center;gap:3px;pointer-events:none;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.8)}
   .sb-tip-img{width:140px;height:78px;border-radius:7px;background-repeat:no-repeat;background-color:#000}
@@ -3309,7 +3310,9 @@ function seekVideoTo(sec){
   if(state.isTranscode){
     startTranscodeStream(clamped, !!state.forceTranscode);
   }else{
-    document.getElementById("vidEl").currentTime = clamped;
+    const v = document.getElementById("vidEl");
+    v.currentTime = clamped;
+    updateCinemaTimeHUD();
   }
 }
 
@@ -3327,6 +3330,11 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
   state.dragTargetSec = 0;
   state.seekRaf = 0;
   state.vidDurationSec = (f.meta?.durationMs || 0) / 1000.0;
+  document.getElementById("vidFill").style.width = "0%";
+  document.getElementById("vidBuf").style.width = "0%";
+  const _phInit = document.getElementById("trimPlayhead");
+  if(_phInit) _phInit.style.left = "0%";
+  document.getElementById("vidTimeCode").textContent = `0:00.0 / ${fmtPrec(state.vidDurationSec || 0)}`;
   document.getElementById("abLoopBtn").textContent="A-B Loop: Off";
   document.getElementById("vidTitle").textContent=f.name;
   const m=f.meta||{};
@@ -3358,6 +3366,9 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
   const sBox=document.getElementById("studioProgressBox"); if(sBox && !state.activeStudioJobId) sBox.style.display="none";
 
   const v=document.getElementById("vidEl");
+  v.pause();
+  v.removeAttribute("src");
+  v.load();
   const setVidBuf = (on) => {
     const b=document.getElementById("vidBufferBar");
     if(b) b.classList.toggle("active", !!on), b.classList.toggle("indeterminate", !!on);
@@ -3405,6 +3416,9 @@ function openVideoOverlay(f, openStudio, hostOverride=""){
     updateCinemaTimeHUD();
   };
   v.ontimeupdate=updateCinemaTimeHUD;
+  v.onseeking=updateCinemaTimeHUD;
+  v.onseeked=updateCinemaTimeHUD;
+  v.onprogress=updateCinemaTimeHUD;
   v.onplay=()=>{document.getElementById("playPauseBtn").textContent="Pause";ensureAudioBoost(v, false);};
   v.onpause=()=>{document.getElementById("playPauseBtn").textContent="Play";};
 
@@ -3448,15 +3462,26 @@ function updateCinemaTimeHUD(){
   const d=Math.max(0.01, state.vidDurationSec || fd || 1);
   const cur=(state.isTranscode ? state.transcodeOffsetSec : 0) + (v.currentTime||0);
   if(!state.draggingSeek){
-    const pct=Math.min(100, (cur/d)*100).toFixed(2)+"%";
+    const pct=Math.max(0, Math.min(100, (cur/d)*100)).toFixed(2)+"%";
     document.getElementById("vidFill").style.width=pct;
     const ph=document.getElementById("trimPlayhead");
     if(ph) ph.style.left=pct;
     document.getElementById("vidTimeCode").textContent=`${fmtPrec(cur)} / ${fmtPrec(d)}`;
   }
-  if(v.buffered.length>0 && !state.isTranscode){
-    const bend=v.buffered.end(v.buffered.length-1);
-    document.getElementById("vidBuf").style.width=Math.min(100,(bend/d)*100).toFixed(1)+"%";
+  const bufEl = document.getElementById("vidBuf");
+  if(bufEl){
+    if(state.isTranscode || v.buffered.length === 0){
+      bufEl.style.width = "0%";
+    }else{
+      let bend = 0;
+      for(let i = 0; i < v.buffered.length; i++){
+        if(v.buffered.start(i) <= cur + 0.5 && v.buffered.end(i) >= cur){
+          bend = v.buffered.end(i);
+          break;
+        }
+      }
+      bufEl.style.width = Math.max(0, Math.min(100, (bend / d) * 100)).toFixed(1) + "%";
+    }
   }
   if(state.abLoop && !v.seeking){
     const a=parseFloat(document.getElementById("inRange").value), b=parseFloat(document.getElementById("outRange").value);
@@ -3554,19 +3579,6 @@ function toggleCinemaFullscreen(){ document.getElementById("videoOverlay").class
     }
     img.style.backgroundPosition=`${col*(100/3)}% ${row*(100/3)}%`;
     tm.textContent=fmtPrec(frac*d);
-    if(state.draggingSeek){
-      previewDrag(frac, d);
-      if(!state.isTranscode && !state.seekRaf){
-        state.seekRaf = requestAnimationFrame(()=>{
-          state.seekRaf = 0;
-          if(state.draggingSeek){
-            const v=document.getElementById("vidEl");
-            if(v.fastSeek) v.fastSeek(state.dragTargetSec);
-            else v.currentTime = state.dragTargetSec;
-          }
-        });
-      }
-    }
   };
   tl.onmouseleave=()=>{ if(!state.draggingSeek) tip.style.display="none"; };
   tl.onmousedown=(e)=>{
@@ -3581,6 +3593,22 @@ function toggleCinemaFullscreen(){ document.getElementById("videoOverlay").class
       else v.currentTime = state.dragTargetSec;
     }
   };
+  window.addEventListener("mousemove", (e)=>{
+    if(!state.draggingSeek) return;
+    const d=getDur(); if(!d) return;
+    const frac=fracFromEv(e);
+    previewDrag(frac, d);
+    if(!state.isTranscode && !state.seekRaf){
+      state.seekRaf = requestAnimationFrame(()=>{
+        state.seekRaf = 0;
+        if(state.draggingSeek){
+          const v=document.getElementById("vidEl");
+          if(v.fastSeek) v.fastSeek(state.dragTargetSec);
+          else v.currentTime = state.dragTargetSec;
+        }
+      });
+    }
+  });
   window.addEventListener("mouseup", ()=>{
     if(state.draggingSeek){
       state.draggingSeek = false;
@@ -4050,7 +4078,7 @@ async function executeStudioEdit(queueOnly=false){
   }
 }
 
-function closeVideoOverlay(){const v=document.getElementById("vidEl");v.pause();v.removeAttribute("src");v.load();document.getElementById("videoOverlay").classList.remove("fullscreen-all");closeOverlay("videoOverlay")}
+function closeVideoOverlay(){const v=document.getElementById("vidEl");v.pause();v.removeAttribute("src");v.load();document.getElementById("vidFill").style.width="0%";document.getElementById("vidBuf").style.width="0%";document.getElementById("videoOverlay").classList.remove("fullscreen-all");closeOverlay("videoOverlay")}
 function stepVideo(delta){
   const fHost=state.activeFileHostId || state.activeHostId;
   const srcList=(state.split.open && fHost===state.split.hostId && state.split.files.some(x=>x.path===state.activeFile?.path)) ? state.split.files : state.files;

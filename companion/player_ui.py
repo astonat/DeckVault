@@ -459,12 +459,24 @@ function updateHud(){
   const d = Math.max(0.01, st.durationSec || v.duration || 1);
   const cur = currentAbsSec();
   if(!st.draggingSeek){
-    document.getElementById("tlFill").style.width = Math.min(100, (cur / d) * 100).toFixed(2) + "%";
+    document.getElementById("tlFill").style.width = Math.max(0, Math.min(100, (cur / d) * 100)).toFixed(2) + "%";
     const rightTxt = st.showRemaining ? ("-" + fmtTime(Math.max(0, d - cur))) : fmtTime(d);
     document.getElementById("timeLbl").textContent = `${fmtTime(cur)} / ${rightTxt}`;
   }
-  if(v.buffered.length > 0 && !st.isTranscode){
-    document.getElementById("tlBuf").style.width = Math.min(100, (v.buffered.end(v.buffered.length - 1) / d) * 100).toFixed(1) + "%";
+  const bufEl = document.getElementById("tlBuf");
+  if(bufEl){
+    if(st.isTranscode || v.buffered.length === 0){
+      bufEl.style.width = "0%";
+    }else{
+      let bend = 0;
+      for(let i = 0; i < v.buffered.length; i++){
+        if(v.buffered.start(i) <= cur + 0.5 && v.buffered.end(i) >= cur){
+          bend = v.buffered.end(i);
+          break;
+        }
+      }
+      bufEl.style.width = Math.max(0, Math.min(100, (bend / d) * 100)).toFixed(1) + "%";
+    }
   }
   const abEl = document.getElementById("tlAb");
   if(st.abA !== null && st.abB !== null && st.abB > st.abA + 0.1){
@@ -676,6 +688,9 @@ async function loadVideo(path, hostId=""){
   st.siblings = ctx?.siblings || [];
   st.siblingIdx = typeof ctx?.index === "number" ? ctx.index : -1;
   st.durationSec = (st.file.meta?.durationMs || 0) / 1000.0;
+  document.getElementById("tlFill").style.width = "0%";
+  document.getElementById("tlBuf").style.width = "0%";
+  document.getElementById("timeLbl").textContent = `0:00 / ${fmtTime(st.durationSec || 0)}`;
 
   document.title = st.file.name + " — DeckVault Player";
   document.getElementById("vidTitle").textContent = st.file.name;
@@ -690,6 +705,9 @@ async function loadVideo(path, hostId=""){
   document.getElementById("nextBtn").disabled = st.siblingIdx < 0 || st.siblingIdx >= st.siblings.length - 1;
 
   const v = document.getElementById("vidEl");
+  v.pause();
+  v.removeAttribute("src");
+  v.load();
   v.loop = st.loopFile;
   v.playbackRate = st.speed;
   layoutVideo();
@@ -767,6 +785,9 @@ function initInteractions(){
   };
   v.onpause = ()=>{ document.getElementById("playBtn").textContent = "▶"; showChrome(true); };
   v.ontimeupdate = updateHud;
+  v.onseeking = updateHud;
+  v.onseeked = updateHud;
+  v.onprogress = updateHud;
   v.onloadedmetadata = ()=>{
     const d = Math.max(0.1, st.isTranscode ? (st.durationSec || v.duration || 1) : (v.duration || st.durationSec || 1));
     st.durationSec = d;
@@ -825,18 +846,6 @@ function initInteractions(){
         fi.src = fUrl;
       }, 120);
     }
-    if(st.draggingSeek){
-      previewDragAt(frac, d);
-      if(!st.isTranscode && !st.seekRaf){
-        st.seekRaf = requestAnimationFrame(()=>{
-          st.seekRaf = 0;
-          if(st.draggingSeek){
-            if(v.fastSeek) v.fastSeek(st.dragTargetSec);
-            else v.currentTime = st.dragTargetSec;
-          }
-        });
-      }
-    }
   };
   tl.onmouseleave = ()=>{ if(!st.draggingSeek) tip.style.display = "none"; };
   tl.onmousedown = (e)=>{
@@ -850,6 +859,21 @@ function initInteractions(){
       else v.currentTime = st.dragTargetSec;
     }
   };
+  window.addEventListener("mousemove", (e)=>{
+    if(!st.draggingSeek) return;
+    const d = st.durationSec || v.duration || 0; if(!d) return;
+    const frac = fracFromEv(e);
+    previewDragAt(frac, d);
+    if(!st.isTranscode && !st.seekRaf){
+      st.seekRaf = requestAnimationFrame(()=>{
+        st.seekRaf = 0;
+        if(st.draggingSeek){
+          if(v.fastSeek) v.fastSeek(st.dragTargetSec);
+          else v.currentTime = st.dragTargetSec;
+        }
+      });
+    }
+  });
   window.addEventListener("mouseup", ()=>{
     if(st.draggingSeek){
       st.draggingSeek = false;
