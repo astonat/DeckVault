@@ -4937,24 +4937,46 @@ def make_handler(rt: CompanionRuntime):
                     else:
                         raise
 
+                has_len = resp.getheader("Content-Length") is not None
+                use_chunked = (
+                    self.command != "HEAD"
+                    and resp.status not in (204, 304)
+                    and not has_len
+                )
                 self.send_response(resp.status)
                 for hname in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Cache-Control"):
                     val = resp.getheader(hname)
                     if val is not None:
                         self.send_header(hname, val)
+                if use_chunked:
+                    self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
 
                 completed_cleanly = True
                 if self.command != "HEAD":
+                    chunk_idx = 0
                     while True:
-                        chunk = resp.read(128 * 1024)
+                        read_sz = 16 * 1024 if (use_chunked and chunk_idx < 8) else 128 * 1024
+                        chunk = resp.read(read_sz)
                         if not chunk:
                             break
                         try:
-                            self.wfile.write(chunk)
-                        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                            if use_chunked:
+                                self.wfile.write(f"{len(chunk):X}\r\n".encode("ascii") + chunk + b"\r\n")
+                                if chunk_idx < 8:
+                                    self.wfile.flush()
+                            else:
+                                self.wfile.write(chunk)
+                            chunk_idx += 1
+                        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                             completed_cleanly = False
                             break
+                    if use_chunked and completed_cleanly:
+                        try:
+                            self.wfile.write(b"0\r\n\r\n")
+                            self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                            completed_cleanly = False
                 else:
                     # Drain any empty HEAD response safely
                     resp.read()
