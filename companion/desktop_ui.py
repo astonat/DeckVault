@@ -3457,6 +3457,7 @@ function startTranscodeStream(startSec=0, force=false){
     v:Date.now()
   });
   v.playbackRate=parseFloat(document.getElementById("vidSpeed").value)||1;
+  syncVidEndModeBtn();
   document.getElementById("vidCodecBadge").textContent=state.forceTranscode ? "LIVE H.264 STREAM" : "FAST STREAM";
   v.play().catch(()=>{});
 }
@@ -3705,10 +3706,14 @@ async function openInExternalPlayer(){
   }catch(e){showToast("Could not open player: "+e.message)}
 }
 function setVidSpeed(s){ document.getElementById("vidEl").playbackRate=parseFloat(s); }
-function toggleAbLoop(){ state.abLoop=!state.abLoop; document.getElementById("abLoopBtn").textContent="A-B Loop: "+(state.abLoop?"On":"Off"); updateTrimUI(); }
+function toggleAbLoop(){ state.abLoop=!state.abLoop; document.getElementById("abLoopBtn").textContent="A-B Loop: "+(state.abLoop?"On":"Off"); syncVidEndModeBtn(); updateTrimUI(); }
 state.vidEndMode = localStorage.getItem("dv_vid_end_mode") || "off";
 function syncVidEndModeBtn(){
   const b = document.getElementById("vidEndModeBtn");
+  const v = document.getElementById("vidEl");
+  if(v){
+    v.loop = (state.vidEndMode === "loop" && !state.abLoop && !state.isTranscode);
+  }
   if(!b) return;
   const lbl = state.vidEndMode === "loop" ? "Loop: On" : (state.vidEndMode === "next" ? "Auto-Next: On" : "End: Off");
   b.textContent = lbl;
@@ -3728,8 +3733,12 @@ function cycleVidEndMode(){
     v.addEventListener("ended", ()=>{
       if(state.abLoop) return;
       if(state.vidEndMode === "loop"){
-        seekVideoTo(0);
-        v.play().catch(()=>{});
+        if(state.isTranscode){
+          seekVideoTo(0);
+        }else{
+          v.currentTime = 0;
+          v.play().catch(()=>{});
+        }
       }else if(state.vidEndMode === "next"){
         stepVideo(1);
       }
