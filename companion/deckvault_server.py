@@ -42,7 +42,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.5.22"
+APP_VERSION = "1.5.23"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -4546,8 +4546,9 @@ def make_handler(rt: CompanionRuntime):
                     raw_path = (qs.get("path") or [""])[0]
                     start_s = float((qs.get("start") or ["0"])[0] or "0")
                     force_tc = (qs.get("forceTranscode") or ["0"])[0] == "1"
+                    loop_stream = (qs.get("loop") or ["0"])[0] == "1"
                     safe = rt.config.resolve_safe_path(raw_path, allow_unc=self._is_loopback())
-                    self._stream_transcoded_playable(safe, start_s, force_transcode=force_tc)
+                    self._stream_transcoded_playable(safe, start_s, force_transcode=force_tc, loop_stream=loop_stream)
                 elif route == "/api/stream/ios-mp4":
                     raw_path = (qs.get("path") or [""])[0]
                     safe = rt.config.resolve_safe_path(raw_path)
@@ -5199,7 +5200,7 @@ def make_handler(rt: CompanionRuntime):
 
             self._send_json(HTTPStatus.OK, {"transferredCount": transferred})
 
-        def _stream_transcoded_playable(self, file_path: str, start_s: float = 0.0, force_transcode: bool = False) -> None:
+        def _stream_transcoded_playable(self, file_path: str, start_s: float = 0.0, force_transcode: bool = False, loop_stream: bool = False) -> None:
             if not rt.media.ffmpeg:
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "FFmpeg required for live transcode"})
                 return
@@ -5226,7 +5227,9 @@ def make_handler(rt: CompanionRuntime):
             can_copy_audio = (not force_transcode) and acodec in ("aac", "mp4a", "mp3")
 
             cmd = [rt.media.ffmpeg, "-y", "-err_detect", "ignore_err", "-fflags", "+genpts+nobuffer"]
-            if start_s > 0.05:
+            if loop_stream and start_s <= 0.05:
+                cmd.extend(["-stream_loop", "-1"])
+            elif start_s > 0.05:
                 cmd.extend(["-ss", f"{start_s:.3f}"])
             cmd.extend(["-i", file_path, "-map", "0:v:0", "-map", "0:a:0?"])
             if can_copy_video:

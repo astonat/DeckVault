@@ -3450,10 +3450,13 @@ function startTranscodeStream(startSec=0, force=false){
   state.isTranscode=true;
   state.forceTranscode=!!force;
   state.transcodeOffsetSec=Math.max(0, startSec);
+  const wantLoop = (state.vidEndMode === "loop" && !state.abLoop && state.transcodeOffsetSec <= 0.05);
+  state.isTranscodeLoop = wantLoop;
   v.src=hostMediaUrl(fHost, "/api/stream/playable", {
     path:state.activeFile.path,
     start:state.transcodeOffsetSec.toFixed(2),
     forceTranscode:state.forceTranscode ? "1" : "0",
+    loop:wantLoop ? "1" : "0",
     v:Date.now()
   });
   v.playbackRate=parseFloat(document.getElementById("vidSpeed").value)||1;
@@ -3482,6 +3485,7 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
   state.abLoop = false;
   state.trimInitialized = false;
   state.isTranscode = false;
+  state.isTranscodeLoop = false;
   state.forceTranscode = false;
   state.transcodeOffsetSec = 0;
   state.draggingSeek = false;
@@ -3625,7 +3629,7 @@ function updateCinemaTimeHUD(){
   const v=document.getElementById("vidEl");
   const fd=Number.isFinite(v.duration) && v.duration>0 ? v.duration : 0;
   const d=Math.max(0.01, state.vidDurationSec || fd || 1);
-  const cur=(state.isTranscode ? state.transcodeOffsetSec : 0) + (v.currentTime||0);
+  const cur=currentAbsVideoSec();
   if(!state.draggingSeek){
     const pct=Math.max(0, Math.min(100, (cur/d)*100)).toFixed(2)+"%";
     document.getElementById("vidFill").style.width=pct;
@@ -3656,8 +3660,7 @@ function updateCinemaTimeHUD(){
 
 function togglePlay(){ const v=document.getElementById("vidEl"); if(v.paused)v.play(); else v.pause(); }
 function seekVideoRel(dt){
-  const cur=(state.isTranscode ? state.transcodeOffsetSec : 0) + (document.getElementById("vidEl").currentTime||0);
-  seekVideoTo(cur + dt);
+  seekVideoTo(currentAbsVideoSec() + dt);
 }
 function nudgeFrame(dir){ const v=document.getElementById("vidEl"); v.pause(); const fps=state.activeFile?.meta?.fps||30; seekVideoRel(dir/fps); }
 function toggleMute(){ const v=document.getElementById("vidEl"); v.muted=!v.muted; document.getElementById("muteBtn").textContent=v.muted?"Muted":"Vol"; }
@@ -3727,24 +3730,13 @@ function cycleVidEndMode(){
   state.vidEndMode = order[idx];
   localStorage.setItem("dv_vid_end_mode", state.vidEndMode);
   syncVidEndModeBtn();
-}
-function _freezeLastVideoFrame(v){
-  try{
-    if(!v || !v.videoWidth || !v.videoHeight || !v.parentElement) return;
-    _clearFrozenVideoFrame();
-    const c = document.createElement("canvas");
-    c.id = "vidLoopFreezeCanvas";
-    c.width = v.videoWidth;
-    c.height = v.videoHeight;
-    const r = v.getBoundingClientRect(), pr = v.parentElement.getBoundingClientRect();
-    c.style.cssText = `position:absolute;left:${r.left-pr.left}px;top:${r.top-pr.top}px;width:${r.width}px;height:${r.height}px;pointer-events:none;z-index:4;object-fit:contain;`;
-    c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
-    v.parentElement.appendChild(c);
-  }catch{}
-}
-function _clearFrozenVideoFrame(){
-  const old = document.getElementById("vidLoopFreezeCanvas");
-  if(old) old.remove();
+  if(state.isTranscode && state.activeFile){
+    if(state.vidEndMode !== "loop" && state.isTranscodeLoop){
+      startTranscodeStream(currentAbsVideoSec(), !!state.forceTranscode);
+    }else if(state.vidEndMode === "loop" && !state.isTranscodeLoop && currentAbsVideoSec() <= 0.5){
+      startTranscodeStream(0, !!state.forceTranscode);
+    }
+  }
 }
 (()=>{
   const v = document.getElementById("vidEl");
@@ -3756,13 +3748,11 @@ function _clearFrozenVideoFrame(){
         }
       }
     });
-    v.addEventListener("playing", _clearFrozenVideoFrame);
     v.addEventListener("ended", ()=>{
       if(state.abLoop) return;
       if(state.vidEndMode === "loop"){
         if(state.isTranscode){
-          _freezeLastVideoFrame(v);
-          seekVideoTo(0);
+          startTranscodeStream(0, !!state.forceTranscode);
         }else{
           v.currentTime = 0;
           v.play().catch(()=>{});
@@ -3959,7 +3949,13 @@ function updateTrimUI(){
     : `Clip: ${fmtPrec(b-a)} (~${fmt(sz*estRatio)})`;
   renderStudioCutPills();
 }
-function currentAbsVideoSec(){ return (state.isTranscode ? state.transcodeOffsetSec : 0) + (document.getElementById("vidEl").currentTime||0); }
+function currentAbsVideoSec(){
+  const raw = (state.isTranscode ? state.transcodeOffsetSec : 0) + (document.getElementById("vidEl").currentTime||0);
+  if(state.isTranscode && state.isTranscodeLoop && state.vidDurationSec > 0.5){
+    return raw % state.vidDurationSec;
+  }
+  return raw;
+}
 function autoPreviewCut(){
   const a=parseFloat(document.getElementById("inRange").value);
   state.abLoop=true;
