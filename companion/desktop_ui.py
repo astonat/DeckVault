@@ -3562,8 +3562,14 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
   v.onloadedmetadata=()=>{
     const fd = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
     const nativeDur = (state.vidDurationSec > 0.5 && fd > 0.5) ? Math.min(state.vidDurationSec, fd) : (fd || state.vidDurationSec || 1);
-    const d = Math.max(1, state.isTranscode ? (state.vidDurationSec || fd || 1) : nativeDur);
-    state.vidDurationSec = d;
+    let d;
+    if(state.isTranscode){
+      d = state.vidDurationSec > 0.5 ? state.vidDurationSec : (fd || 1);
+      if(state.vidDurationSec > 0.5) d = state.vidDurationSec;
+    }else{
+      d = Math.max(1, nativeDur);
+      state.vidDurationSec = d;
+    }
     if(!state.isTranscode && state.pendingStartSec > 0.2 && state.pendingStartSec < d){
       v.currentTime = state.pendingStartSec;
       state.pendingStartSec = 0;
@@ -3621,6 +3627,7 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
     state.pendingStartSec = 0;
   }else{
     v.src=hostMediaUrl(fHost,"/api/stream",{path:f.path, v:Date.now()});
+    syncVidEndModeBtn();
     if(prefs.autoPlayVideos !== false){ v.play().catch(()=>{}); }
     else { v.pause(); document.getElementById("playPauseBtn").textContent="Play"; }
   }
@@ -3742,16 +3749,6 @@ function cycleVidEndMode(){
 (()=>{
   const v = document.getElementById("vidEl");
   if(v){
-    v.addEventListener("timeupdate", ()=>{
-      if(state.vidEndMode === "loop" && !state.abLoop && !state.isTranscode){
-        const fd = Number.isFinite(v.duration) && v.duration > 0.5 ? v.duration : Infinity;
-        const sd = state.vidDurationSec > 0.5 ? state.vidDurationSec : Infinity;
-        const d = Math.min(fd, sd);
-        if(Number.isFinite(d) && d > 0.5 && v.currentTime >= d - 0.12 && !v.paused){
-          v.currentTime = 0;
-        }
-      }
-    });
     v.addEventListener("ended", ()=>{
       if(state.abLoop) return;
       if(state.vidEndMode === "loop"){

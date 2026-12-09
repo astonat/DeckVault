@@ -42,7 +42,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.5.24"
+APP_VERSION = "1.5.25"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -5359,6 +5359,7 @@ def make_handler(rt: CompanionRuntime):
             sub_qs = parse_qs(query_str)
             raw_path = (sub_qs.get("path") or [""])[0]
             start_s = float((sub_qs.get("start") or ["0"])[0] or "0")
+            loop_stream = (sub_qs.get("loop") or ["0"])[0] == "1"
             if not raw_path:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Missing path"})
                 return
@@ -5366,12 +5367,15 @@ def make_handler(rt: CompanionRuntime):
                 f"http://{host['ip']}:{host['port']}/api/stream"
                 f"?path={url_quote(raw_path, safe='')}&token={url_quote(host['token'], safe='')}"
             )
+            fflags = "+genpts+igndts+nobuffer" if loop_stream else "+genpts+nobuffer"
             cmd = [
                 rt.media.ffmpeg, "-y", "-err_detect", "ignore_err",
-                "-fflags", "+genpts+nobuffer",
+                "-fflags", fflags,
                 "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "2",
             ]
-            if start_s > 0.05:
+            if loop_stream and start_s <= 0.05:
+                cmd.extend(["-stream_loop", "-1"])
+            elif start_s > 0.05:
                 cmd.extend(["-ss", f"{start_s:.3f}"])
             cmd.extend([
                 "-i", remote_url,
