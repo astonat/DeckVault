@@ -666,6 +666,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <span style="flex:1"></span>
 
       <button class="mini-btn" id="abLoopBtn" onclick="toggleAbLoop()">A-B Loop: Off</button>
+      <button class="mini-btn" id="vidEndModeBtn" onclick="cycleVidEndMode()" title="When video ends: Off, Loop Video, or Auto-Next">End: Off</button>
       <button class="mini-btn" onclick="cycleRotate()" id="hudRotBtn" title="Rotate 90°">Rot 0°</button>
       <select class="input" id="vidAspectSelect" onchange="setVideoAspect(this.value)" style="padding:3px 7px;font-size:11px" title="Video Aspect">
         <option value="auto">Aspect: Auto</option>
@@ -833,6 +834,17 @@ DESKTOP_APP_HTML = r"""<!doctype html>
     </div>
   </div>
   <div id="docBody" style="flex:1;overflow:auto;display:flex;align-items:center;justify-content:center;padding:16px"></div>
+</div>
+
+<!-- Render Job Details & Error Modal -->
+<div class="dialog-bg" id="jobDetailModal">
+  <div class="dialog" style="max-width:620px">
+    <div class="dialog-hdr">
+      <div><strong id="jobDetailTitle">Render Job</strong><div id="jobDetailSub" style="font-size:11px;color:var(--muted)"></div></div>
+      <button class="pill-btn" onclick="closeDialog('jobDetailModal')">Close</button>
+    </div>
+    <div class="dialog-body" id="jobDetailBody" style="display:flex;flex-direction:column;gap:10px"></div>
+  </div>
 </div>
 
 <!-- Cloud & Storage Apps Modal -->
@@ -2078,8 +2090,15 @@ function renderQueueDock(){
   list.forEach(j=>{
     const card = document.createElement("div");
     card.className = "job-card " + (j.status||"");
+    card.style.cursor = "pointer";
+    card.title = "Click to inspect full job details & restart";
+    card.onclick = (ev) => {
+      if(ev.target && ev.target.closest("button")) return;
+      openJobDetailModal(j.id);
+    };
     const pct = Math.max(0, Math.min(100, Number(j.progressPct||0)));
     const isActive = j.status==="running" || j.status==="queued";
+    const isErr = j.status==="error";
     const isDone = j.status==="done" && j.outputPath;
     const isMedia = j.outputMediaType==="video" || j.outputMediaType==="image";
     const sizeNote = (isDone && j.newSizeBytes>0) ? `<span>${fmt(j.newSizeBytes)}${j.savedBytes>0?` • Saved ${fmt(j.savedBytes)}`:""}</span>` : "";
@@ -2095,6 +2114,8 @@ function renderQueueDock(){
       </div>
       <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:1px">
         ${isActive?`<button class="mini-btn" data-cancel-job="${j.id}" style="color:var(--danger)" onclick="cancelJob('${j.id}')">✕ Cancel</button>`:""}
+        ${isErr?`<button class="mini-btn" style="border-color:var(--danger);color:var(--danger)" onclick="openJobDetailModal('${j.id}')">⚠ Inspect Error</button>`:""}
+        ${(isErr || j.status==="cancelled")?`<button class="mini-btn" style="border-color:var(--primary);color:var(--primary)" onclick="restartJobFromQueue('${j.id}')">↻ Restart</button>`:""}
         ${isDone?`<button class="mini-btn" style="border-color:var(--primary);color:var(--primary)" onclick="openQueuedOutput('${j.id}',false)">▶ Play / Open</button>`:""}
         ${isDone && j.outputMediaType==="video"?`<button class="mini-btn" onclick="openQueuedOutput('${j.id}',true)">✂ Edit / Cut</button>`:""}
         ${isDone && isMedia?`<button class="mini-btn" onclick="optimizeQueuedOutput('${j.id}','compress')">🗜</button><button class="mini-btn" onclick="optimizeQueuedOutput('${j.id}','upscale')">✨</button>`:""}
@@ -2103,6 +2124,60 @@ function renderQueueDock(){
     `;
     box.appendChild(card);
   });
+}
+let _activeJobDetailId = "";
+function openJobDetailModal(jobId){
+  const j = (state.jobs||[]).find(x=>x.id===jobId);
+  if(!j) return;
+  _activeJobDetailId = j.id;
+  document.getElementById("jobDetailTitle").textContent = j.title || "Render Job";
+  document.getElementById("jobDetailSub").textContent = `Status: ${(j.status||"").toUpperCase()} • Target: ${j.execNote||"This PC"} • Progress: ${Math.round(Number(j.progressPct||0))}%`;
+  const errBlock = j.error
+    ? `<div style="display:flex;flex-direction:column;gap:4px">
+         <div style="font-size:11px;font-weight:700;color:var(--danger)">Full Error Details</div>
+         <pre id="jobDetailErrPre" style="margin:0;padding:10px;border-radius:8px;background:#1a0d0f;border:1px solid #57282e;color:#ffb4b4;font-size:11.5px;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;user-select:text">${escHtml(j.error)}</pre>
+       </div>`
+    : `<div style="font-size:12px;color:var(--muted)">${escHtml(j.message || "No errors reported.")}</div>`;
+  document.getElementById("jobDetailBody").innerHTML = `
+    <div style="font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:4px;background:var(--card);padding:10px;border-radius:8px;border:1px solid var(--border)">
+      <div><strong>Job ID:</strong> <span style="user-select:text">${escHtml(j.id)}</span></div>
+      <div><strong>Source:</strong> <span style="word-break:break-all;user-select:text">${escHtml(j.sourcePath||j.sourceName||"—")}</span></div>
+      ${j.outputPath ? `<div><strong>Output:</strong> <span style="word-break:break-all;user-select:text">${escHtml(j.outputPath)}</span></div>` : ""}
+    </div>
+    ${errBlock}
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:4px">
+      ${j.error ? `<button class="mini-btn" onclick="copyJobDetailError()">Copy Error</button>` : ""}
+      <button class="pill-btn primary" onclick="restartJobFromQueue('${j.id}', true)">↻ Restart Job</button>
+      <button class="pill-btn" onclick="closeDialog('jobDetailModal')">Close</button>
+    </div>
+  `;
+  openDialog("jobDetailModal");
+}
+async function copyJobDetailError(){
+  const txt = document.getElementById("jobDetailErrPre")?.textContent || "";
+  if(!txt) return;
+  try{
+    await navigator.clipboard.writeText(txt);
+    showToast("Error copied to clipboard");
+  }catch{
+    showToast("Select the error text to copy");
+  }
+}
+async function restartJobFromQueue(jobId, closeAfter=false){
+  try{
+    const res = await sysFetch("/api/jobs/retry", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({id: jobId})
+    });
+    if(res && res.snapshot) applyJobSnapshot(res.snapshot);
+    else await pollJobsOnce();
+    if(res && res.job && res.job.type==="edit") state.activeStudioJobId = res.job.id;
+    if(closeAfter) closeDialog("jobDetailModal");
+    showToast("Job restarted in Render Queue");
+  }catch(e){
+    showToast("Restart failed: " + (e.message || e));
+  }
 }
 async function resolveQueuedFileItem(j){
   const ext = (j.outputName.split(".").pop()||"").toLowerCase();
@@ -3631,6 +3706,37 @@ async function openInExternalPlayer(){
 }
 function setVidSpeed(s){ document.getElementById("vidEl").playbackRate=parseFloat(s); }
 function toggleAbLoop(){ state.abLoop=!state.abLoop; document.getElementById("abLoopBtn").textContent="A-B Loop: "+(state.abLoop?"On":"Off"); updateTrimUI(); }
+state.vidEndMode = localStorage.getItem("dv_vid_end_mode") || "off";
+function syncVidEndModeBtn(){
+  const b = document.getElementById("vidEndModeBtn");
+  if(!b) return;
+  const lbl = state.vidEndMode === "loop" ? "Loop: On" : (state.vidEndMode === "next" ? "Auto-Next: On" : "End: Off");
+  b.textContent = lbl;
+  b.style.borderColor = state.vidEndMode !== "off" ? "var(--primary)" : "";
+  b.style.color = state.vidEndMode !== "off" ? "var(--primary)" : "";
+}
+function cycleVidEndMode(){
+  const order = ["off", "loop", "next"];
+  const idx = (order.indexOf(state.vidEndMode) + 1) % order.length;
+  state.vidEndMode = order[idx];
+  localStorage.setItem("dv_vid_end_mode", state.vidEndMode);
+  syncVidEndModeBtn();
+}
+(()=>{
+  const v = document.getElementById("vidEl");
+  if(v){
+    v.addEventListener("ended", ()=>{
+      if(state.abLoop) return;
+      if(state.vidEndMode === "loop"){
+        seekVideoTo(0);
+        v.play().catch(()=>{});
+      }else if(state.vidEndMode === "next"){
+        stepVideo(1);
+      }
+    });
+  }
+  syncVidEndModeBtn();
+})();
 function toggleCinemaFullscreen(){ document.getElementById("videoOverlay").classList.toggle("fullscreen-all"); requestAnimationFrame(layoutCinemaVideo); }
 
 /* Hover Storyboard Preview & Click/Drag Seek on Main Timeline */

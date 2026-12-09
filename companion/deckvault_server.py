@@ -42,7 +42,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.5.19"
+APP_VERSION = "1.5.20"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -1676,10 +1676,20 @@ class MediaService:
                                 "-avoid_negative_ts", "make_zero",
                                 seg_tmp,
                             ]
+                            def _seg_progress(info: Any, i: int = idx) -> None:
+                                if not on_progress:
+                                    return
+                                if isinstance(info, dict):
+                                    pct = float(info.get("progressPct", 0.0) or 0.0)
+                                    on_progress({**info, "progressPct": round(((i + pct / 100.0) / n_segs) * 90.0, 1)})
+                                else:
+                                    pct = float(info or 0.0)
+                                    on_progress({"progressPct": round(((i + pct / 100.0) / n_segs) * 90.0, 1), "speed": "", "remainingSec": None})
+
                             self._run_ffmpeg_with_progress(
                                 seg_cmd,
                                 seg_dur,
-                                (lambda p, i=idx: on_progress(int(((i + p / 100.0) / n_segs) * 90))) if on_progress else None,
+                                _seg_progress if on_progress else None,
                                 proc_holder,
                                 f"ffmpeg segment {idx + 1} failed",
                             )
@@ -3177,6 +3187,7 @@ class JobManager:
             "newSizeBytes": 0,
             "savedBytes": 0,
             "error": "",
+            "payload": dict(payload),
         }
         with self._lock:
             self._jobs[job_id] = rec
@@ -3191,6 +3202,17 @@ class JobManager:
                         self._order.remove(old_id)
         self._q.put((job_id, route, dict(payload)))
         return dict(rec)
+
+    def retry(self, job_id: str) -> dict[str, Any]:
+        with self._lock:
+            rec = self._jobs.get(job_id)
+            if not rec:
+                raise KeyError("Job not found")
+            job_type = rec.get("type")
+            payload = rec.get("payload")
+        if not job_type or not isinstance(payload, dict):
+            raise ValueError("Job payload unavailable for restart")
+        return self.enqueue(str(job_type), dict(payload))
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -4840,6 +4862,10 @@ def make_handler(rt: CompanionRuntime):
                 elif route == "/api/jobs/cancel":
                     job_id = str(body.get("id", "")).strip()
                     job = rt.jobs.cancel(job_id)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "job": job, "snapshot": rt.jobs.snapshot()})
+                elif route == "/api/jobs/retry":
+                    job_id = str(body.get("id") or body.get("jobId") or "").strip()
+                    job = rt.jobs.retry(job_id)
                     self._send_json(HTTPStatus.OK, {"ok": True, "job": job, "snapshot": rt.jobs.snapshot()})
                 elif route == "/api/jobs/clear":
                     removed = rt.jobs.clear_finished()
