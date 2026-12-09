@@ -42,7 +42,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.5.23"
+APP_VERSION = "1.5.24"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -1084,7 +1084,12 @@ class MediaService:
         v_d = v_stream or {}
         a_d = a_stream or {}
 
-        dur_s = float(fmt.get("duration") or v_d.get("duration") or 0.0)
+        fmt_dur = float(fmt.get("duration") or 0.0)
+        vid_dur = float(v_d.get("duration") or 0.0)
+        if fmt_dur > 0.5 and vid_dur > 0.5:
+            dur_s = min(fmt_dur, vid_dur)
+        else:
+            dur_s = vid_dur or fmt_dur
         fps = 0.0
         rate_str = v_d.get("r_frame_rate") or v_d.get("avg_frame_rate") or "0/1"
         if "/" in str(rate_str):
@@ -5220,13 +5225,15 @@ def make_handler(rt: CompanionRuntime):
             ext = os.path.splitext(file_path)[1].lower()
             can_copy_video = (
                 (not force_transcode)
+                and (not loop_stream)
                 and vcodec in ("h264", "avc1", "avc")
                 and fps <= 90.0
                 and ext in (".mp4", ".m4v", ".mov", ".mkv", ".ts", ".m2ts", ".mts", ".flv")
             )
-            can_copy_audio = (not force_transcode) and acodec in ("aac", "mp4a", "mp3")
+            can_copy_audio = (not force_transcode) and (not loop_stream) and acodec in ("aac", "mp4a", "mp3")
 
-            cmd = [rt.media.ffmpeg, "-y", "-err_detect", "ignore_err", "-fflags", "+genpts+nobuffer"]
+            fflags = "+genpts+igndts+nobuffer" if loop_stream else "+genpts+nobuffer"
+            cmd = [rt.media.ffmpeg, "-y", "-err_detect", "ignore_err", "-fflags", fflags]
             if loop_stream and start_s <= 0.05:
                 cmd.extend(["-stream_loop", "-1"])
             elif start_s > 0.05:

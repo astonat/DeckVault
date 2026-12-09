@@ -3561,7 +3561,8 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
   };
   v.onloadedmetadata=()=>{
     const fd = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
-    const d = Math.max(1, state.isTranscode ? (state.vidDurationSec || fd || 1) : (fd || state.vidDurationSec || 1));
+    const nativeDur = (state.vidDurationSec > 0.5 && fd > 0.5) ? Math.min(state.vidDurationSec, fd) : (fd || state.vidDurationSec || 1);
+    const d = Math.max(1, state.isTranscode ? (state.vidDurationSec || fd || 1) : nativeDur);
     state.vidDurationSec = d;
     if(!state.isTranscode && state.pendingStartSec > 0.2 && state.pendingStartSec < d){
       v.currentTime = state.pendingStartSec;
@@ -3742,8 +3743,11 @@ function cycleVidEndMode(){
   const v = document.getElementById("vidEl");
   if(v){
     v.addEventListener("timeupdate", ()=>{
-      if(state.vidEndMode === "loop" && !state.abLoop && !state.isTranscode && Number.isFinite(v.duration) && v.duration > 0.5){
-        if(v.currentTime >= v.duration - 0.12 && !v.paused){
+      if(state.vidEndMode === "loop" && !state.abLoop && !state.isTranscode){
+        const fd = Number.isFinite(v.duration) && v.duration > 0.5 ? v.duration : Infinity;
+        const sd = state.vidDurationSec > 0.5 ? state.vidDurationSec : Infinity;
+        const d = Math.min(fd, sd);
+        if(Number.isFinite(d) && d > 0.5 && v.currentTime >= d - 0.12 && !v.paused){
           v.currentTime = 0;
         }
       }
@@ -3754,8 +3758,7 @@ function cycleVidEndMode(){
         if(state.isTranscode){
           startTranscodeStream(0, !!state.forceTranscode);
         }else{
-          v.currentTime = 0;
-          v.play().catch(()=>{});
+          startTranscodeStream(0, true);
         }
       }else if(state.vidEndMode === "next"){
         stepVideo(1);
