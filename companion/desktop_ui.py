@@ -2170,8 +2170,8 @@ async function restartJobFromQueue(jobId, closeAfter=false){
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({id: jobId})
     });
-    if(res && res.snapshot) applyJobSnapshot(res.snapshot);
-    else await pollJobsOnce();
+    if(res && res.snapshot) applyJobsSnapshot(res.snapshot);
+    else await refreshJobs(true);
     if(res && res.job && res.job.type==="edit") state.activeStudioJobId = res.job.id;
     if(closeAfter) closeDialog("jobDetailModal");
     showToast("Job restarted in Render Queue");
