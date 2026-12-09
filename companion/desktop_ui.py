@@ -291,6 +291,11 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 
   .studio-drawer{background:var(--panel);border-top:1px solid var(--border);padding:16px 18px 11px;display:none;flex-direction:column;gap:9px;max-height:44vh;overflow-y:auto;flex-shrink:0}
   .studio-drawer.open{display:flex}
+  .dv-cut-pills{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .dv-cut-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;background:var(--card);color:var(--muted);border:1px solid var(--border);cursor:pointer}
+  .dv-cut-pill.active{background:var(--primary);color:#0b0d10;border-color:var(--primary);font-weight:700}
+  .dv-cut-del{opacity:0.75;font-weight:700;padding:0 2px}
+  .dv-cut-del:hover{opacity:1}
   .sb-strip{position:relative;height:56px;margin:10px 8px 2px;cursor:pointer;user-select:none}
   .sb-frames{position:relative;width:100%;height:100%;border-radius:10px;overflow:hidden;background:var(--card);border:1px solid var(--border)}
   .sb-row{display:flex;height:100%;width:100%}
@@ -722,9 +727,11 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <button class="mini-btn" onclick="nudgeTrim(true,0.5)">In +0.5s</button>
       <button class="mini-btn" onclick="nudgeTrim(false,-0.5)">Out -0.5s</button>
       <button class="mini-btn" onclick="nudgeTrim(false,0.5)">Out +0.5s</button>
+      <button class="mini-btn" onclick="addStudioCut()" style="border-color:var(--primary);color:var(--primary)">+ Add Cut</button>
       <button class="mini-btn" onclick="previewTrim()" style="border-color:var(--primary);color:var(--primary)">Preview Cut &amp; Crop</button>
       <span class="mini-btn" id="trimEstLbl">Full clip</span>
     </div>
+    <div id="studioCutPills" class="dv-cut-pills"></div>
 
     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-top:4px;border-top:1px solid var(--border)">
       <strong style="font-size:11px;color:var(--primary)">Crop & Transform:</strong>
@@ -1460,7 +1467,7 @@ const state = {
   transferHostId: "",
   transferPath: "",
   transferParent: "",
-  edit: { cropActive:false, cropPreview:false, x:0, y:0, w:1, h:1, rotate:0, flipH:false, flipV:false, muteOut:false },
+  edit: { cropActive:false, cropPreview:false, x:0, y:0, w:1, h:1, rotate:0, flipH:false, flipV:false, muteOut:false, segments:[{start:0,end:0}], activeSegIdx:0 },
   abLoop: false,
   isTranscode: false,
   transcodeOffsetSec: 0,
@@ -3725,8 +3732,70 @@ function onTrimSlider(){
   if(a>b-0.3){ a=Math.max(0,b-0.3); document.getElementById("inRange").value=a; }
   updateTrimUI();
 }
+function ensureStudioSegments(dur){
+  if(!Array.isArray(state.edit.segments) || state.edit.segments.length===0){
+    state.edit.segments=[{start:0, end:dur||0}];
+    state.edit.activeSegIdx=0;
+  }
+  if(state.edit.activeSegIdx<0 || state.edit.activeSegIdx>=state.edit.segments.length){
+    state.edit.activeSegIdx=0;
+  }
+  return state.edit.segments[state.edit.activeSegIdx];
+}
+function renderStudioCutPills(){
+  const box=document.getElementById("studioCutPills");
+  if(!box) return;
+  const segs=state.edit.segments||[];
+  const activeIdx=state.edit.activeSegIdx||0;
+  box.innerHTML=segs.map((seg,idx)=>`
+    <button type="button" class="dv-cut-pill ${idx===activeIdx?"active":""}" onclick="selectStudioCut(${idx})">
+      <span>Cut ${idx+1} · ${fmtPrec(seg.start)}–${fmtPrec(seg.end)}</span>
+      ${segs.length>1?`<span class="dv-cut-del" onclick="removeStudioCut(${idx}, event)" title="Remove cut">×</span>`:""}
+    </button>
+  `).join("");
+}
+function addStudioCut(){
+  const d=Math.max(0.5, parseFloat(document.getElementById("outRange").max)||1);
+  const segs=state.edit.segments||[{start:0,end:d}];
+  const last=segs[segs.length-1]||{end:0};
+  let newStart=Math.min(Math.max(0, d-0.5), (last.end||0)+1.0);
+  const cur=currentAbsVideoSec();
+  if(cur>0.2 && cur<d-0.5) newStart=cur;
+  if(newStart>=d-0.3) newStart=Math.max(0, d-3.0);
+  const newEnd=Math.min(d, newStart+Math.min(4.0, Math.max(0.5, d-newStart)));
+  segs.push({start:Number(newStart.toFixed(2)), end:Number(newEnd.toFixed(2))});
+  state.edit.segments=segs;
+  state.edit.activeSegIdx=segs.length-1;
+  document.getElementById("inRange").value=newStart;
+  document.getElementById("outRange").value=newEnd;
+  updateTrimUI();
+  seekVideoTo(newStart);
+}
+function selectStudioCut(idx){
+  const segs=state.edit.segments||[];
+  if(idx<0 || idx>=segs.length) return;
+  state.edit.activeSegIdx=idx;
+  const seg=segs[idx];
+  document.getElementById("inRange").value=seg.start;
+  document.getElementById("outRange").value=seg.end;
+  updateTrimUI();
+  seekVideoTo(seg.start);
+}
+function removeStudioCut(idx, ev){
+  if(ev && ev.stopPropagation) ev.stopPropagation();
+  const segs=state.edit.segments||[];
+  if(segs.length<=1) return;
+  segs.splice(idx, 1);
+  if(state.edit.activeSegIdx>=segs.length) state.edit.activeSegIdx=segs.length-1;
+  const seg=segs[state.edit.activeSegIdx];
+  document.getElementById("inRange").value=seg.start;
+  document.getElementById("outRange").value=seg.end;
+  updateTrimUI();
+}
 function updateTrimUI(){
   const a=parseFloat(document.getElementById("inRange").value), b=parseFloat(document.getElementById("outRange").value), d=Math.max(0.01,parseFloat(document.getElementById("outRange").max)||1);
+  const activeSeg=ensureStudioSegments(d);
+  activeSeg.start=a; activeSeg.end=b;
   const aPct=Math.max(0,Math.min(100,(a/d)*100)), bPct=Math.max(aPct,Math.min(100,(b/d)*100));
   document.getElementById("inLbl").textContent=fmtPrec(a);
   document.getElementById("outLbl").textContent=fmtPrec(b);
@@ -3739,8 +3808,13 @@ function updateTrimUI(){
   const ab=document.getElementById("vidAbBar");
   ab.style.display=state.abLoop?"block":"none";
   ab.style.left=aPct.toFixed(2)+"%"; ab.style.width=Math.max(0,bPct-aPct).toFixed(2)+"%";
-  const estRatio=Math.max(0,b-a)/d, sz=state.activeFile?.sizeBytes||0;
-  document.getElementById("trimEstLbl").textContent=`Clip: ${fmtPrec(b-a)} (~${fmt(sz*estRatio)})`;
+  const segs=state.edit.segments||[{start:a,end:b}];
+  const totalSec=segs.reduce((acc,s)=>acc+Math.max(0,(s.end||0)-(s.start||0)),0);
+  const estRatio=Math.max(0,totalSec)/d, sz=state.activeFile?.sizeBytes||0;
+  document.getElementById("trimEstLbl").textContent=segs.length>1
+    ? `Stitched (${segs.length} cuts): ${fmtPrec(totalSec)} (~${fmt(sz*estRatio)})`
+    : `Clip: ${fmtPrec(b-a)} (~${fmt(sz*estRatio)})`;
+  renderStudioCutPills();
 }
 function currentAbsVideoSec(){ return (state.isTranscode ? state.transcodeOffsetSec : 0) + (document.getElementById("vidEl").currentTime||0); }
 function autoPreviewCut(){
@@ -4108,6 +4182,10 @@ async function executeStudioEdit(queueOnly=false){
       path: state.activeFile.path,
       startMs: Math.round(parseFloat(document.getElementById("inRange").value)*1000),
       endMs: Math.round(parseFloat(document.getElementById("outRange").value)*1000),
+      segments: (state.edit.segments||[]).map(s=>({
+        startMs: Math.round((s.start||0)*1000),
+        endMs: Math.round((s.end||0)*1000)
+      })),
       crop: cropPayload,
       rotate: e.rotate,
       flipH: e.flipH,

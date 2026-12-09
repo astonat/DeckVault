@@ -1555,6 +1555,7 @@ class MediaService:
         fade_sec: float = 0.0,
         normalize_audio: bool = False,
         output_dir: str = "",
+        segments: list[dict[str, Any]] | None = None,
         on_progress: Any = None,
         proc_holder: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -1570,10 +1571,27 @@ class MediaService:
         audio_codec_l = str(meta.get("audioCodec") or "").lower()
         has_audio = bool(meta.get("hasAudio") or audio_codec_l)
         total_ms = meta.get("durationMs", 0)
-        if total_ms > 0:
-            end_ms = min(end_ms, total_ms) if end_ms > 0 else total_ms
-        if start_ms < 0 or end_ms <= start_ms + 200:
-            raise ValueError("Selected duration must be at least 200ms")
+        valid_segments: list[tuple[int, int]] = []
+        if segments and isinstance(segments, list):
+            for seg in segments:
+                if not isinstance(seg, dict):
+                    continue
+                s_ms = max(0, int(seg.get("startMs", 0) or 0))
+                e_ms = int(seg.get("endMs", 0) or 0)
+                if total_ms > 0:
+                    e_ms = min(e_ms, total_ms) if e_ms > 0 else total_ms
+                if e_ms > s_ms + 200:
+                    valid_segments.append((s_ms, e_ms))
+
+        if len(valid_segments) == 1:
+            start_ms, end_ms = valid_segments[0]
+        elif not valid_segments:
+            if total_ms > 0:
+                end_ms = min(end_ms, total_ms) if end_ms > 0 else total_ms
+            if start_ms < 0 or end_ms <= start_ms + 200:
+                raise ValueError("Selected duration must be at least 200ms")
+
+        is_multi_cut = len(valid_segments) > 1
 
         has_crop = False
         crop_filter = ""
@@ -1614,11 +1632,15 @@ class MediaService:
             or bool(normalize_audio)
         )
 
-        if not needs_reencode and save_mode == "overwrite" and not output_dir:
+        if not is_multi_cut and not needs_reencode and save_mode == "overwrite" and not output_dir:
             return self.trim_and_replace(path, start_ms, end_ms, mode, crf, recycle_original, on_progress, proc_holder)
 
         start_s = start_ms / 1000.0
-        dur_s = (end_ms - start_ms) / 1000.0
+        dur_s = (
+            sum((e - s) / 1000.0 for s, e in valid_segments)
+            if is_multi_cut
+            else (end_ms - start_ms) / 1000.0
+        )
         out_dur_s = dur_s / spd
         parent = os.path.dirname(path)
         ext = os.path.splitext(os.path.basename(path))[1]
@@ -1634,17 +1656,69 @@ class MediaService:
                     and audio_codec_l not in ("aac", "mp3", "alac", "ac3", "eac3", "opus")
                 ):
                     audio_copy_args = ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
-                cmd = [
-                    self.ffmpeg, "-y",
-                    "-ss", f"{start_s:.3f}",
-                    "-i", path,
-                    "-t", f"{dur_s:.3f}",
-                    "-map", "0:v?", "-map", "0:a?", "-map", "0:s?",
-                    *audio_copy_args,
-                    "-avoid_negative_ts", "make_zero",
-                    tmp_path,
-                ]
-                self._run_ffmpeg_with_progress(cmd, dur_s, on_progress, proc_holder, "ffmpeg edit failed")
+                if is_multi_cut:
+                    seg_files: list[str] = []
+                    concat_list_path = os.path.join(parent, f".deckvault_concat_{uuid.uuid4().hex}.txt")
+                    try:
+                        n_segs = len(valid_segments)
+                        for idx, (s_ms, e_ms) in enumerate(valid_segments):
+                            seg_tmp = os.path.join(parent, f".deckvault_seg_{idx}_{uuid.uuid4().hex}{out_ext}")
+                            seg_files.append(seg_tmp)
+                            s_sec = s_ms / 1000.0
+                            seg_dur = (e_ms - s_ms) / 1000.0
+                            seg_cmd = [
+                                self.ffmpeg, "-y",
+                                "-ss", f"{s_sec:.3f}",
+                                "-i", path,
+                                "-t", f"{seg_dur:.3f}",
+                                "-map", "0:v?", "-map", "0:a?", "-map", "0:s?",
+                                *audio_copy_args,
+                                "-avoid_negative_ts", "make_zero",
+                                seg_tmp,
+                            ]
+                            self._run_ffmpeg_with_progress(
+                                seg_cmd,
+                                seg_dur,
+                                (lambda p, i=idx: on_progress(int(((i + p / 100.0) / n_segs) * 90))) if on_progress else None,
+                                proc_holder,
+                                f"ffmpeg segment {idx + 1} failed",
+                            )
+                        with open(concat_list_path, "w", encoding="utf-8") as cf:
+                            for sf in seg_files:
+                                escaped_sf = sf.replace("'", "'\\''")
+                                cf.write(f"file '{escaped_sf}'\n")
+                        concat_cmd = [
+                            self.ffmpeg, "-y",
+                            "-f", "concat", "-safe", "0",
+                            "-i", concat_list_path,
+                            "-c", "copy",
+                            tmp_path,
+                        ]
+                        self._run_ffmpeg_with_progress(concat_cmd, dur_s, on_progress, proc_holder, "ffmpeg concat failed")
+                    finally:
+                        for sf in seg_files:
+                            if os.path.exists(sf):
+                                try:
+                                    os.remove(sf)
+                                except Exception:
+                                    pass
+                        if os.path.exists(concat_list_path):
+                            try:
+                                os.remove(concat_list_path)
+                            except Exception:
+                                pass
+                else:
+                    cmd = [
+                        self.ffmpeg, "-y",
+                        "-ss", f"{start_s:.3f}",
+                        "-i", path,
+                        "-t", f"{dur_s:.3f}",
+                        "-map", "0:v?", "-map", "0:a?", "-map", "0:s?",
+                        *audio_copy_args,
+                        "-avoid_negative_ts", "make_zero",
+                        tmp_path,
+                    ]
+                    self._run_ffmpeg_with_progress(cmd, dur_s, on_progress, proc_holder, "ffmpeg edit failed")
             else:
                 vf_parts: list[str] = []
                 if rot == 90:
@@ -1694,21 +1768,58 @@ class MediaService:
                         af_parts.append(f"atempo={rem:.4f}")
 
                 crf = max(16, min(32, int(crf)))
-                cmd = [
-                    self.ffmpeg, "-y",
-                    "-ss", f"{start_s:.3f}",
-                    "-i", path,
-                    "-t", f"{dur_s:.3f}",
-                    "-map", "0:v:0",
-                ]
-                if mute_audio:
-                    cmd.append("-an")
+                if is_multi_cut:
+                    fc_parts: list[str] = []
+                    n_segs = len(valid_segments)
+                    use_audio = has_audio and not mute_audio
+                    for idx, (s_ms, e_ms) in enumerate(valid_segments):
+                        s_sec = s_ms / 1000.0
+                        e_sec = e_ms / 1000.0
+                        fc_parts.append(f"[0:v]trim=start={s_sec:.3f}:end={e_sec:.3f},setpts=PTS-STARTPTS[v{idx}]")
+                        if use_audio:
+                            fc_parts.append(f"[0:a]atrim=start={s_sec:.3f}:end={e_sec:.3f},asetpts=PTS-STARTPTS[a{idx}]")
+                    if use_audio:
+                        c_in = "".join(f"[v{i}][a{i}]" for i in range(n_segs))
+                        fc_parts.append(f"{c_in}concat=n={n_segs}:v=1:a=1[vcat][acat]")
+                    else:
+                        c_in = "".join(f"[v{i}]" for i in range(n_segs))
+                        fc_parts.append(f"{c_in}concat=n={n_segs}:v=1:a=0[vcat]")
+                    if vf_parts:
+                        fc_parts.append(f"[vcat]{','.join(vf_parts)}[vout]")
+                        v_map = "[vout]"
+                    else:
+                        v_map = "[vcat]"
+                    if use_audio and af_parts:
+                        fc_parts.append(f"[acat]{','.join(af_parts)}[aout]")
+                        a_map = "[aout]"
+                    else:
+                        a_map = "[acat]"
+                    cmd = [
+                        self.ffmpeg, "-y",
+                        "-i", path,
+                        "-filter_complex", ";".join(fc_parts),
+                        "-map", v_map,
+                    ]
+                    if mute_audio or not has_audio:
+                        cmd.append("-an")
+                    else:
+                        cmd.extend(["-map", a_map])
                 else:
-                    cmd.extend(["-map", "0:a?"])
-                if vf_parts:
-                    cmd.extend(["-vf", ",".join(vf_parts)])
-                if af_parts and has_audio and not mute_audio:
-                    cmd.extend(["-af", ",".join(af_parts)])
+                    cmd = [
+                        self.ffmpeg, "-y",
+                        "-ss", f"{start_s:.3f}",
+                        "-i", path,
+                        "-t", f"{dur_s:.3f}",
+                        "-map", "0:v:0",
+                    ]
+                    if mute_audio:
+                        cmd.append("-an")
+                    else:
+                        cmd.extend(["-map", "0:a?"])
+                    if vf_parts:
+                        cmd.extend(["-vf", ",".join(vf_parts)])
+                    if af_parts and has_audio and not mute_audio:
+                        cmd.extend(["-af", ",".join(af_parts)])
                 cmd.extend([
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
                     "-pix_fmt", "yuv420p",
@@ -3405,6 +3516,7 @@ class CompanionRuntime:
                 fade_sec=float(body.get("fadeSec", 0.0) or 0.0),
                 normalize_audio=bool(body.get("normalizeAudio", False)),
                 output_dir=out_dir,
+                segments=body.get("segments"),
                 on_progress=on_progress,
                 proc_holder=proc_holder,
             )
