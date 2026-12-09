@@ -3577,6 +3577,7 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
     updateCropBoxDOM();
     updateTransformButtons();
     updateCinemaTimeHUD();
+    syncVidEndModeBtn();
   };
   v.ontimeupdate=updateCinemaTimeHUD;
   v.onseeking=updateCinemaTimeHUD;
@@ -3727,13 +3728,40 @@ function cycleVidEndMode(){
   localStorage.setItem("dv_vid_end_mode", state.vidEndMode);
   syncVidEndModeBtn();
 }
+function _freezeLastVideoFrame(v){
+  try{
+    if(!v || !v.videoWidth || !v.videoHeight || !v.parentElement) return;
+    _clearFrozenVideoFrame();
+    const c = document.createElement("canvas");
+    c.id = "vidLoopFreezeCanvas";
+    c.width = v.videoWidth;
+    c.height = v.videoHeight;
+    const r = v.getBoundingClientRect(), pr = v.parentElement.getBoundingClientRect();
+    c.style.cssText = `position:absolute;left:${r.left-pr.left}px;top:${r.top-pr.top}px;width:${r.width}px;height:${r.height}px;pointer-events:none;z-index:4;object-fit:contain;`;
+    c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+    v.parentElement.appendChild(c);
+  }catch{}
+}
+function _clearFrozenVideoFrame(){
+  const old = document.getElementById("vidLoopFreezeCanvas");
+  if(old) old.remove();
+}
 (()=>{
   const v = document.getElementById("vidEl");
   if(v){
+    v.addEventListener("timeupdate", ()=>{
+      if(state.vidEndMode === "loop" && !state.abLoop && !state.isTranscode && Number.isFinite(v.duration) && v.duration > 0.5){
+        if(v.currentTime >= v.duration - 0.12 && !v.paused){
+          v.currentTime = 0;
+        }
+      }
+    });
+    v.addEventListener("playing", _clearFrozenVideoFrame);
     v.addEventListener("ended", ()=>{
       if(state.abLoop) return;
       if(state.vidEndMode === "loop"){
         if(state.isTranscode){
+          _freezeLastVideoFrame(v);
           seekVideoTo(0);
         }else{
           v.currentTime = 0;
