@@ -1,4 +1,4 @@
-# DeckVault — Multi-Device OLED Media Studio & LAN File Fleet
+# DeckVault — Multi-Device Media Studio & LAN File Fleet
 
 **DeckVault** turns your Windows PC, Windows Laptop, Android Phone/Tablet, and iOS devices into a unified pitch-black (`#000000` OLED) file browser, video studio, and cross-device transfer hub over local Wi-Fi — with no cloud upload required.
 
