@@ -534,3 +534,65 @@ enum DeckVaultFormatters {
         return "\(width)x\(height)"
     }
 }
+
+enum JobStatusIOS: String, Codable, Equatable {
+    case queued
+    case running
+    case done
+    case failed
+    case cancelled
+
+    var label: String {
+        switch self {
+        case .queued: return "Queued"
+        case .running: return "Running"
+        case .done: return "Done"
+        case .failed: return "Failed"
+        case .cancelled: return "Cancelled"
+        }
+    }
+
+    var isActive: Bool {
+        self == .queued || self == .running
+    }
+}
+
+struct QueueJobItemIOS: Identifiable {
+    let id: UUID
+    let file: FileItemIOS
+    let host: SavedHostIOS
+    let forceConvert: Bool
+    let kindLabel: String
+    var status: JobStatusIOS
+    var statusMessage: String
+    var progress: Double?
+    let createdAt: Date
+    var completedAt: Date?
+    var errorText: String?
+
+    init(
+        id: UUID = UUID(),
+        file: FileItemIOS,
+        host: SavedHostIOS,
+        forceConvert: Bool,
+        kindLabel: String,
+        status: JobStatusIOS = .queued,
+        statusMessage: String = "Waiting in queue...",
+        progress: Double? = nil,
+        createdAt: Date = Date(),
+        completedAt: Date? = nil,
+        errorText: String? = nil
+    ) {
+        self.id = id
+        self.file = file
+        self.host = host
+        self.forceConvert = forceConvert
+        self.kindLabel = kindLabel
+        self.status = status
+        self.statusMessage = statusMessage
+        self.progress = progress
+        self.createdAt = createdAt
+        self.completedAt = completedAt
+        self.errorText = errorText
+    }
+}

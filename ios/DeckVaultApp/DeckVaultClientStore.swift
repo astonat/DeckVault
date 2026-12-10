@@ -37,9 +37,17 @@ final class DeckVaultClientStore: ObservableObject {
 
     @Published var isSelectMode = false
     @Published var selectedPaths: Set<String> = []
+    @Published var jobs: [QueueJobItemIOS] = []
 
     weak var peerServer: DeckVaultPeerServer?
     weak var prefs: DeckVaultPrefsIOS?
+
+    private var activeJobTask: Task<Void, Never>?
+    private var activeJobId: UUID?
+
+    var activeJobsCount: Int {
+        jobs.filter { $0.status.isActive }.count
+    }
 
     private let hostsKey = "dv_saved_hosts_v1"
     private let activeHostKey = "dv_active_host_id_v1"
@@ -953,54 +961,161 @@ final class DeckVaultClientStore: ObservableObject {
     }
 
     func convertAndSaveToPhotos(file: FileItemIOS) async {
-        await saveFileToPhotos(file: file, forceConvert: true)
+        enqueueSaveJob(file: file, forceConvert: true)
     }
 
     func saveFileToPhotos(file: FileItemIOS, forceConvert: Bool = false) async {
-        guard let host = activeHost else { return }
-        if host.isLocalDevice && file.path.hasPrefix("ph://") {
+        enqueueSaveJob(file: file, forceConvert: forceConvert)
+    }
+
+    func enqueueSaveJob(file: FileItemIOS, host: SavedHostIOS? = nil, forceConvert: Bool = false) {
+        guard let targetHost = host ?? activeHost else { return }
+        if targetHost.isLocalDevice && file.path.hasPrefix("ph://") {
             showToast("Already in iPhone Photos")
             return
         }
 
-        if file.isVideo, !host.isLocalDevice, host.ffmpeg,
-           (forceConvert || MediaSaverIOS.isNonAppleContainer(file.name)) {
-            do {
+        let kind = forceConvert ? "Convert & Save" : (file.isVideo ? "Save Video" : "Save Photo")
+        let alreadyBusy = activeJobTask != nil || jobs.contains(where: { $0.status == .queued })
+        let job = QueueJobItemIOS(
+            file: file,
+            host: targetHost,
+            forceConvert: forceConvert,
+            kindLabel: kind,
+            status: .queued,
+            statusMessage: alreadyBusy ? "Waiting in queue..." : "Starting..."
+        )
+        jobs.append(job)
+        if alreadyBusy {
+            showToast("Queued \(file.name) (#\(activeJobsCount))")
+        }
+        processNextJobIfNeeded()
+    }
+
+    func cancelJob(id: UUID) {
+        guard let idx = jobs.firstIndex(where: { $0.id == id }) else { return }
+        if jobs[idx].status == .queued {
+            jobs[idx].status = .cancelled
+            jobs[idx].statusMessage = "Cancelled"
+            jobs[idx].completedAt = Date()
+        } else if jobs[idx].status == .running && activeJobId == id {
+            jobs[idx].status = .cancelled
+            jobs[idx].statusMessage = "Cancelling..."
+            activeJobTask?.cancel()
+        }
+    }
+
+    func retryJob(id: UUID) {
+        guard let idx = jobs.firstIndex(where: { $0.id == id }) else { return }
+        guard jobs[idx].status == .failed || jobs[idx].status == .cancelled else { return }
+        jobs[idx].status = .queued
+        jobs[idx].statusMessage = "Waiting in queue..."
+        jobs[idx].errorText = nil
+        jobs[idx].progress = nil
+        jobs[idx].completedAt = nil
+        processNextJobIfNeeded()
+    }
+
+    func clearFinishedJobs() {
+        jobs.removeAll { !$0.status.isActive }
+    }
+
+    private func updateJob(_ id: UUID, _ mutate: (inout QueueJobItemIOS) -> Void) {
+        guard let idx = jobs.firstIndex(where: { $0.id == id }) else { return }
+        mutate(&jobs[idx])
+    }
+
+    private func processNextJobIfNeeded() {
+        guard activeJobTask == nil else { return }
+        guard let nextIdx = jobs.firstIndex(where: { $0.status == .queued }) else {
+            uploadProgressText = ""
+            transferProgressFraction = 0
+            return
+        }
+        let jobId = jobs[nextIdx].id
+        activeJobId = jobId
+        jobs[nextIdx].status = .running
+        jobs[nextIdx].statusMessage = "Preparing \(jobs[nextIdx].file.name)..."
+
+        activeJobTask = Task { [weak self] in
+            guard let self else { return }
+            await self.executeSaveJob(jobId: jobId)
+            self.activeJobTask = nil
+            self.activeJobId = nil
+            self.processNextJobIfNeeded()
+        }
+    }
+
+    private func executeSaveJob(jobId: UUID) async {
+        guard let snapshot = jobs.first(where: { $0.id == jobId }) else { return }
+        let file = snapshot.file
+        let host = snapshot.host
+        let forceConvert = snapshot.forceConvert
+
+        func setStatus(_ text: String, progress: Double? = nil) {
+            self.uploadProgressText = text
+            if let p = progress {
+                self.transferProgressFraction = p
+            }
+            self.updateJob(jobId) { job in
+                guard job.status == .running else { return }
+                job.statusMessage = text
+                if let p = progress {
+                    job.progress = p
+                }
+            }
+        }
+
+        do {
+            try Task.checkCancellation()
+
+            if file.isVideo, !host.isLocalDevice, host.ffmpeg,
+               (forceConvert || MediaSaverIOS.isNonAppleContainer(file.name)) {
+                setStatus("Converting \(file.name) on \(host.name)...")
                 if let outcome = try await MediaSaverIOS.saveRemoteVideoDirectlyToPhotos(
                     host: host,
                     remotePath: file.path,
                     filename: file.name,
-                    onStatus: { status in self.uploadProgressText = status }
+                    onStatus: { status in
+                        Task { @MainActor in setStatus(status) }
+                    }
                 ) {
-                    uploadProgressText = ""
+                    try Task.checkCancellation()
                     peerServer?.refreshPhotosStats()
+                    let doneText: String
                     switch outcome {
                     case .savedToPhotos:
-                        showToast("Converted & saved to iPhone Photos")
+                        doneText = "Converted & saved to iPhone Photos"
                     case .savedToFiles(_, let reason):
-                        showToast(reason)
+                        doneText = reason
                     }
+                    updateJob(jobId) {
+                        $0.status = .done
+                        $0.statusMessage = doneText
+                        $0.progress = 1.0
+                        $0.completedAt = Date()
+                    }
+                    showToast("\(file.name): \(doneText)")
                     return
                 }
-            } catch {
-                uploadProgressText = ""
-                showToast("Convert & save failed: \(error.localizedDescription)")
-                return
             }
-        }
 
-        let localURL: URL?
-        if host.isLocalDevice {
-            localURL = URL(fileURLWithPath: file.path)
-        } else {
-            localURL = await downloadToTemp(file: file)
-        }
-        guard let url = localURL else { return }
-        defer { if !host.isLocalDevice { try? FileManager.default.removeItem(at: url) } }
+            try Task.checkCancellation()
+            let localURL: URL?
+            if host.isLocalDevice {
+                localURL = URL(fileURLWithPath: file.path)
+            } else {
+                setStatus("Downloading \(file.name)...")
+                localURL = await downloadToTemp(file: file, host: host, showStatus: false)
+            }
+            try Task.checkCancellation()
+            guard let url = localURL else {
+                throw NSError(domain: "DeckVault", code: 1, userInfo: [NSLocalizedDescriptionKey: "Download failed for \(file.name)"])
+            }
+            defer { if !host.isLocalDevice { try? FileManager.default.removeItem(at: url) } }
 
-        do {
             if file.isVideo {
-                uploadProgressText = "Saving \(file.name) to Photos..."
+                setStatus("Saving \(file.name) to Photos...")
                 let outcome = try await MediaSaverIOS.saveVideoToPhotos(
                     localURL: url,
                     filename: file.name,
@@ -1009,23 +1124,51 @@ final class DeckVaultClientStore: ObservableObject {
                     fallbackPcHost: firstPairedPcWithFfmpeg,
                     forceConvert: forceConvert
                 ) { status in
-                    self.uploadProgressText = status
+                    Task { @MainActor in setStatus(status) }
                 }
-                uploadProgressText = ""
+                try Task.checkCancellation()
+                let doneText: String
                 switch outcome {
                 case .savedToPhotos(let converted):
-                    showToast(converted ? "Converted & saved to iPhone Photos" : "Saved to iPhone Photos")
+                    doneText = converted ? "Converted & saved to iPhone Photos" : "Saved to iPhone Photos"
                 case .savedToFiles(_, let reason):
-                    showToast(reason)
+                    doneText = reason
                 }
+                updateJob(jobId) {
+                    $0.status = .done
+                    $0.statusMessage = doneText
+                    $0.progress = 1.0
+                    $0.completedAt = Date()
+                }
+                showToast("\(file.name): \(doneText)")
             } else {
+                setStatus("Saving \(file.name) to Photos...")
                 try await MediaSaverIOS.saveImageToPhotos(localURL: url)
-                showToast("Saved to iPhone Photos")
+                try Task.checkCancellation()
+                updateJob(jobId) {
+                    $0.status = .done
+                    $0.statusMessage = "Saved to iPhone Photos"
+                    $0.progress = 1.0
+                    $0.completedAt = Date()
+                }
+                showToast("\(file.name): Saved to iPhone Photos")
             }
             peerServer?.refreshPhotosStats()
+        } catch is CancellationError {
+            updateJob(jobId) {
+                $0.status = .cancelled
+                $0.statusMessage = "Cancelled"
+                $0.completedAt = Date()
+            }
         } catch {
-            uploadProgressText = ""
-            showToast("Save to Photos failed: \(error.localizedDescription)")
+            let msg = error.localizedDescription
+            updateJob(jobId) {
+                $0.status = .failed
+                $0.statusMessage = msg
+                $0.errorText = msg
+                $0.completedAt = Date()
+            }
+            showToast("\(file.name) failed: \(msg)")
         }
     }
 
@@ -1036,80 +1179,20 @@ final class DeckVaultClientStore: ObservableObject {
             return
         }
         guard let host = activeHost else { return }
-        var savedToPhotos = 0
-        var savedToFiles = 0
-        var lastError = ""
-
-        for (idx, file) in chosen.enumerated() {
-            transferProgressFraction = Double(idx) / Double(max(1, chosen.count))
-            uploadProgressText = "Saving \(idx + 1)/\(chosen.count): \(file.name)"
-
+        var queuedCount = 0
+        for file in chosen {
             if host.isLocalDevice && file.path.hasPrefix("ph://") {
-                savedToPhotos += 1
                 continue
             }
-            if file.isVideo, !host.isLocalDevice, host.ffmpeg, MediaSaverIOS.isNonAppleContainer(file.name) {
-                if let outcome = try? await MediaSaverIOS.saveRemoteVideoDirectlyToPhotos(
-                    host: host,
-                    remotePath: file.path,
-                    filename: file.name,
-                    onStatus: { status in self.uploadProgressText = "\(idx + 1)/\(chosen.count): \(status)" }
-                ) {
-                    switch outcome {
-                    case .savedToPhotos: savedToPhotos += 1
-                    case .savedToFiles: savedToFiles += 1
-                    }
-                    continue
-                }
-            }
-
-            let localURL: URL?
-            if host.isLocalDevice {
-                localURL = URL(fileURLWithPath: file.path)
-            } else {
-                localURL = await downloadToTemp(file: file, showStatus: false)
-            }
-            guard let url = localURL else {
-                lastError = "Download failed for \(file.name)"
-                continue
-            }
-            defer { if !host.isLocalDevice { try? FileManager.default.removeItem(at: url) } }
-
-            do {
-                if file.isVideo {
-                    let outcome = try await MediaSaverIOS.saveVideoToPhotos(
-                        localURL: url,
-                        filename: file.name,
-                        sourceHost: host,
-                        remotePath: file.path,
-                        fallbackPcHost: firstPairedPcWithFfmpeg
-                    ) { status in
-                        self.uploadProgressText = "\(idx + 1)/\(chosen.count): \(status)"
-                    }
-                    switch outcome {
-                    case .savedToPhotos: savedToPhotos += 1
-                    case .savedToFiles: savedToFiles += 1
-                    }
-                } else {
-                    try await MediaSaverIOS.saveImageToPhotos(localURL: url)
-                    savedToPhotos += 1
-                }
-            } catch {
-                lastError = error.localizedDescription
-            }
+            enqueueSaveJob(file: file, host: host, forceConvert: false)
+            queuedCount += 1
         }
-        transferProgressFraction = 0
-        uploadProgressText = ""
         clearSelection()
         isSelectMode = false
-        peerServer?.refreshPhotosStats()
-
-        if savedToPhotos > 0 && savedToFiles == 0 {
-            showToast("Saved \(savedToPhotos)/\(chosen.count) item(s) to iPhone Photos")
-        } else if savedToFiles > 0 {
-            showToast("Saved \(savedToPhotos) to Photos, \(savedToFiles) to Files → Saved Videos")
-        } else if !lastError.isEmpty {
-            showToast("Save to Photos failed: \(lastError)")
+        if queuedCount > 0 {
+            showToast("Queued \(queuedCount) item(s) — check Jobs tab")
+        } else {
+            showToast("Already in iPhone Photos")
         }
     }
 
@@ -1667,8 +1750,8 @@ final class DeckVaultClientStore: ObservableObject {
         return AVPlayerItem(url: URL(fileURLWithPath: file.path))
     }
 
-    func downloadToTemp(file: FileItemIOS, showStatus: Bool = true) async -> URL? {
-        guard let host = activeHost else { return nil }
+    func downloadToTemp(file: FileItemIOS, host: SavedHostIOS? = nil, showStatus: Bool = true) async -> URL? {
+        guard let host = host ?? activeHost else { return nil }
         if host.isLocalDevice {
             if file.path.hasPrefix("ph://"), let peer = peerServer {
                 return try? await peer.localExportAssetToTemp(localIdentifier: String(file.path.dropFirst(5))).url

@@ -23,6 +23,11 @@ struct DeckVaultRootView: View {
                 ShareTabView(peerServer: peerServer, store: store)
                     .tabItem { Label("Share", systemImage: "antenna.radiowaves.left.and.right") }
                     .tag(2)
+
+                JobsTabView(store: store)
+                    .tabItem { Label("Jobs", systemImage: "list.bullet.rectangle.portrait") }
+                    .badge(store.activeJobsCount)
+                    .tag(3)
             }
             .tint(theme.primary)
 
@@ -30,10 +35,18 @@ struct DeckVaultRootView: View {
                 VStack(spacing: 6) {
                     if !store.uploadProgressText.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(store.uploadProgressText)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(theme.textPrimary)
-                                .lineLimit(2)
+                            HStack(spacing: 6) {
+                                Text(store.uploadProgressText)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .lineLimit(2)
+                                Spacer(minLength: 4)
+                                if store.activeJobsCount > 0 && store.selectedTab != 3 {
+                                    Text("Jobs (\(store.activeJobsCount)) →")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(theme.primary)
+                                }
+                            }
                             if store.transferProgressFraction > 0 {
                                 ProgressView(value: store.transferProgressFraction)
                                     .tint(theme.primary)
@@ -47,6 +60,12 @@ struct DeckVaultRootView: View {
                         .frame(maxWidth: 360)
                         .background(theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 16))
                         .overlay(RoundedRectangle(cornerRadius: 16).stroke(theme.primary.opacity(0.65), lineWidth: 1))
+                        .contentShape(RoundedRectangle(cornerRadius: 16))
+                        .onTapGesture {
+                            if store.activeJobsCount > 0 {
+                                store.selectedTab = 3
+                            }
+                        }
                     } else if !store.toastMessage.isEmpty {
                         Text(store.toastMessage)
                             .font(.caption.weight(.semibold))
@@ -1582,5 +1601,163 @@ struct VideoScrubThumbIOS: View {
                     }
             )
         }
+    }
+}
+
+private struct JobsTabView: View {
+    @ObservedObject var store: DeckVaultClientStore
+    @EnvironmentObject var prefs: DeckVaultPrefsIOS
+
+    var body: some View {
+        let theme = prefs.theme
+        NavigationStack {
+            ZStack {
+                theme.backdrop.ignoresSafeArea()
+
+                if store.jobs.isEmpty {
+                    VStack(spacing: 12) {
+                        Image(systemName: "tray.full")
+                            .font(.system(size: 40))
+                            .foregroundStyle(theme.textMuted)
+                        Text("No Jobs Queued")
+                            .font(.headline)
+                            .foregroundStyle(theme.textPrimary)
+                        Text("Videos you convert or save to iPhone Photos appear here and run one after another so nothing gets cancelled.")
+                            .font(.caption)
+                            .foregroundStyle(theme.textMuted)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 32)
+                    }
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 10) {
+                            HStack {
+                                let active = store.activeJobsCount
+                                let done = store.jobs.filter { $0.status == .done }.count
+                                Text("\(active) active • \(done) done • \(store.jobs.count) total")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(theme.textMuted)
+                                Spacer()
+                                if store.jobs.contains(where: { !$0.status.isActive }) {
+                                    Button("Clear Done") {
+                                        store.clearFinishedJobs()
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(theme.primary)
+                                }
+                            }
+                            .padding(.horizontal, 4)
+
+                            ForEach(store.jobs.reversed()) { job in
+                                jobCard(job, theme: theme)
+                            }
+                        }
+                        .padding(14)
+                    }
+                }
+            }
+            .navigationTitle("Jobs & Queue")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    @ViewBuilder
+    private func jobCard(_ job: QueueJobItemIOS, theme: DeckVaultThemeIOS) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: job.file.isVideo ? "film" : "photo")
+                    .font(.title3)
+                    .foregroundStyle(theme.primary)
+                    .frame(width: 28, height: 28)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(job.file.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.textPrimary)
+                        .lineLimit(1)
+
+                    HStack(spacing: 6) {
+                        Text(job.kindLabel)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(theme.primary)
+                        Text("•")
+                            .font(.caption2)
+                            .foregroundStyle(theme.textMuted)
+                        Text(job.host.name)
+                            .font(.caption2)
+                            .foregroundStyle(theme.textMuted)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                statusBadge(job.status, theme: theme)
+            }
+
+            if job.status == .running {
+                if let p = job.progress {
+                    ProgressView(value: p)
+                        .tint(theme.primary)
+                } else {
+                    ProgressView()
+                        .tint(theme.primary)
+                }
+            }
+
+            Text(job.statusMessage)
+                .font(.caption)
+                .foregroundStyle(job.status == .failed ? Color.red : theme.textMuted)
+                .lineLimit(2)
+
+            if job.status.isActive || job.status == .failed || job.status == .cancelled {
+                HStack(spacing: 10) {
+                    Spacer()
+                    if job.status.isActive {
+                        Button(role: .destructive) {
+                            store.cancelJob(id: job.id)
+                        } label: {
+                            Label("Cancel", systemImage: "xmark.circle")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                    } else if job.status == .failed || job.status == .cancelled {
+                        Button {
+                            store.retryJob(id: job.id)
+                        } label: {
+                            Label("Retry", systemImage: "arrow.clockwise")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(theme.primary)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(job.status == .running ? theme.primary.opacity(0.7) : theme.border, lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private func statusBadge(_ status: JobStatusIOS, theme: DeckVaultThemeIOS) -> some View {
+        let color: Color = {
+            switch status {
+            case .queued: return .orange
+            case .running: return theme.primary
+            case .done: return .green
+            case .failed: return .red
+            case .cancelled: return theme.textMuted
+            }
+        }()
+        Text(status.label)
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.16), in: Capsule())
     }
 }
