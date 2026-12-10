@@ -310,6 +310,10 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .trim-handle-tag{position:absolute;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%);background:#0a0f18;border:1px solid var(--primary);color:var(--primary);font-size:10px;font-weight:700;font-family:Consolas,monospace;padding:1px 6px;border-radius:6px;white-space:nowrap;pointer-events:none}
 
   input[type=range]{accent-color:var(--primary);cursor:pointer}
+  .studio-color-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding-top:6px;border-top:1px solid var(--border)}
+  .studio-slider-group{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:4px 9px;font-size:11px;color:var(--muted)}
+  .studio-slider{width:140px;height:20px;margin:0}
+  .studio-val{min-width:38px;text-align:right;font-family:Consolas,monospace;font-size:11px;font-weight:700;color:var(--text)}
   .ctx-menu{position:fixed;background:var(--elev);border:1px solid var(--border);border-radius:13px;padding:5px;min-width:190px;display:none;flex-direction:column;gap:2px;z-index:180;box-shadow:0 16px 36px rgba(0,0,0,.85)}
   .ctx-menu.open{display:flex}
   .ctx-item{padding:7px 11px;border:none;background:transparent;text-align:left;border-radius:8px;font-size:12px;cursor:pointer;display:flex;justify-content:space-between}
@@ -750,12 +754,36 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <button class="mini-btn" onclick="toggleTransformFlag('muteOut')" id="muteOutBtn">Mute Audio: No</button>
     </div>
 
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:4px;border-top:1px solid var(--border)">
+    <svg width="0" height="0" style="position:absolute;width:0;height:0;pointer-events:none" aria-hidden="true">
+      <defs>
+        <filter id="dvStudioColorFilter" color-interpolation-filters="sRGB">
+          <feColorMatrix id="dvStudioSat" type="saturate" values="1"/>
+          <feComponentTransfer>
+            <feFuncR id="dvStudioR" type="linear" slope="1" intercept="0"/>
+            <feFuncG id="dvStudioG" type="linear" slope="1" intercept="0"/>
+            <feFuncB id="dvStudioB" type="linear" slope="1" intercept="0"/>
+          </feComponentTransfer>
+        </filter>
+      </defs>
+    </svg>
+    <div class="studio-color-row">
       <strong style="font-size:11px;color:var(--primary)">Color & Restore:</strong>
-      <label style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px">Bright <input type="range" id="editBrightness" min="-0.3" max="0.3" step="0.02" value="0" style="width:68px" oninput="applyLiveColorPreview()"/></label>
-      <label style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px">Contrast <input type="range" id="editContrast" min="0.6" max="1.6" step="0.05" value="1" style="width:68px" oninput="applyLiveColorPreview()"/></label>
-      <label style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px">Sat <input type="range" id="editSaturation" min="0" max="2" step="0.05" value="1" style="width:68px" oninput="applyLiveColorPreview()"/></label>
-      <label style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px">CAS <input type="range" id="editSharpen" min="0" max="1" step="0.1" value="0" style="width:58px"/></label>
+      <label class="studio-slider-group" title="Additive brightness offset matching FFmpeg eq=brightness (double-click to reset)">
+        Bright <input type="range" class="studio-slider" id="editBrightness" min="-0.3" max="0.3" step="0.01" value="0" oninput="applyLiveColorPreview()" ondblclick="this.value='0';applyLiveColorPreview()"/>
+        <span class="studio-val" id="editBrightVal">+0.00</span>
+      </label>
+      <label class="studio-slider-group" title="Contrast multiplier matching FFmpeg eq=contrast (double-click to reset)">
+        Contrast <input type="range" class="studio-slider" id="editContrast" min="0.6" max="1.6" step="0.02" value="1" oninput="applyLiveColorPreview()" ondblclick="this.value='1';applyLiveColorPreview()"/>
+        <span class="studio-val" id="editContrastVal">1.00x</span>
+      </label>
+      <label class="studio-slider-group" title="Saturation multiplier matching FFmpeg eq=saturation (double-click to reset)">
+        Sat <input type="range" class="studio-slider" id="editSaturation" min="0" max="2" step="0.05" value="1" oninput="applyLiveColorPreview()" ondblclick="this.value='1';applyLiveColorPreview()"/>
+        <span class="studio-val" id="editSatVal">1.00x</span>
+      </label>
+      <label class="studio-slider-group" title="Sharpen strength applied on render (double-click to reset)">
+        CAS <input type="range" class="studio-slider" id="editSharpen" min="0" max="1" step="0.1" value="0" style="width:110px" oninput="applyLiveColorPreview()" ondblclick="this.value='0';applyLiveColorPreview()"/>
+        <span class="studio-val" id="editSharpenVal">0.0</span>
+      </label>
       <button class="mini-btn" onclick="resetColorStudio()">Reset Color</button>
       <label style="font-size:11px;color:var(--muted)"><input type="checkbox" id="editDeband"/> Deband</label>
       <label style="font-size:11px;color:var(--muted)"><input type="checkbox" id="editStabilize"/> Stabilize</label>
@@ -3519,8 +3547,8 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
   document.getElementById("vidSpeed").value=String(prefs.defaultSpeed);
   document.getElementById("vidFitSelect").value="contain";
   document.getElementById("vidAspectSelect").value="auto";
-  resetColorStudio();
   document.getElementById("editSharpen").value="0";
+  resetColorStudio();
   document.getElementById("editDeband").checked=false;
   document.getElementById("editStabilize").checked=false;
   document.getElementById("editNormAudio").checked=false;
@@ -4236,12 +4264,37 @@ function applyLiveColorPreview(){
   const bri = Number(document.getElementById("editBrightness")?.value || 0);
   const con = Number(document.getElementById("editContrast")?.value || 1);
   const sat = Number(document.getElementById("editSaturation")?.value || 1);
+  const cas = Number(document.getElementById("editSharpen")?.value || 0);
+  const bv = document.getElementById("editBrightVal");
+  const cv = document.getElementById("editContrastVal");
+  const sv = document.getElementById("editSatVal");
+  const av = document.getElementById("editSharpenVal");
+  if(bv) bv.textContent = (bri >= 0 ? "+" : "") + bri.toFixed(2);
+  if(cv) cv.textContent = con.toFixed(2) + "x";
+  if(sv) sv.textContent = sat.toFixed(2) + "x";
+  if(av) av.textContent = cas.toFixed(1);
+
+  const satEl = document.getElementById("dvStudioSat");
+  if(satEl) satEl.setAttribute("values", sat.toFixed(3));
+  // Match FFmpeg eq=brightness=bri:contrast=con exactly: out = con * (in - 0.5) + 0.5 + bri
+  const intercept = (0.5 * (1 - con) + bri).toFixed(4);
+  const slope = con.toFixed(4);
+  for(const id of ["dvStudioR", "dvStudioG", "dvStudioB"]){
+    const fn = document.getElementById(id);
+    if(fn){
+      fn.setAttribute("slope", slope);
+      fn.setAttribute("intercept", intercept);
+    }
+  }
   const v = document.getElementById("vidEl");
-  if(v) v.style.filter = `brightness(${(1 + bri).toFixed(2)}) contrast(${con.toFixed(2)}) saturate(${sat.toFixed(2)})`;
+  if(v){
+    const isNeutral = Math.abs(bri) < 0.001 && Math.abs(con - 1) < 0.001 && Math.abs(sat - 1) < 0.001;
+    v.style.filter = isNeutral ? "" : "url(#dvStudioColorFilter)";
+  }
 }
 function resetColorStudio(){
-  const b=document.getElementById("editBrightness"), c=document.getElementById("editContrast"), s=document.getElementById("editSaturation");
-  if(b) b.value="0"; if(c) c.value="1"; if(s) s.value="1";
+  const b=document.getElementById("editBrightness"), c=document.getElementById("editContrast"), s=document.getElementById("editSaturation"), sh=document.getElementById("editSharpen");
+  if(b) b.value="0"; if(c) c.value="1"; if(s) s.value="1"; if(sh) sh.value="0";
   applyLiveColorPreview();
 }
 
