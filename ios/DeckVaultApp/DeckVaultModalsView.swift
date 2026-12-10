@@ -55,7 +55,12 @@ struct AllDrivesTabView: View {
                     }
 
                     if let peer = store.peerServer {
-                        iPhoneStorageBreakdownCard(peer: peer, theme: theme)
+                        IPhoneStorageBreakdownCard(
+                            peer: peer,
+                            store: store,
+                            theme: theme,
+                            showMountFolderPicker: $showMountFolderPicker
+                        )
                     }
 
                     ForEach(store.allSnapshots) { snap in
@@ -110,114 +115,6 @@ struct AllDrivesTabView: View {
                     }
                 }
             }
-        }
-    }
-
-    private func iPhoneStorageBreakdownCard(peer: DeckVaultPeerServer, theme: DeckThemeTokens) -> some View {
-        let bd = peer.storageBreakdown
-        let free = DeckVaultPeerServer.freeDiskBytes()
-        let total = max(Int64(1), DeckVaultPeerServer.totalDiskBytes())
-        let sumMedia = bd.videosBytes + bd.photosBytes + bd.filesBytes
-        let denom = Double(max(total, sumMedia + free))
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("iPhone Storage Breakdown", systemImage: "iphone")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(theme.textPrimary)
-                Spacer()
-                if bd.isScanning {
-                    ProgressView().scaleEffect(0.75)
-                }
-            }
-
-            GeometryReader { geo in
-                let w = max(1, geo.size.width)
-                HStack(spacing: 2) {
-                    if bd.videosBytes > 0 {
-                        Rectangle()
-                            .fill(theme.primary)
-                            .frame(width: max(4, w * CGFloat(Double(bd.videosBytes) / denom)))
-                    }
-                    if bd.photosBytes > 0 {
-                        Rectangle()
-                            .fill(theme.secondary)
-                            .frame(width: max(4, w * CGFloat(Double(bd.photosBytes) / denom)))
-                    }
-                    if bd.filesBytes > 0 {
-                        Rectangle()
-                            .fill(Color.orange)
-                            .frame(width: max(4, w * CGFloat(Double(bd.filesBytes) / denom)))
-                    }
-                    Rectangle()
-                        .fill(theme.elevatedSurface)
-                }
-                .clipShape(Capsule())
-            }
-            .frame(height: 10)
-
-            HStack(spacing: 12) {
-                legendDot(color: theme.primary, label: "Videos \(DeckVaultFormatters.formatBytes(bd.videosBytes))", theme: theme)
-                legendDot(color: theme.secondary, label: "Photos \(DeckVaultFormatters.formatBytes(bd.photosBytes))", theme: theme)
-                legendDot(color: .orange, label: "Files \(DeckVaultFormatters.formatBytes(bd.filesBytes))", theme: theme)
-            }
-
-            Divider().background(theme.hairlineBorder)
-
-            HStack {
-                Text("Mounted Files Folders (\(peer.mountedFolders.count))")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(theme.textSecondary)
-                Spacer()
-                Button {
-                    showMountFolderPicker = true
-                } label: {
-                    Label("Add Folder", systemImage: "folder.badge.plus")
-                        .font(.caption.weight(.bold))
-                }
-                .tint(theme.primary)
-            }
-
-            if !peer.mountedFolders.isEmpty {
-                ForEach(peer.mountedFolders) { mf in
-                    HStack(spacing: 8) {
-                        Image(systemName: "folder.fill")
-                            .foregroundStyle(theme.primary)
-                            .font(.caption)
-                        Text(mf.name)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.textPrimary)
-                            .lineLimit(1)
-                        Spacer()
-                        Button("Open") {
-                            store.selectHostById(SavedHostIOS.localDeviceId)
-                            store.selectedTab = 0
-                            Task { await store.loadFolder(path: mf.path) }
-                        }
-                        .font(.caption2.weight(.bold))
-                        .tint(theme.primary)
-                        Button(role: .destructive) {
-                            peer.removeMountedFolder(path: mf.path)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(theme.hairlineBorder, lineWidth: 1))
-    }
-
-    private func legendDot(color: Color, label: String, theme: DeckThemeTokens) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(theme.textSecondary)
-                .lineLimit(1)
         }
     }
 
@@ -1630,4 +1527,117 @@ struct ActivityShareSheet: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+private struct IPhoneStorageBreakdownCard: View {
+    @ObservedObject var peer: DeckVaultPeerServer
+    @ObservedObject var store: DeckVaultClientStore
+    let theme: DeckThemeTokens
+    @Binding var showMountFolderPicker: Bool
+
+    var body: some View {
+        let bd = peer.storageBreakdown
+        let free = DeckVaultPeerServer.freeDiskBytes()
+        let total = max(Int64(1), DeckVaultPeerServer.totalDiskBytes())
+        let sumMedia = bd.videosBytes + bd.photosBytes + bd.filesBytes
+        let denom = Double(max(total, sumMedia + free))
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("iPhone Storage Breakdown", systemImage: "iphone")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(theme.textPrimary)
+                Spacer()
+                if bd.isScanning {
+                    ProgressView().scaleEffect(0.75)
+                }
+            }
+
+            GeometryReader { geo in
+                let w = max(1, geo.size.width)
+                HStack(spacing: 2) {
+                    if bd.videosBytes > 0 {
+                        Rectangle()
+                            .fill(theme.primary)
+                            .frame(width: max(4, w * CGFloat(Double(bd.videosBytes) / denom)))
+                    }
+                    if bd.photosBytes > 0 {
+                        Rectangle()
+                            .fill(theme.secondary)
+                            .frame(width: max(4, w * CGFloat(Double(bd.photosBytes) / denom)))
+                    }
+                    if bd.filesBytes > 0 {
+                        Rectangle()
+                            .fill(Color.orange)
+                            .frame(width: max(4, w * CGFloat(Double(bd.filesBytes) / denom)))
+                    }
+                    Rectangle()
+                        .fill(theme.elevatedSurface)
+                }
+                .clipShape(Capsule())
+            }
+            .frame(height: 10)
+
+            HStack(spacing: 12) {
+                legendDot(color: theme.primary, label: "Videos \(DeckVaultFormatters.formatBytes(bd.videosBytes))")
+                legendDot(color: theme.secondary, label: "Photos \(DeckVaultFormatters.formatBytes(bd.photosBytes))")
+                legendDot(color: .orange, label: "Files \(DeckVaultFormatters.formatBytes(bd.filesBytes))")
+            }
+
+            Divider().background(theme.hairlineBorder)
+
+            HStack {
+                Text("Mounted Files Folders (\(peer.mountedFolders.count))")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.textSecondary)
+                Spacer()
+                Button {
+                    showMountFolderPicker = true
+                } label: {
+                    Label("Add Folder", systemImage: "folder.badge.plus")
+                        .font(.caption.weight(.bold))
+                }
+                .tint(theme.primary)
+            }
+
+            ForEach(peer.mountedFolders) { mf in
+                HStack(spacing: 8) {
+                    Image(systemName: "folder.fill")
+                        .foregroundStyle(theme.primary)
+                        .font(.caption)
+                    Text(mf.name)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.textPrimary)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Open") {
+                        store.selectHostById(SavedHostIOS.localDeviceId)
+                        store.selectedTab = 0
+                        Task { await store.loadFolder(path: mf.path) }
+                    }
+                    .font(.caption2.weight(.bold))
+                    .tint(theme.primary)
+                    Button(role: .destructive) {
+                        peer.removeMountedFolder(path: mf.path)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(theme.hairlineBorder, lineWidth: 1))
+    }
+
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(theme.textSecondary)
+                .lineLimit(1)
+        }
+    }
 }

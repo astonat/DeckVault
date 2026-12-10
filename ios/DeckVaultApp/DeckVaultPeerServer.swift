@@ -252,7 +252,7 @@ final class DeckVaultPeerServer: ObservableObject {
             if allowed {
                 let allAssets = PHAsset.fetchAssets(with: nil)
                 allAssets.enumerateObjects { asset, _, _ in
-                    let sz = self.estimatedAssetSize(asset)
+                    let sz = self.cachedAssetMeta(for: asset).sizeBytes
                     if asset.mediaType == .video {
                         vBytes += sz
                     } else if asset.mediaType == .image {
@@ -1097,10 +1097,14 @@ final class DeckVaultPeerServer: ObservableObject {
             let all = buildAssetEntries(assets, filter: filter == "all" ? "video" : filter, query: query)
             items = all.filter { (($0["sizeBytes"] as? Int64) ?? 0) >= 50 * 1024 * 1024 }
         case "Screen Recordings":
-            let cols = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumScreenRecordings, options: nil)
-            if let col = cols.firstObject {
-                let assets = PHAsset.fetchAssets(in: col, options: fetchOpts)
-                items = buildAssetEntries(assets, filter: filter, query: query)
+            let cols = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .any, options: nil)
+            cols.enumerateObjects { col, _, stop in
+                if col.assetCollectionSubtype.rawValue == 1000000207
+                    || (col.localizedTitle?.localizedCaseInsensitiveContains("Screen Recording") == true) {
+                    let assets = PHAsset.fetchAssets(in: col, options: fetchOpts)
+                    items = self.buildAssetEntries(assets, filter: filter, query: query)
+                    stop.pointee = true
+                }
             }
         case "Screenshots":
             let cols = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumScreenshots, options: nil)

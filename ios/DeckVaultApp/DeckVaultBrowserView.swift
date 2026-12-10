@@ -120,36 +120,41 @@ private struct BrowseTabView: View {
         return Array(repeating: GridItem(.flexible(), spacing: 10), count: max(1, min(6, prefs.gridColumns)))
     }
 
+    @ViewBuilder
+    private func browseRootZStack(theme: DeckThemeTokens) -> some View {
+        ZStack {
+            NavigationStack {
+                VStack(spacing: 0) {
+                    topHeaderBar(theme: theme)
+                    deviceSwitcherStrip(theme: theme)
+                    if store.activeHost != nil {
+                        drivesAndQuickStrip(theme: theme)
+                        controlsBar(theme: theme)
+                    }
+                    mainContent(theme: theme)
+                    if store.isSelectMode && !store.selectedPaths.isEmpty {
+                        selectionActionBar(theme: theme)
+                    }
+                }
+                .background(theme.background.ignoresSafeArea())
+                .navigationBarHidden(true)
+            }
+            AmbientParticlesOverlayIOS(
+                effect: prefs.ambientEffect,
+                densityPct: prefs.ambientDensity,
+                speedPct: prefs.ambientSpeed,
+                opacityPct: prefs.ambientOpacity,
+                tintWithAccent: prefs.ambientTint,
+                accentColor: theme.primary,
+                isLightSurface: prefs.surfaceStyle == .daylightClean,
+                paused: activeVideoItem != nil
+            )
+        }
+    }
+
     var body: some View {
         let theme = prefs.theme
-        ZStack {
-        NavigationStack {
-            VStack(spacing: 0) {
-                topHeaderBar(theme: theme)
-                deviceSwitcherStrip(theme: theme)
-                if store.activeHost != nil {
-                    drivesAndQuickStrip(theme: theme)
-                    controlsBar(theme: theme)
-                }
-                mainContent(theme: theme)
-                if store.isSelectMode && !store.selectedPaths.isEmpty {
-                    selectionActionBar(theme: theme)
-                }
-            }
-            .background(theme.background.ignoresSafeArea())
-            .navigationBarHidden(true)
-        }
-        AmbientParticlesOverlayIOS(
-            effect: prefs.ambientEffect,
-            densityPct: prefs.ambientDensity,
-            speedPct: prefs.ambientSpeed,
-            opacityPct: prefs.ambientOpacity,
-            tintWithAccent: prefs.ambientTint,
-            accentColor: theme.primary,
-            isLightSurface: prefs.surfaceStyle == .daylightClean,
-            paused: activeVideoItem != nil
-        )
-        }
+        browseRootZStack(theme: theme)
         .sheet(isPresented: $showPairSheet) {
             PairDeviceSheet(store: store)
         }

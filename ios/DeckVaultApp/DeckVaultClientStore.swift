@@ -972,12 +972,11 @@ final class DeckVaultClientStore: ObservableObject {
         }
         uploadProgressText = "Preparing offload to \(toHost.name)..."
         do {
-            let roots = try await fetchRoots(host: toHost)
-            let destDir = roots.quickFolders.first(where: { $0.name.localizedCaseInsensitiveContains("Video") })?.path
-                ?? roots.quickFolders.first(where: { $0.name.localizedCaseInsensitiveContains("Download") })?.path
-                ?? roots.quickFolders.first?.path
-                ?? roots.drives.first?.path
-                ?? ""
+            let (data, _) = try await authedDataWithHeal(host: toHost, route: "/api/roots", timeout: 8, allowHeal: true)
+            let roots = try JSONDecoder().decode(RootsResponseIOS.self, from: data)
+            let videoQ = roots.quickFolders.first { $0.name.localizedCaseInsensitiveContains("Video") }?.path
+            let dlQ = roots.quickFolders.first { $0.name.localizedCaseInsensitiveContains("Download") }?.path
+            let destDir = videoQ ?? dlQ ?? roots.quickFolders.first?.path ?? roots.drives.first?.path ?? ""
             guard !destDir.isEmpty else {
                 uploadProgressText = ""
                 showToast("No writable folder found on \(toHost.name)")
