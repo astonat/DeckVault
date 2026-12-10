@@ -94,3 +94,13 @@ See [ios/README_iOS.md](ios/README_iOS.md).
 - **Safe Destructive Actions**: Deleted files go to the OS Recycle Bin by default, and overwrite edits use atomic temp-file replacement after FFmpeg output verification.
 
 See [CHANGELOG.md](CHANGELOG.md) for full release notes.
+
+## Screenshots
+
+| Library Grid | Inspector & Metadata |
+|---|---|
+| ![Library Grid](docs/screenshots/01_library_grid.png) | ![Inspector](docs/screenshots/02_inspector.png) |
+
+| Video Studio (Trim, Crop & Color) | Drives & Fleet Overview |
+|---|---|
+| ![Video Studio](docs/screenshots/03_video_studio.png) | ![Drives Overview](docs/screenshots/04_drives_overview.png) |
