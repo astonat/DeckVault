@@ -960,6 +960,37 @@ final class DeckVaultClientStore: ObservableObject {
         savedHosts.first { !$0.isLocalDevice && $0.ffmpeg }
     }
 
+    var firstRemoteHost: SavedHostIOS? {
+        savedHosts.first { !$0.isLocalDevice }
+    }
+
+    func offloadSelectedToHostAndFreeSpace(toHost: SavedHostIOS) async {
+        let targets = Array(selectedPaths)
+        guard !targets.isEmpty else {
+            showToast("Select photos or videos to offload")
+            return
+        }
+        uploadProgressText = "Preparing offload to \(toHost.name)..."
+        do {
+            let roots = try await fetchRoots(host: toHost)
+            let destDir = roots.quickFolders.first(where: { $0.name.localizedCaseInsensitiveContains("Video") })?.path
+                ?? roots.quickFolders.first(where: { $0.name.localizedCaseInsensitiveContains("Download") })?.path
+                ?? roots.quickFolders.first?.path
+                ?? roots.drives.first?.path
+                ?? ""
+            guard !destDir.isEmpty else {
+                uploadProgressText = ""
+                showToast("No writable folder found on \(toHost.name)")
+                return
+            }
+            await transferFiles(paths: targets, toHost: toHost, destinationDir: destDir, move: true)
+            peerServer?.refreshPhotosStats()
+        } catch {
+            uploadProgressText = ""
+            showToast("Offload failed: \(error.localizedDescription)")
+        }
+    }
+
     func convertAndSaveToPhotos(file: FileItemIOS) async {
         enqueueSaveJob(file: file, forceConvert: true)
     }

@@ -110,6 +110,8 @@ private struct BrowseTabView: View {
     @State private var activePreviewFile: FileItemIOS?
     @State private var shareURLItem: ShareURLItem?
     @State private var showTransferSheet = false
+    @State private var showFolderMountPicker = false
+    @State private var showOffloadConfirm = false
 
     private var gridColumns: [GridItem] {
         if prefs.gridColumns <= 0 {
@@ -243,6 +245,31 @@ private struct BrowseTabView: View {
                 }
             }
             Button("Cancel", role: .cancel) { deleteConfirmTargets = nil }
+        }
+        .fileImporter(isPresented: $showFolderMountPicker, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result {
+                if store.peerServer?.addMountedFolder(url: url) == true {
+                    store.showToast("Mounted \(url.lastPathComponent)")
+                    Task { await store.refreshActiveHost() }
+                } else {
+                    store.showToast("Could not mount folder")
+                }
+            }
+        }
+        .alert(
+            "Offload & Free Space?",
+            isPresented: $showOffloadConfirm
+        ) {
+            if let remote = store.firstRemoteHost {
+                Button("Move to \(remote.name) & Delete", role: .destructive) {
+                    Task { await store.offloadSelectedToHostAndFreeSpace(toHost: remote) }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if let remote = store.firstRemoteHost {
+                Text("Uploads \(store.selectedPaths.count) selected item(s) to \(remote.name) and deletes them from your iPhone after each upload succeeds.")
+            }
         }
         .sheet(item: $activeVideoItem) { item in
             VideoPlayerSheet(item: item, store: store)
@@ -496,6 +523,24 @@ private struct BrowseTabView: View {
                                 .background(isSelected ? theme.secondaryContainer : theme.cardSurface, in: RoundedRectangle(cornerRadius: 11))
                                 .overlay(RoundedRectangle(cornerRadius: 11).stroke(isSelected ? theme.secondary.opacity(0.6) : theme.hairlineBorder, lineWidth: 1))
                             }
+                        }
+                    }
+
+                    if store.activeHost?.isLocalDevice == true {
+                        Button {
+                            showFolderMountPicker = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "folder.badge.plus")
+                                    .font(.caption2)
+                                Text("Mount Folder")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .foregroundStyle(theme.primary)
+                            .background(theme.primaryContainer.opacity(0.45), in: RoundedRectangle(cornerRadius: 11))
+                            .overlay(RoundedRectangle(cornerRadius: 11).stroke(theme.primary.opacity(0.55), lineWidth: 1))
                         }
                     }
                 }
@@ -941,6 +986,19 @@ private struct BrowseTabView: View {
             .foregroundStyle(theme.primary)
 
             Spacer()
+
+            if store.activeHost?.isLocalDevice == true, store.firstRemoteHost != nil {
+                Button {
+                    showOffloadConfirm = true
+                } label: {
+                    Label("Offload & Free", systemImage: "icloud.and.arrow.up")
+                        .font(.caption.weight(.bold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(theme.secondaryContainer, in: Capsule())
+                        .foregroundStyle(theme.onSecondaryContainer)
+                }
+            }
 
             Button {
                 showTransferSheet = true
@@ -1612,19 +1670,19 @@ private struct JobsTabView: View {
         let theme = prefs.theme
         NavigationStack {
             ZStack {
-                theme.backdrop.ignoresSafeArea()
+                theme.background.ignoresSafeArea()
 
                 if store.jobs.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "tray.full")
                             .font(.system(size: 40))
-                            .foregroundStyle(theme.textMuted)
+                            .foregroundStyle(theme.textSecondary)
                         Text("No Jobs Queued")
                             .font(.headline)
                             .foregroundStyle(theme.textPrimary)
                         Text("Videos you convert or save to iPhone Photos appear here and run one after another so nothing gets cancelled.")
                             .font(.caption)
-                            .foregroundStyle(theme.textMuted)
+                            .foregroundStyle(theme.textSecondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 32)
                     }
@@ -1636,7 +1694,7 @@ private struct JobsTabView: View {
                                 let done = store.jobs.filter { $0.status == .done }.count
                                 Text("\(active) active • \(done) done • \(store.jobs.count) total")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(theme.textMuted)
+                                    .foregroundStyle(theme.textSecondary)
                                 Spacer()
                                 if store.jobs.contains(where: { !$0.status.isActive }) {
                                     Button("Clear Done") {
@@ -1662,7 +1720,7 @@ private struct JobsTabView: View {
     }
 
     @ViewBuilder
-    private func jobCard(_ job: QueueJobItemIOS, theme: DeckVaultThemeIOS) -> some View {
+    private func jobCard(_ job: QueueJobItemIOS, theme: DeckThemeTokens) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: job.file.isVideo ? "film" : "photo")
@@ -1682,10 +1740,10 @@ private struct JobsTabView: View {
                             .foregroundStyle(theme.primary)
                         Text("•")
                             .font(.caption2)
-                            .foregroundStyle(theme.textMuted)
+                            .foregroundStyle(theme.textSecondary)
                         Text(job.host.name)
                             .font(.caption2)
-                            .foregroundStyle(theme.textMuted)
+                            .foregroundStyle(theme.textSecondary)
                             .lineLimit(1)
                     }
                 }
@@ -1707,7 +1765,7 @@ private struct JobsTabView: View {
 
             Text(job.statusMessage)
                 .font(.caption)
-                .foregroundStyle(job.status == .failed ? Color.red : theme.textMuted)
+                .foregroundStyle(job.status == .failed ? Color.red : theme.textSecondary)
                 .lineLimit(2)
 
             if job.status.isActive || job.status == .failed || job.status == .cancelled {
@@ -1738,19 +1796,19 @@ private struct JobsTabView: View {
         .background(theme.cardSurface, in: RoundedRectangle(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .stroke(job.status == .running ? theme.primary.opacity(0.7) : theme.border, lineWidth: 1)
+                .stroke(job.status == .running ? theme.primary.opacity(0.7) : theme.hairlineBorder, lineWidth: 1)
         )
     }
 
     @ViewBuilder
-    private func statusBadge(_ status: JobStatusIOS, theme: DeckVaultThemeIOS) -> some View {
+    private func statusBadge(_ status: JobStatusIOS, theme: DeckThemeTokens) -> some View {
         let color: Color = {
             switch status {
             case .queued: return .orange
             case .running: return theme.primary
             case .done: return .green
             case .failed: return .red
-            case .cancelled: return theme.textMuted
+            case .cancelled: return theme.textSecondary
             }
         }()
         Text(status.label)

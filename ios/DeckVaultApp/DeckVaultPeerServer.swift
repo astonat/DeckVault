@@ -4,6 +4,20 @@ import Network
 import Photos
 import UIKit
 
+struct MountedFolderIOS: Codable, Identifiable, Equatable {
+    var id: String { path }
+    let name: String
+    let path: String
+    let bookmarkBase64: String
+}
+
+struct StorageBreakdownIOS: Equatable {
+    var videosBytes: Int64 = 0
+    var photosBytes: Int64 = 0
+    var filesBytes: Int64 = 0
+    var isScanning: Bool = false
+}
+
 /// Native iOS HTTP + UDP discovery peer server compatible with DeckVault Android & Windows Companion.
 /// Exposes:
 /// - `/Photos Library` (All iPhone Photos & Videos via PhotoKit, no 300-item cap)
@@ -18,6 +32,7 @@ final class DeckVaultPeerServer: ObservableObject {
     static let audioExts: Set<String> = [".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg"]
 
     private static let customNameKey = "dv_custom_device_name"
+    private static let mountedFoldersKey = "dv_ios_mounted_folders_v1"
     private static let maxExportCacheBytes: Int64 = 500 * 1024 * 1024
 
     @Published var isRunning = false
@@ -28,6 +43,9 @@ final class DeckVaultPeerServer: ObservableObject {
     @Published var totalVideosCount: Int = 0
     @Published var totalPhotosCount: Int = 0
     @Published var deviceName: String
+    @Published var mountedFolders: [MountedFolderIOS] = []
+    @Published var storageBreakdown = StorageBreakdownIOS()
+    private var activeSecurityScopedURLs: [String: URL] = [:]
 
     let hostId: String
 
@@ -154,6 +172,106 @@ final class DeckVaultPeerServer: ObservableObject {
             self.photosAuthorized = allowed
             self.totalVideosCount = vCount
             self.totalPhotosCount = pCount
+        }
+        loadMountedFolders()
+        computeStorageBreakdownAsync(allowed: allowed)
+    }
+
+    func loadMountedFolders() {
+        guard let data = UserDefaults.standard.data(forKey: Self.mountedFoldersKey),
+              let saved = try? JSONDecoder().decode([MountedFolderIOS].self, from: data) else {
+            return
+        }
+        var valid: [MountedFolderIOS] = []
+        for item in saved {
+            guard let bData = Data(base64Encoded: item.bookmarkBase64) else { continue }
+            var stale = false
+            if let url = try? URL(resolvingBookmarkData: bData, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
+                let std = url.standardizedFileURL
+                if activeSecurityScopedURLs[std.path] == nil {
+                    _ = std.startAccessingSecurityScopedResource()
+                    activeSecurityScopedURLs[std.path] = std
+                }
+                let updatedBookmark: String
+                if stale, let fresh = try? std.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                    updatedBookmark = fresh.base64EncodedString()
+                } else {
+                    updatedBookmark = item.bookmarkBase64
+                }
+                valid.append(MountedFolderIOS(name: item.name, path: std.path, bookmarkBase64: updatedBookmark))
+            }
+        }
+        DispatchQueue.main.async {
+            self.mountedFolders = valid
+        }
+    }
+
+    @discardableResult
+    func addMountedFolder(url: URL) -> Bool {
+        let accessed = url.startAccessingSecurityScopedResource()
+        let std = url.standardizedFileURL
+        guard let bookmark = try? std.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) else {
+            if accessed { url.stopAccessingSecurityScopedResource() }
+            return false
+        }
+        activeSecurityScopedURLs[std.path] = std
+        let entry = MountedFolderIOS(
+            name: std.lastPathComponent.isEmpty ? "Folder" : std.lastPathComponent,
+            path: std.path,
+            bookmarkBase64: bookmark.base64EncodedString()
+        )
+        var list = mountedFolders.filter { $0.path != entry.path }
+        list.append(entry)
+        mountedFolders = list
+        if let encoded = try? JSONEncoder().encode(list) {
+            UserDefaults.standard.set(encoded, forKey: Self.mountedFoldersKey)
+        }
+        computeStorageBreakdownAsync(allowed: photosAuthorized)
+        return true
+    }
+
+    func removeMountedFolder(path: String) {
+        if let url = activeSecurityScopedURLs.removeValue(forKey: path) {
+            url.stopAccessingSecurityScopedResource()
+        }
+        mountedFolders.removeAll { $0.path == path }
+        if let encoded = try? JSONEncoder().encode(mountedFolders) {
+            UserDefaults.standard.set(encoded, forKey: Self.mountedFoldersKey)
+        }
+        computeStorageBreakdownAsync(allowed: photosAuthorized)
+    }
+
+    private func computeStorageBreakdownAsync(allowed: Bool) {
+        DispatchQueue.main.async {
+            self.storageBreakdown.isScanning = true
+        }
+        let mountedPaths = mountedFolders.map(\.path)
+        DispatchQueue.global(qos: .utility).async {
+            var vBytes: Int64 = 0
+            var pBytes: Int64 = 0
+            if allowed {
+                let allAssets = PHAsset.fetchAssets(with: nil)
+                allAssets.enumerateObjects { asset, _, _ in
+                    let sz = self.estimatedAssetSize(asset)
+                    if asset.mediaType == .video {
+                        vBytes += sz
+                    } else if asset.mediaType == .image {
+                        pBytes += sz
+                    }
+                }
+            }
+            var fBytes = self.folderStats(at: Self.documentsURL()).sizeBytes
+            for mp in mountedPaths {
+                fBytes += self.folderStats(at: URL(fileURLWithPath: mp)).sizeBytes
+            }
+            DispatchQueue.main.async {
+                self.storageBreakdown = StorageBreakdownIOS(
+                    videosBytes: vBytes,
+                    photosBytes: pBytes,
+                    filesBytes: fBytes,
+                    isScanning: false
+                )
+            }
         }
     }
 
@@ -417,6 +535,19 @@ final class DeckVaultPeerServer: ObservableObject {
             let docs = Self.documentsURL().path
             let free = Self.freeDiskBytes()
             let total = Self.totalDiskBytes()
+            var quick: [[String: String]] = [
+                ["name": "All Videos", "path": "/Photos Library/Videos"],
+                ["name": "Large Videos (50MB+)", "path": "/Photos Library/Smart/Large Videos"],
+                ["name": "Screen Recordings", "path": "/Photos Library/Smart/Screen Recordings"],
+                ["name": "Screenshots", "path": "/Photos Library/Smart/Screenshots"],
+                ["name": "Live Photos", "path": "/Photos Library/Smart/Live Photos"],
+                ["name": "Photo Albums", "path": "/Photos Library/Albums"],
+                ["name": "All Photos & Videos", "path": "/Photos Library"],
+                ["name": "Files Documents", "path": docs]
+            ]
+            for mf in mountedFolders {
+                quick.append(["name": mf.name, "path": mf.path])
+            }
             sendJSON(conn: conn, status: 200, obj: [
                 "deviceName": deviceName,
                 "hostId": hostId,
@@ -434,12 +565,7 @@ final class DeckVaultPeerServer: ObservableObject {
                     "fileCount": -1,
                     "mediaCount": -1
                 ]],
-                "quickFolders": [
-                    ["name": "All Videos", "path": "/Photos Library/Videos"],
-                    ["name": "Photo Albums", "path": "/Photos Library/Albums"],
-                    ["name": "All Photos & Videos", "path": "/Photos Library"],
-                    ["name": "Files Documents", "path": docs]
-                ]
+                "quickFolders": quick
             ], headOnly: headOnly)
             return
         }
@@ -493,7 +619,7 @@ final class DeckVaultPeerServer: ObservableObject {
             let order = qs["order"] ?? "desc"
             let filter = qs["filter"] ?? "all"
             let query = (qs["q"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if reqPath == "/Photos Library" || reqPath == "/Photos Library/Videos" || reqPath == "/Photos Library/Albums" || reqPath.hasPrefix("/Photos Library/Album/") {
+            if reqPath == "/Photos Library" || reqPath == "/Photos Library/Videos" || reqPath == "/Photos Library/Albums" || reqPath.hasPrefix("/Photos Library/Album/") || reqPath.hasPrefix("/Photos Library/Smart/") {
                 listPhotosPath(conn: conn, reqPath: reqPath, sortBy: sortBy, order: order, filter: filter, query: query, headOnly: headOnly)
             } else {
                 listDocumentsFolder(conn: conn, path: reqPath, sortBy: sortBy, order: order, filter: filter, query: query, headOnly: headOnly)
@@ -633,10 +759,16 @@ final class DeckVaultPeerServer: ObservableObject {
 
     private func resolveSafeDocumentURL(_ rawPath: String) -> URL? {
         guard !rawPath.isEmpty else { return nil }
-        let root = Self.documentsURL().standardizedFileURL
         let candidate = URL(fileURLWithPath: rawPath).standardizedFileURL
+        let root = Self.documentsURL().standardizedFileURL
         if candidate.path == root.path || candidate.path.hasPrefix(root.path + "/") {
             return candidate
+        }
+        for mf in mountedFolders {
+            let mRoot = URL(fileURLWithPath: mf.path).standardizedFileURL
+            if candidate.path == mRoot.path || candidate.path.hasPrefix(mRoot.path + "/") {
+                return candidate
+            }
         }
         return nil
     }
@@ -954,6 +1086,40 @@ final class DeckVaultPeerServer: ObservableObject {
         }
     }
 
+    private func fetchSmartCleanupEntries(name: String, sortBy: String, order: String, filter: String, query: String) -> [[String: Any]] {
+        let fetchOpts = PHFetchOptions()
+        fetchOpts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+
+        var items: [[String: Any]] = []
+        switch name {
+        case "Large Videos":
+            let assets = PHAsset.fetchAssets(with: .video, options: fetchOpts)
+            let all = buildAssetEntries(assets, filter: filter == "all" ? "video" : filter, query: query)
+            items = all.filter { (($0["sizeBytes"] as? Int64) ?? 0) >= 50 * 1024 * 1024 }
+        case "Screen Recordings":
+            let cols = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumScreenRecordings, options: nil)
+            if let col = cols.firstObject {
+                let assets = PHAsset.fetchAssets(in: col, options: fetchOpts)
+                items = buildAssetEntries(assets, filter: filter, query: query)
+            }
+        case "Screenshots":
+            let cols = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumScreenshots, options: nil)
+            if let col = cols.firstObject {
+                let assets = PHAsset.fetchAssets(in: col, options: fetchOpts)
+                items = buildAssetEntries(assets, filter: filter, query: query)
+            }
+        case "Live Photos":
+            let cols = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumLivePhotos, options: nil)
+            if let col = cols.firstObject {
+                let assets = PHAsset.fetchAssets(in: col, options: fetchOpts)
+                items = buildAssetEntries(assets, filter: filter, query: query)
+            }
+        default:
+            break
+        }
+        return sortFileList(items, sortBy: sortBy, order: order)
+    }
+
     private func buildAssetEntries(_ assets: PHFetchResult<PHAsset>, filter: String, query: String) -> [[String: Any]] {
         var items: [[String: Any]] = []
         items.reserveCapacity(min(assets.count, 4096))
@@ -1020,6 +1186,25 @@ final class DeckVaultPeerServer: ObservableObject {
             sendJSON(conn: conn, status: 200, obj: [
                 "path": "/Photos Library/Videos",
                 "name": "All Videos",
+                "parentPath": "/Photos Library",
+                "totalSizeBytes": -1,
+                "fileCount": items.count,
+                "mediaCount": items.count,
+                "diskFreeBytes": Self.freeDiskBytes(),
+                "diskTotalBytes": Self.totalDiskBytes(),
+                "indexer": ["scanning": false, "indexedDirs": 0, "lastScanEpoch": 0],
+                "folders": [],
+                "files": items
+            ], headOnly: headOnly)
+            return
+        }
+
+        if reqPath.hasPrefix("/Photos Library/Smart/") {
+            let smartName = String(reqPath.dropFirst("/Photos Library/Smart/".count))
+            let items = fetchSmartCleanupEntries(name: smartName, sortBy: sortBy, order: order, filter: filter, query: query)
+            sendJSON(conn: conn, status: 200, obj: [
+                "path": reqPath,
+                "name": smartName,
                 "parentPath": "/Photos Library",
                 "totalSizeBytes": -1,
                 "fileCount": items.count,
@@ -1498,6 +1683,19 @@ final class DeckVaultPeerServer: ObservableObject {
         let docs = Self.documentsURL().path
         let free = Self.freeDiskBytes()
         let total = Self.totalDiskBytes()
+        var quick: [QuickFolderIOS] = [
+            QuickFolderIOS(name: "All Videos", path: "/Photos Library/Videos"),
+            QuickFolderIOS(name: "Large Videos (50MB+)", path: "/Photos Library/Smart/Large Videos"),
+            QuickFolderIOS(name: "Screen Recordings", path: "/Photos Library/Smart/Screen Recordings"),
+            QuickFolderIOS(name: "Screenshots", path: "/Photos Library/Smart/Screenshots"),
+            QuickFolderIOS(name: "Live Photos", path: "/Photos Library/Smart/Live Photos"),
+            QuickFolderIOS(name: "Photo Albums", path: "/Photos Library/Albums"),
+            QuickFolderIOS(name: "All Photos & Videos", path: "/Photos Library"),
+            QuickFolderIOS(name: "Files Documents", path: docs)
+        ]
+        for mf in mountedFolders {
+            quick.append(QuickFolderIOS(name: mf.name, path: mf.path))
+        }
         return RootsResponseIOS(
             deviceName: deviceName,
             hostId: SavedHostIOS.localDeviceId,
@@ -1512,12 +1710,7 @@ final class DeckVaultPeerServer: ObservableObject {
                     freeBytes: free
                 )
             ],
-            quickFolders: [
-                QuickFolderIOS(name: "All Videos", path: "/Photos Library/Videos"),
-                QuickFolderIOS(name: "Photo Albums", path: "/Photos Library/Albums"),
-                QuickFolderIOS(name: "All Photos & Videos", path: "/Photos Library"),
-                QuickFolderIOS(name: "Files Documents", path: docs)
-            ]
+            quickFolders: quick
         )
     }
 
@@ -1574,7 +1767,7 @@ final class DeckVaultPeerServer: ObservableObject {
         if path == "/Photos Library/Albums" {
             return TreeResponseIOS(path: path, sizeBytes: 0, children: fetchAlbumFolders(sortBy: sortBy).map { makeFolderItem(from: $0) })
         }
-        if path == "/Photos Library/Videos" || path.hasPrefix("/Photos Library/Album/") {
+        if path == "/Photos Library/Videos" || path.hasPrefix("/Photos Library/Album/") || path.hasPrefix("/Photos Library/Smart/") {
             return TreeResponseIOS(path: path, sizeBytes: 0, children: [])
         }
 
@@ -1632,6 +1825,12 @@ final class DeckVaultPeerServer: ObservableObject {
             let raw = buildAssetEntries(assets, filter: filter == "all" ? "video" : filter, query: q)
             let files = sortFileList(raw, sortBy: sortBy, order: order).map { makeFileItem(from: $0) }
             return ListResponseIOS(path: path, name: "All Videos", parentPath: "/Photos Library", totalSizeBytes: -1, folders: [], files: files)
+        }
+        if path.hasPrefix("/Photos Library/Smart/") {
+            let smartName = String(path.dropFirst("/Photos Library/Smart/".count))
+            let raw = fetchSmartCleanupEntries(name: smartName, sortBy: sortBy, order: order, filter: filter, query: q)
+            let files = raw.map { makeFileItem(from: $0) }
+            return ListResponseIOS(path: path, name: smartName, parentPath: "/Photos Library", totalSizeBytes: -1, folders: [], files: files)
         }
         if path.hasPrefix("/Photos Library/Album/") {
             let token = String(path.dropFirst("/Photos Library/Album/".count))
