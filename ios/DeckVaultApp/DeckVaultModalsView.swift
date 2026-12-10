@@ -666,21 +666,26 @@ struct QuickCustomizeSheet: View {
                                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(sel ? theme.primary : theme.hairlineBorder, lineWidth: 1))
                                     .foregroundStyle(sel ? theme.onPrimaryContainer : theme.textPrimary)
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
 
-                    HStack(spacing: 8) {
-                        ForEach(ThemeSurfaceStyleIOS.allCases) { style in
-                            let sel = prefs.surfaceStyle == style
-                            Button(style.label) {
-                                prefs.surfaceStyle = style
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(ThemeSurfaceStyleIOS.allCases) { style in
+                                let sel = prefs.surfaceStyle == style
+                                Button(style.label) {
+                                    prefs.surfaceStyle = style
+                                }
+                                .buttonStyle(.plain)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(sel ? theme.primaryContainer : theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(sel ? theme.primary : theme.hairlineBorder, lineWidth: 1))
+                                .foregroundStyle(sel ? theme.onPrimaryContainer : theme.textSecondary)
                             }
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(sel ? theme.primaryContainer : theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 10))
-                            .foregroundStyle(sel ? theme.onPrimaryContainer : theme.textSecondary)
                         }
                     }
                 }
@@ -762,6 +767,7 @@ struct SettingsSheetView: View {
                                     .background(sel ? theme.primaryContainer.opacity(0.55) : theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 13))
                                     .overlay(RoundedRectangle(cornerRadius: 13).stroke(sel ? theme.primary : theme.hairlineBorder, lineWidth: sel ? 1.5 : 1))
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.vertical, 4)
@@ -771,17 +777,21 @@ struct SettingsSheetView: View {
                         Text("Dark Surface Style")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(theme.textSecondary)
-                        HStack(spacing: 8) {
-                            ForEach(ThemeSurfaceStyleIOS.allCases) { style in
-                                let sel = prefs.surfaceStyle == style
-                                Button(style.label) {
-                                    prefs.surfaceStyle = style
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(ThemeSurfaceStyleIOS.allCases) { style in
+                                    let sel = prefs.surfaceStyle == style
+                                    Button(style.label) {
+                                        prefs.surfaceStyle = style
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background(sel ? theme.primaryContainer : theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 10))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(sel ? theme.primary : theme.hairlineBorder, lineWidth: 1))
+                                    .foregroundStyle(sel ? theme.onPrimaryContainer : theme.textSecondary)
                                 }
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(sel ? theme.primaryContainer : theme.elevatedSurface, in: RoundedRectangle(cornerRadius: 10))
-                                .foregroundStyle(sel ? theme.onPrimaryContainer : theme.textSecondary)
                             }
                         }
                         Text(prefs.surfaceStyle.subtitle)
@@ -800,6 +810,7 @@ struct SettingsSheetView: View {
                                 prefs.satBoost = 100
                                 prefs.shadeShift = 0
                             }
+                            .buttonStyle(.plain)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(theme.primary)
                         }
@@ -823,6 +834,7 @@ struct SettingsSheetView: View {
                                 Button(eff.label) {
                                     prefs.ambientEffect = eff
                                 }
+                                .buttonStyle(.plain)
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
