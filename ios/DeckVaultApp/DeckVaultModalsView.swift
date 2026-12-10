@@ -1611,9 +1611,10 @@ private struct IPhoneStorageBreakdownCard: View {
                         .lineLimit(1)
                     Spacer()
                     Button("Open") {
-                        store.selectHostById(SavedHostIOS.localDeviceId)
-                        store.selectedTab = 0
-                        Task { await store.loadFolder(path: mf.path) }
+                        if let localHost = store.savedHosts.first(where: { $0.isLocalDevice }) {
+                            store.selectHost(localHost, initialPath: mf.path)
+                            store.selectedTab = 0
+                        }
                     }
                     .font(.caption2.weight(.bold))
                     .tint(theme.primary)

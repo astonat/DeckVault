@@ -154,7 +154,32 @@ private struct BrowseTabView: View {
 
     var body: some View {
         let theme = prefs.theme
-        browseRootZStack(theme: theme)
+        browseDialogs(
+            browseRootZStack(theme: theme)
+                .background(
+                    Color.clear
+                        .fileImporter(isPresented: $showFolderMountPicker, allowedContentTypes: [.folder]) { result in
+                            if case .success(let url) = result {
+                                if store.peerServer?.addMountedFolder(url: url) == true {
+                                    store.showToast("Mounted \(url.lastPathComponent)")
+                                    if let localHost = store.savedHosts.first(where: { $0.isLocalDevice }) {
+                                        store.selectHost(localHost, initialPath: url.path)
+                                    }
+                                } else {
+                                    store.showToast("Could not mount folder")
+                                }
+                            }
+                        }
+                )
+        )
+    }
+
+    private func browseDialogs<Content: View>(_ content: Content) -> some View {
+        browseSheets(browseAlerts(content))
+    }
+
+    private func browseSheets<Content: View>(_ content: Content) -> some View {
+        content
         .sheet(isPresented: $showPairSheet) {
             PairDeviceSheet(store: store)
         }
@@ -183,7 +208,25 @@ private struct BrowseTabView: View {
         .sheet(isPresented: $showTransferSheet) {
             TransferDestinationSheet(store: store)
         }
-        .photosPicker(isPresented: $showPhotosPicker, selection: $pickerItems, matching: .any(of: [.images, .videos]))
+        .sheet(item: $activeVideoItem) { item in
+            VideoPlayerSheet(item: item, store: store)
+        }
+        .sheet(item: $activeImageContext) { ctx in
+            ImageViewerSheet(store: store, images: ctx.images, initialIndex: ctx.initialIndex)
+        }
+        .sheet(item: $activePreviewFile) { file in
+            FilePreviewSheet(store: store, file: file)
+        }
+        .sheet(item: $detailsFile) { file in
+            FileDetailsSheet(file: file)
+        }
+        .sheet(item: $shareURLItem) { item in
+            ActivityShareSheet(activityItems: [item.url])
+        }
+    }
+
+    private func browseAlerts<Content: View>(_ content: Content) -> some View {
+        content
         .onChange(of: pickerItems) { items in
             guard !items.isEmpty else { return }
             Task {
@@ -251,16 +294,6 @@ private struct BrowseTabView: View {
             }
             Button("Cancel", role: .cancel) { deleteConfirmTargets = nil }
         }
-        .fileImporter(isPresented: $showFolderMountPicker, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result {
-                if store.peerServer?.addMountedFolder(url: url) == true {
-                    store.showToast("Mounted \(url.lastPathComponent)")
-                    Task { await store.refreshActiveHost() }
-                } else {
-                    store.showToast("Could not mount folder")
-                }
-            }
-        }
         .alert(
             "Offload & Free Space?",
             isPresented: $showOffloadConfirm
@@ -276,21 +309,7 @@ private struct BrowseTabView: View {
                 Text("Uploads \(store.selectedPaths.count) selected item(s) to \(remote.name) and deletes them from your iPhone after each upload succeeds.")
             }
         }
-        .sheet(item: $activeVideoItem) { item in
-            VideoPlayerSheet(item: item, store: store)
-        }
-        .sheet(item: $activeImageContext) { ctx in
-            ImageViewerSheet(store: store, images: ctx.images, initialIndex: ctx.initialIndex)
-        }
-        .sheet(item: $activePreviewFile) { file in
-            FilePreviewSheet(store: store, file: file)
-        }
-        .sheet(item: $detailsFile) { file in
-            FileDetailsSheet(file: file)
-        }
-        .sheet(item: $shareURLItem) { item in
-            ActivityShareSheet(activityItems: [item.url])
-        }
+        .photosPicker(isPresented: $showPhotosPicker, selection: $pickerItems, matching: .any(of: [.images, .videos]))
     }
 
     private func topHeaderBar(theme: DeckThemeTokens) -> some View {
