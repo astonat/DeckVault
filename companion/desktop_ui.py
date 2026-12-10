@@ -3635,7 +3635,7 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
   requestAnimationFrame(layoutCinemaVideo);
 
   if(!state.vidDurationSec && f.path){
-    apiFetch("/api/player/context?" + new URLSearchParams({path: f.path, hostId: fHost}).toString())
+    hostApi(fHost, "/api/player/context?" + new URLSearchParams({path: f.path, hostId: fHost}).toString(), {silent:true})
       .then(ctx=>{
         const dm = ctx?.file?.meta?.durationMs || 0;
         if(dm > 0 && state.activeFile?.path === f.path){
