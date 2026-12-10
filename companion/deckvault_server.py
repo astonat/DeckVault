@@ -2172,10 +2172,10 @@ class MediaService:
             else:
                 cmd.extend(["-map", "0:a?"])
             if target_height > 0 and target_height < oh:
-                cmd.extend(["-vf", f"scale=-2:{int(target_height)}:flags=lanczos,setsar=1"])
+                cmd.extend(["-vf", f"scale=-2:{int(target_height)}:flags=lanczos,setsar=1,format=yuv420p"])
             else:
-                cmd.extend(["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1"])
-            cmd.extend(["-c:v", v_enc, "-preset", "medium", "-pix_fmt", "yuv420p"])
+                cmd.extend(["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p"])
+            cmd.extend(["-fps_mode", "cfr", "-c:v", v_enc, "-preset", "medium", "-pix_fmt", "yuv420p", "-g", "60", "-keyint_min", "30", "-max_muxing_queue_size", "1024"])
             if use_hevc:
                 cmd.extend(["-tag:v", "hvc1"])
             if target_mb > 0:
@@ -2183,7 +2183,7 @@ class MediaService:
                 a_bps = max(0, int(audio_kbps)) * 1000 if (audio_kbps > 0 and has_audio) else 0
                 v_bps = max(120_000, int((total_bps - a_bps) * 0.94))
                 v_kbps = max(120, v_bps // 1000)
-                cmd.extend(["-b:v", f"{v_kbps}k", "-maxrate", f"{int(v_kbps * 1.35)}k", "-bufsize", f"{v_kbps * 2}k"])
+                cmd.extend(["-b:v", f"{v_kbps}k", "-maxrate", f"{int(v_kbps * 1.5)}k", "-bufsize", f"{v_kbps * 2}k"])
             else:
                 cmd.extend(["-crf", str(max(16, min(36, int(crf))))])
             if audio_kbps > 0:

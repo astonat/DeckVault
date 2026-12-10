@@ -821,7 +821,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       </select>
       <select class="input" id="studioExecTarget" style="padding:4px 8px;display:none" title="Choose which computer runs the FFmpeg encode"></select>
       <label style="font-size:11px;color:var(--muted)" title="Save edited video into an Edits subfolder inside this folder"><input type="checkbox" id="editToEditsFolder" onchange="toggleFolderEditsRouting(this.checked)"/> Save to Edits\</label>
-      <label style="font-size:11px;color:var(--muted)"><input type="checkbox" id="editRecycle" checked/> Recycle Original</label>
+      <label style="font-size:11px;color:var(--muted)"><input type="checkbox" id="editRecycle"/> Recycle Original</label>
       <button class="mini-btn" onclick="queueExtractAudio(state.activeFile, state.activeFileHostId||state.activeHostId, true)" title="Extract trimmed Audio (M4A)">🎵 Extract Audio</button>
       <button class="mini-btn" onclick="queueExportGif(state.activeFile, state.activeFileHostId||state.activeHostId, true)" title="Export trimmed & cropped Animated GIF">🎞 Export GIF</button>
       <span style="flex:1"></span>
@@ -1447,7 +1447,7 @@ const DEFAULT_PREFS = {
   seekStep: 10,
   defaultTrimMode: "lossless",
   defaultCrf: 22,
-  recycleDefault: true,
+  recycleDefault: false,
   autoCheckUpdates: true,
   showTreeFiles: true,
   folderWidthPx: 300,
@@ -4964,8 +4964,9 @@ function renderOptimizeBody(){
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <select class="input" id="cmpSaveMode" style="padding:5px 9px">
             <option value="copy">Save as Copy (_compressed)</option>
-            <option value="overwrite">Save Over Original (Recycle Old)</option>
+            <option value="overwrite">Save Over Original</option>
           </select>
+          <label style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px" title="When overwriting, move the replaced original to Recycle Bin (uncheck to replace directly without recycling)"><input type="checkbox" id="cmpRecycle" ${prefs.recycleDefault ? "checked" : ""}/> Recycle Old</label>
           <button class="pill-btn" onclick="refreshOptimizeEstimate(true)" title="Runs 1.5s test encode on PC to predict exact final MB">⚡ Sample Probe Exact Size</button>
           <span style="flex:1"></span>
           <button class="pill-btn" id="cmpQueueBtn" onclick="executeCompress(true)">+ Add to Queue</button>
@@ -5041,6 +5042,7 @@ function renderOptimizeBody(){
             <option value="copy">Save as Copy (_upscaled)</option>
             <option value="overwrite">Save Over Original</option>
           </select>
+          <label style="font-size:11px;color:var(--muted);display:inline-flex;align-items:center;gap:4px" title="When overwriting, move the replaced original to Recycle Bin (uncheck to replace directly without recycling)"><input type="checkbox" id="upRecycle" ${prefs.recycleDefault ? "checked" : ""}/> Recycle Old</label>
           <span style="flex:1"></span>
           <button class="pill-btn" id="upQueueBtn" onclick="executeUpscale(true)">+ Add to Queue</button>
           <button class="pill-btn primary" id="upRunBtn" onclick="executeUpscale(false)">Upscale Now (${state.opt.items.length})</button>
@@ -5145,7 +5147,7 @@ async function executeCompress(queueOnly=false){
     audioKbps:Number(document.getElementById("cmpAudio").value),
     targetMb:Number(document.getElementById("cmpTargetMb").value)||0,
     saveMode,
-    recycleOriginal:true,
+    recycleOriginal: !!document.getElementById("cmpRecycle")?.checked,
   }));
   state._submittingJob = true;
   if(btn){ btn.disabled=true; if(!queueOnly) btn.textContent="Starting..."; }
@@ -5195,7 +5197,7 @@ async function executeUpscale(queueOnly=false){
     fps60:document.getElementById("upFps60").checked,
     crf:19,
     saveMode,
-    recycleOriginal:true,
+    recycleOriginal: !!document.getElementById("upRecycle")?.checked,
   }));
   state._submittingJob = true;
   if(btn){ btn.disabled=true; if(!queueOnly) btn.textContent="Starting..."; }
