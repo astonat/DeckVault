@@ -1152,15 +1152,31 @@ class MediaService:
                     self.ffmpeg, "-y", "-threads", "1", "-skip_frame", "nokey",
                     "-ss", f"{seek_s:.3f}", "-noaccurate_seek", "-i", path,
                     "-an", "-sn", "-dn", "-frames:v", "1",
-                    "-vf", f"scale='min({width},iw)':-2",
+                    "-vf", f"scale='min({width},iw)':-2,format=yuvj420p",
                     "-q:v", "4", str(tmp_out),
                 ]
             try:
                 with self._ffmpeg_sem:
-                    subprocess.run(
-                        cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                        check=True, timeout=20, creationflags=SUBPROCESS_FLAGS,
-                    )
+                    try:
+                        subprocess.run(
+                            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            check=True, timeout=20, creationflags=SUBPROCESS_FLAGS,
+                        )
+                    except subprocess.CalledProcessError:
+                        if media_type == "image":
+                            raise
+                        # Fallback for short/single-keyframe videos where -skip_frame nokey skips past t=0
+                        fallback_cmd = [
+                            self.ffmpeg, "-y", "-threads", "1",
+                            "-i", path,
+                            "-an", "-sn", "-dn", "-frames:v", "1",
+                            "-vf", f"scale='min({width},iw)':-2,format=yuvj420p",
+                            "-q:v", "4", str(tmp_out),
+                        ]
+                        subprocess.run(
+                            fallback_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            check=True, timeout=20, creationflags=SUBPROCESS_FLAGS,
+                        )
                 os.replace(tmp_out, out_path)
             finally:
                 if tmp_out.exists():
