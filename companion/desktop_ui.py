@@ -314,7 +314,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .studio-slider-group{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:4px 9px;font-size:11px;color:var(--muted)}
   .studio-slider{width:140px;height:20px;margin:0}
   .studio-val{min-width:38px;text-align:right;font-family:Consolas,monospace;font-size:11px;font-weight:700;color:var(--text)}
-  .ctx-menu{position:fixed;background:var(--elev);border:1px solid var(--border);border-radius:13px;padding:5px;min-width:190px;display:none;flex-direction:column;gap:2px;z-index:180;box-shadow:0 16px 36px rgba(0,0,0,.85)}
+  .ctx-menu{position:fixed;background:var(--elev);border:1px solid var(--border);border-radius:13px;padding:5px;min-width:190px;max-height:calc(100vh - 16px);overflow-y:auto;display:none;flex-direction:column;gap:2px;z-index:180;box-shadow:0 16px 36px rgba(0,0,0,.85)}
   .ctx-menu.open{display:flex}
   .ctx-item{padding:7px 11px;border:none;background:transparent;text-align:left;border-radius:8px;font-size:12px;cursor:pointer;display:flex;justify-content:space-between}
   .ctx-item:hover{background:var(--primary-container);color:var(--primary)}
@@ -2322,11 +2322,21 @@ async function pairLanBrowser(){
   await selectHost(d.hostId);
 }
 
+function positionCtxMenu(menu, ev){
+  const pad = 8;
+  const mw = menu.offsetWidth || 235;
+  const mh = menu.offsetHeight || 340;
+  let x = ev.clientX;
+  let y = ev.clientY;
+  if(x + mw > window.innerWidth - pad) x = Math.max(pad, window.innerWidth - mw - pad);
+  if(y + mh > window.innerHeight - pad) y = Math.max(pad, Math.min(ev.clientY - mh, window.innerHeight - mh - pad));
+  menu.style.left = Math.max(pad, x) + "px";
+  menu.style.top = Math.max(pad, y) + "px";
+}
+
 function showTargetCtxMenu(ev, hostId, path, label, kind="folder", cloudId=""){
   ev.preventDefault(); ev.stopPropagation();
   const menu=document.getElementById("ctxMenu");
-  menu.style.left=Math.min(window.innerWidth-220, ev.clientX)+"px";
-  menu.style.top=Math.min(window.innerHeight-240, ev.clientY)+"px";
   const openAction = path
     ? (hostId===state.activeHostId ? `loadFolder(${JSON.stringify(path)})` : `selectHost(${JSON.stringify(hostId)},${JSON.stringify(path)})`)
     : `selectHost(${JSON.stringify(hostId)})`;
@@ -2347,6 +2357,7 @@ function showTargetCtxMenu(ev, hostId, path, label, kind="folder", cloudId=""){
   }
   menu.innerHTML = html;
   menu.classList.add("open");
+  positionCtxMenu(menu, ev);
 }
 
 function wireDropTarget(el, destHostId, destPath){
@@ -3124,8 +3135,6 @@ function showCtxMenu(ev, item, hostOverride=""){
   const hid = hostOverride || state.activeHostId;
   const fromSplit = (hostOverride && hostOverride===state.split.hostId && state.split.open && ev.target?.closest("#splitPane"));
   const menu=document.getElementById("ctxMenu");
-  menu.style.left=Math.min(window.innerWidth-235, ev.clientX)+"px";
-  menu.style.top=Math.min(window.innerHeight-340, ev.clientY)+"px";
   if(item.isDir){
     menu.innerHTML=`
       <button class="ctx-item" onclick='hideCtx();${fromSplit?`loadSplitFolder(${JSON.stringify(item.path)})`:`loadFolder(${JSON.stringify(item.path)})`}'>Open Folder</button>
@@ -3164,6 +3173,7 @@ function showCtxMenu(ev, item, hostOverride=""){
     `;
   }
   menu.classList.add("open");
+  positionCtxMenu(menu, ev);
 }
 function hideCtx(){document.getElementById("ctxMenu").classList.remove("open")}
 window.addEventListener("click", (e)=>{ if(!e.target.closest("#ctxMenu")) hideCtx(); if(!e.target.closest("#gridPopover") && !e.target.closest("button[onclick*='toggleGridPopover']")) toggleGridPopover(false); });
