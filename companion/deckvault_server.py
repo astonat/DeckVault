@@ -42,7 +42,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -4595,6 +4595,8 @@ def make_handler(rt: CompanionRuntime):
                     self._handle_largest(qs)
                 elif route == "/api/gallery":
                     self._handle_gallery(qs)
+                elif route == "/api/search/global":
+                    self._handle_global_search(qs)
                 elif route == "/api/fleet/discover":
                     devices = discover_all_lan_hosts(
                         rt.config.data["host_id"],
@@ -4855,6 +4857,10 @@ def make_handler(rt: CompanionRuntime):
                     self._send_json(HTTPStatus.OK, {"ok": True, "path": new_dir, "name": folder_name})
                 elif route == "/api/file/transfer":
                     self._handle_local_transfer(body)
+                elif route == "/api/organize/preview":
+                    self._handle_organize_preview(body)
+                elif route == "/api/organize/apply":
+                    self._handle_organize_apply(body)
                 elif route == "/api/file/pull":
                     self._handle_remote_pull(body)
                 elif route == "/api/video/trim":
@@ -5297,46 +5303,181 @@ def make_handler(rt: CompanionRuntime):
             if (src_id != local_id and not src_host) or (dst_id != local_id and not dst_host):
                 raise ValueError("Source or destination device is not paired")
 
-            transferred = 0
-            for src_path in paths:
-                fname = os.path.basename(src_path.rstrip("\\/")) or f"file_{int(time.time())}"
-                # Read stream bytes (from local PC or remote host)
+            def _ensure_dst_folder(parent_dir: str, folder_name: str) -> str:
+                clean = os.path.basename(folder_name.rstrip("\\/")) or "Folder"
+                if dst_host is None:
+                    safe_p = rt.config.resolve_safe_path(parent_dir)
+                    sub = os.path.join(safe_p, clean)
+                    rt.config.resolve_safe_path(sub)
+                    os.makedirs(sub, exist_ok=True)
+                    return sub
+                creq = urllib.request.Request(
+                    f"http://{dst_host['ip']}:{dst_host['port']}/api/folder/create",
+                    data=json.dumps({"parentDir": parent_dir, "name": clean}).encode("utf-8"),
+                    headers={"X-DeckVault-Token": dst_host["token"], "Content-Type": "application/json"},
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(creq, timeout=30) as cresp:
+                        cdata = json.loads(cresp.read().decode("utf-8"))
+                        if cdata.get("path"):
+                            return str(cdata["path"])
+                except Exception:
+                    pass
+                sep = "\\" if "\\" in parent_dir and "/" not in parent_dir else "/"
+                return parent_dir.rstrip("\\/") + sep + clean
+
+            def _relay_single_file(src_file_path: str, dst_parent_dir: str, fname: str) -> None:
+                if src_host is None:
+                    safe_src = rt.config.resolve_safe_path(src_file_path)
+                    file_size = os.path.getsize(safe_src)
+                    if dst_host is None:
+                        safe_dest = rt.config.resolve_safe_path(dst_parent_dir)
+                        target = _resolve_unique_dest(safe_dest, fname, "rename")
+                        if target:
+                            with open(safe_src, "rb") as rf, open(target, "wb") as wf:
+                                shutil.copyfileobj(rf, wf, 256 * 1024)
+                        return
+                    up_q = (
+                        f"/api/file/upload?dir={url_quote(dst_parent_dir, safe='')}"
+                        f"&name={url_quote(fname, safe='')}&conflict=rename"
+                    )
+                    conn = http.client.HTTPConnection(dst_host["ip"], int(dst_host["port"]), timeout=600)
+                    try:
+                        conn.putrequest("POST", up_q)
+                        conn.putheader("X-DeckVault-Token", dst_host["token"])
+                        conn.putheader("Content-Type", "application/octet-stream")
+                        conn.putheader("Content-Length", str(file_size))
+                        conn.endheaders()
+                        with open(safe_src, "rb") as rf:
+                            while True:
+                                buf = rf.read(256 * 1024)
+                                if not buf:
+                                    break
+                                conn.send(buf)
+                        uresp = conn.getresponse()
+                        uresp.read()
+                        if uresp.status >= 400:
+                            raise OSError(f"Upload failed: HTTP {uresp.status}")
+                    finally:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                    return
+
+                # Source is remote -> stream to local or remote dst
+                q = url_quote(src_file_path, safe="")
+                sreq = urllib.request.Request(
+                    f"http://{src_host['ip']}:{src_host['port']}/api/stream?path={q}",
+                    headers={"X-DeckVault-Token": src_host["token"]},
+                    method="GET",
+                )
+                with urllib.request.urlopen(sreq, timeout=600) as resp:
+                    if dst_host is None:
+                        safe_dest = rt.config.resolve_safe_path(dst_parent_dir)
+                        target = _resolve_unique_dest(safe_dest, fname, "rename")
+                        if target:
+                            with open(target, "wb") as wf:
+                                shutil.copyfileobj(resp, wf, 256 * 1024)
+                        return
+                    clen = resp.headers.get("Content-Length")
+                    if clen and clen.isdigit():
+                        up_q = (
+                            f"/api/file/upload?dir={url_quote(dst_parent_dir, safe='')}"
+                            f"&name={url_quote(fname, safe='')}&conflict=rename"
+                        )
+                        conn = http.client.HTTPConnection(dst_host["ip"], int(dst_host["port"]), timeout=600)
+                        try:
+                            conn.putrequest("POST", up_q)
+                            conn.putheader("X-DeckVault-Token", dst_host["token"])
+                            conn.putheader("Content-Type", "application/octet-stream")
+                            conn.putheader("Content-Length", clen)
+                            conn.endheaders()
+                            while True:
+                                buf = resp.read(256 * 1024)
+                                if not buf:
+                                    break
+                                conn.send(buf)
+                            uresp = conn.getresponse()
+                            uresp.read()
+                            if uresp.status >= 400:
+                                raise OSError(f"Upload failed: HTTP {uresp.status}")
+                        finally:
+                            try:
+                                conn.close()
+                            except Exception:
+                                pass
+                    else:
+                        data = resp.read()
+                        up_url = (
+                            f"http://{dst_host['ip']}:{dst_host['port']}/api/file/upload"
+                            f"?dir={url_quote(dst_parent_dir, safe='')}&name={url_quote(fname, safe='')}&conflict=rename"
+                        )
+                        ureq = urllib.request.Request(
+                            up_url,
+                            data=data,
+                            headers={"X-DeckVault-Token": dst_host["token"], "Content-Type": "application/octet-stream"},
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(ureq, timeout=600) as uresp:
+                            if uresp.status >= 400:
+                                raise OSError(f"Upload failed: HTTP {uresp.status}")
+
+            def _relay_entry(src_path: str, dst_parent_dir: str, depth: int = 0) -> int:
+                if depth > 20:
+                    return 0
+                fname = os.path.basename(src_path.rstrip("\\/")) or f"item_{int(time.time())}"
                 if src_host is None:
                     safe_src = rt.config.resolve_safe_path(src_path)
-                    with open(safe_src, "rb") as f:
-                        data = f.read()
-                else:
-                    q = url_quote(src_path, safe="")
-                    sreq = urllib.request.Request(
-                        f"http://{src_host['ip']}:{src_host['port']}/api/stream?path={q}",
+                    if os.path.isdir(safe_src):
+                        sub_dst = _ensure_dst_folder(dst_parent_dir, fname)
+                        cnt = 0
+                        with os.scandir(safe_src) as it:
+                            for entry in it:
+                                if entry.name in DiskIndexer.SKIP_NAMES:
+                                    continue
+                                cnt += _relay_entry(entry.path, sub_dst, depth + 1)
+                        return cnt
+                    _relay_single_file(safe_src, dst_parent_dir, fname)
+                    return 1
+
+                # Check if remote src_path is a folder via /api/list
+                list_data = None
+                try:
+                    lq = url_quote(src_path, safe="")
+                    lreq = urllib.request.Request(
+                        f"http://{src_host['ip']}:{src_host['port']}/api/list?path={lq}",
                         headers={"X-DeckVault-Token": src_host["token"]},
                         method="GET",
                     )
-                    with urllib.request.urlopen(sreq, timeout=600) as resp:
-                        data = resp.read()
+                    with urllib.request.urlopen(lreq, timeout=30) as lresp:
+                        if lresp.status == 200:
+                            list_data = json.loads(lresp.read().decode("utf-8"))
+                except Exception:
+                    list_data = None
 
-                # Write to destination (local PC or remote host)
-                if dst_host is None:
-                    safe_dest = rt.config.resolve_safe_path(dest_dir)
-                    target = _resolve_unique_dest(safe_dest, fname, "rename")
-                    if target:
-                        with open(target, "wb") as out:
-                            out.write(data)
-                else:
-                    up_url = (
-                        f"http://{dst_host['ip']}:{dst_host['port']}/api/file/upload"
-                        f"?dir={url_quote(dest_dir, safe='')}&name={url_quote(fname, safe='')}&conflict=rename"
-                    )
-                    ureq = urllib.request.Request(
-                        up_url,
-                        data=data,
-                        headers={"X-DeckVault-Token": dst_host["token"], "Content-Type": "application/octet-stream"},
-                        method="POST",
-                    )
-                    with urllib.request.urlopen(ureq, timeout=600) as resp:
-                        if resp.status >= 400:
-                            raise OSError(f"Upload failed: HTTP {resp.status}")
+                if isinstance(list_data, dict) and ("folders" in list_data or "files" in list_data):
+                    sub_dst = _ensure_dst_folder(dst_parent_dir, fname)
+                    cnt = 0
+                    for sub_f in (list_data.get("folders") or []):
+                        sp = str(sub_f.get("path") or "")
+                        if sp:
+                            cnt += _relay_entry(sp, sub_dst, depth + 1)
+                    for sub_item in (list_data.get("files") or []):
+                        sp = str(sub_item.get("path") or "")
+                        sn = str(sub_item.get("name") or os.path.basename(sp.rstrip("\\/")))
+                        if sp:
+                            _relay_single_file(sp, sub_dst, sn)
+                            cnt += 1
+                    return cnt
 
+                _relay_single_file(src_path, dst_parent_dir, fname)
+                return 1
+
+            transferred = 0
+            for src_path in paths:
+                transferred += _relay_entry(src_path, dest_dir)
                 if move:
                     if src_host is None:
                         send_to_recycle_bin(rt.config.resolve_safe_path(src_path))
@@ -5348,7 +5489,6 @@ def make_handler(rt: CompanionRuntime):
                             method="POST",
                         )
                         urllib.request.urlopen(dreq, timeout=30).close()
-                transferred += 1
 
             self._send_json(HTTPStatus.OK, {"transferredCount": transferred})
 
@@ -6224,6 +6364,215 @@ def make_handler(rt: CompanionRuntime):
 
             items = [entry[2] for entry in sorted(heap, key=lambda x: x[0], reverse=True)]
             self._send_json(HTTPStatus.OK, {"path": safe, "files": items})
+
+        def _handle_global_search(self, qs: dict[str, list[str]]) -> None:
+            query = (qs.get("q") or [""])[0].strip().lower()
+            media_filter = (qs.get("filter") or ["all"])[0]
+            raw_root = (qs.get("root") or [""])[0].strip()
+            limit = max(20, min(300, int((qs.get("limit") or ["120"])[0] or "120")))
+            min_mb = max(0.0, float((qs.get("minSizeMb") or ["0"])[0] or "0"))
+            min_bytes = int(min_mb * 1024 * 1024)
+            tokens = [t for t in query.split() if t]
+
+            if raw_root:
+                scan_roots = [rt.config.resolve_safe_path(raw_root)]
+            else:
+                scan_roots = []
+                seen_r: set[str] = set()
+                home = Path.home()
+                for sub in ("Downloads", "Videos", "Pictures", "Desktop", "Documents", "Music"):
+                    p = str(home / sub)
+                    if os.path.isdir(p) and p.lower() not in seen_r:
+                        seen_r.add(p.lower())
+                        scan_roots.append(p)
+                for r in rt.config.get_roots():
+                    nr = os.path.normpath(r)
+                    if os.path.isdir(nr) and nr.lower() not in seen_r:
+                        seen_r.add(nr.lower())
+                        scan_roots.append(nr)
+
+            files_out: list[dict[str, Any]] = []
+            folders_out: list[dict[str, Any]] = []
+            seen_files: set[str] = set()
+            seen_folders: set[str] = set()
+            deadline = time.monotonic() + 7.5
+            truncated = False
+
+            for root in scan_roots:
+                if time.monotonic() > deadline or len(files_out) >= limit:
+                    truncated = True
+                    break
+                for root_dir, dirs, filenames in os.walk(root):
+                    if time.monotonic() > deadline or len(files_out) >= limit:
+                        truncated = True
+                        break
+                    dirs[:] = [d for d in dirs if d not in DiskIndexer.SKIP_NAMES and not d.startswith(".")]
+                    if tokens and len(folders_out) < 40:
+                        for dn in dirs:
+                            dnl = dn.lower()
+                            if all(tok in dnl for tok in tokens):
+                                dp = os.path.join(root_dir, dn)
+                                if dp.lower() not in seen_folders:
+                                    seen_folders.add(dp.lower())
+                                    st_d = rt.indexer.get_dir_stats(dp)
+                                    folders_out.append({
+                                        "name": dn,
+                                        "path": dp,
+                                        "sizeBytes": st_d["size"] if st_d else -1,
+                                        "fileCount": st_d["files"] if st_d else -1,
+                                        "mediaCount": st_d["media"] if st_d else -1,
+                                    })
+                    for fn in filenames:
+                        fnl = fn.lower()
+                        if tokens and not all(tok in fnl for tok in tokens):
+                            continue
+                        mtype = classify_media_type(fn)
+                        if media_filter == "video" and mtype != "video":
+                            continue
+                        if media_filter == "image" and mtype != "image":
+                            continue
+                        if media_filter == "audio" and mtype != "audio":
+                            continue
+                        if media_filter == "media" and mtype not in ("video", "image"):
+                            continue
+                        full = os.path.join(root_dir, fn)
+                        if full.lower() in seen_files:
+                            continue
+                        try:
+                            st = os.stat(full, follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if min_bytes > 0 and st.st_size < min_bytes:
+                            continue
+                        seen_files.add(full.lower())
+                        files_out.append({
+                            "name": fn,
+                            "path": full,
+                            "sizeBytes": st.st_size,
+                            "modifiedMs": int(st.st_mtime * 1000),
+                            "mediaType": mtype,
+                            "extension": os.path.splitext(fn)[1].lower().lstrip("."),
+                            "meta": rt.cache.get(full, st.st_mtime_ns, st.st_size) if mtype == "video" else None,
+                        })
+                        if len(files_out) >= limit:
+                            truncated = True
+                            break
+
+            files_out.sort(key=lambda x: x["sizeBytes"], reverse=True)
+            self._send_json(HTTPStatus.OK, {
+                "query": query,
+                "rootsScanned": scan_roots,
+                "folders": folders_out,
+                "files": files_out,
+                "truncated": truncated,
+            })
+
+        @staticmethod
+        def _extract_organize_prefix(filename: str) -> str:
+            stem = os.path.splitext(filename)[0].strip()
+            # Strip trailing date/time stamps or numeric suffixes (e.g. _2026-12-10_21-32-40_043 or -01)
+            cleaned = re.sub(r"([_\-\s]+(20\d{2}|19\d{2})[_\-\d]+.*|[_\-\s]+part\s*\d+|[_\-\s]+\d{2,})$", "", stem, flags=re.IGNORECASE).strip(" _-.")
+            if not cleaned:
+                cleaned = stem
+            parts = [p for p in re.split(r"[\s_\-]+", cleaned) if p]
+            if len(parts) >= 2:
+                candidate = "_".join(parts[:3]) if len(parts[0]) <= 4 and len(parts) >= 3 else "_".join(parts[:2])
+                if len(parts) == 3 and not parts[2].isdigit() and len(candidate) < 20:
+                    candidate = "_".join(parts)
+            elif parts:
+                candidate = parts[0]
+            else:
+                candidate = "Misc"
+            candidate = re.sub(r'[<>:"/\\|?*]+', "_", candidate).strip(" ._-")
+            return candidate[:48] if candidate else "Misc"
+
+        def _handle_organize_preview(self, body: dict[str, Any]) -> None:
+            raw_path = str(body.get("path", "") or "")
+            strategy = str(body.get("strategy", "prefix") or "prefix").lower()
+            safe = rt.config.resolve_safe_path(raw_path)
+            if not os.path.isdir(safe):
+                raise NotADirectoryError(safe)
+
+            buckets: dict[str, list[dict[str, Any]]] = {}
+            with os.scandir(safe) as it:
+                for entry in it:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    mtype = classify_media_type(entry.name)
+                    if strategy == "date":
+                        key = time.strftime("%Y-%m", time.localtime(st.st_mtime))
+                    elif strategy == "type":
+                        ext = os.path.splitext(entry.name)[1].lower()
+                        if mtype == "video":
+                            key = "Videos"
+                        elif mtype == "image":
+                            key = "Photos"
+                        elif mtype == "audio":
+                            key = "Audio"
+                        elif ext in (".zip", ".rar", ".7z", ".tar", ".gz"):
+                            key = "Archives"
+                        else:
+                            key = "Documents"
+                    else:
+                        key = self._extract_organize_prefix(entry.name)
+                    buckets.setdefault(key, []).append({
+                        "name": entry.name,
+                        "path": entry.path,
+                        "sizeBytes": st.st_size,
+                        "mediaType": mtype,
+                    })
+
+            groups: list[dict[str, Any]] = []
+            for folder_name, items in buckets.items():
+                if strategy == "prefix" and len(items) < 2:
+                    continue
+                if len(items) == 0:
+                    continue
+                total_b = sum(i["sizeBytes"] for i in items)
+                groups.append({
+                    "folderName": folder_name,
+                    "count": len(items),
+                    "totalBytes": total_b,
+                    "files": sorted(items, key=lambda x: x["name"].lower()),
+                })
+            groups.sort(key=lambda g: (g["count"], g["totalBytes"]), reverse=True)
+            self._send_json(HTTPStatus.OK, {"path": safe, "strategy": strategy, "groups": groups})
+
+        def _handle_organize_apply(self, body: dict[str, Any]) -> None:
+            raw_path = str(body.get("path", "") or "")
+            safe = rt.config.resolve_safe_path(raw_path)
+            if not os.path.isdir(safe):
+                raise NotADirectoryError(safe)
+            groups = body.get("groups") or []
+            moved_total = 0
+            created_folders: list[str] = []
+            for grp in groups:
+                fname = re.sub(r'[<>:"/\\|?*]+', "_", str(grp.get("folderName", "") or "").strip()).strip(" .")
+                if not fname or fname in (".", ".."):
+                    continue
+                dest_dir = os.path.join(safe, fname)
+                rt.config.resolve_safe_path(dest_dir)
+                os.makedirs(dest_dir, exist_ok=True)
+                created_folders.append(fname)
+                for p in (grp.get("paths") or []):
+                    try:
+                        sp = rt.config.resolve_safe_path(str(p))
+                        if not os.path.isfile(sp):
+                            continue
+                        target = _resolve_unique_dest(dest_dir, os.path.basename(sp), "rename")
+                        if target:
+                            sz = os.path.getsize(sp)
+                            shutil.move(sp, target)
+                            rt.indexer.adjust_ancestors(sp, -sz, -1, -1 if classify_media_type(sp) in ("video", "image") else 0)
+                            rt.indexer.adjust_ancestors(target, sz, 1, 1 if classify_media_type(target) in ("video", "image") else 0)
+                            moved_total += 1
+                    except Exception:
+                        continue
+            self._send_json(HTTPStatus.OK, {"ok": True, "movedCount": moved_total, "foldersCreated": created_folders})
 
         def _handle_gallery(self, qs: dict[str, list[str]]) -> None:
             raw_path = (qs.get("path") or [""])[0].strip()

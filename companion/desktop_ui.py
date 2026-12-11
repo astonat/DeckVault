@@ -382,6 +382,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <button class="rail-btn" id="railDrives" onclick="openAllDrives()">Drives</button>
       <button class="rail-btn" id="railCloud" onclick="openCloudModal()" title="Google Drive & Connected Cloud Storage">Cloud</button>
       <button class="rail-btn" id="railHogs" onclick="loadSpaceHogs()">Hogs</button>
+      <button class="rail-btn" id="railScanner" onclick="openStorageScanner()" title="Full-PC Folder Size Tree Scanner">Scanner</button>
       <div class="rail-sep"></div>
       <div id="railHosts" style="display:flex;flex-direction:column;gap:5px;width:100%;align-items:center"></div>
       <div class="rail-spacer"></div>
@@ -414,6 +415,16 @@ DESKTOP_APP_HTML = r"""<!doctype html>
           <button class="mini-btn" onclick="openCloudModal()">+ Connect</button>
         </div>
         <div class="chip-row" id="cloudStripRow"></div>
+      </div>
+      <div class="cloud-box" id="dropZonesSection">
+        <div class="cloud-hdr">
+          <span>ORGANIZE DROP ZONES</span>
+          <div style="display:flex;gap:4px">
+            <button class="mini-btn" onclick="createAndPinDropZone()" title="Create a new folder and pin it here as a drag-and-drop target">+ New</button>
+            <button class="mini-btn" onclick="pinCurrentDropZone()" title="Pin current folder here to drop files into">+ Pin</button>
+          </div>
+        </div>
+        <div class="chip-row" id="dropZonesRow"></div>
       </div>
       <div class="chip-row" id="favStripRow" style="display:none"></div>
       <div class="chip-row" id="drivesStripRow"></div>
@@ -462,7 +473,9 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       </div>
 
       <div class="search-row">
-        <input class="input" id="searchBox" placeholder="Search files... (Ctrl+F)" oninput="onSearchInput()" style="flex:1;min-width:170px"/>
+        <input class="input" id="searchBox" placeholder="Search files... (Ctrl+F, or click All Drives)" oninput="onSearchInput()" onkeydown="if(event.key==='Enter'&&state.globalSearch){runGlobalSearch()}" style="flex:1;min-width:170px"/>
+        <button class="chip" id="globalSearchChip" onclick="toggleGlobalSearchMode()" title="Search across ALL drives on this device (or all paired devices)">🌐 All Drives</button>
+        <button class="chip" onclick="openOrganizeModal()" title="Auto-group loose files in this folder by Creator/Prefix, Month, or Type">✨ Auto-Group</button>
         <button class="chip" id="recursiveChip" onclick="toggleRecursive()">Include Subfolders: Off</button>
         <button class="chip" id="editsFolderChip" onclick="toggleFolderEditsRouting()" title="When ON, edited videos in this folder save into an Edits subfolder">Edits Folder: Off</button>
         <div class="chip-row" id="filterRow" style="flex:0 1 auto"></div>
@@ -589,6 +602,21 @@ DESKTOP_APP_HTML = r"""<!doctype html>
     </div>
   </div>
   <div id="allDrivesBody" style="flex:1;overflow-y:auto;padding:18px;max-width:1200px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:14px"></div>
+</div>
+
+<!-- Full-PC Storage Tree Size Scanner Overlay -->
+<div class="overlay" id="scannerOverlay">
+  <div class="dialog-hdr" style="background:var(--panel);flex-wrap:wrap;gap:8px">
+    <div style="flex:1;min-width:200px">
+      <strong style="font-size:18px">Storage Tree Scanner</strong>
+      <div id="scannerSummary" style="font-size:12px;color:var(--muted)">Inspect folder sizes across every drive • Expand folders or Send/Move entire folders</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="pill-btn" onclick="rescanScannerAll()">↻ Deep Rescan All Drives</button>
+      <button class="pill-btn" onclick="closeOverlay('scannerOverlay')">Close</button>
+    </div>
+  </div>
+  <div id="scannerBody" style="flex:1;overflow-y:auto;padding:16px;max-width:1200px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:8px"></div>
 </div>
 
 <!-- VLC-Rival Cinema Video Player & Cut/Crop Studio -->
@@ -1010,6 +1038,32 @@ DESKTOP_APP_HTML = r"""<!doctype html>
           <button class="chip" id="modeCopyChip" onclick="setTransferMove(false)">Copy (Keep Source)</button>
         </div>
         <button class="pill-btn primary" onclick="executeTransfer()">Transfer Here</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Smart Auto-Group Organizer Modal -->
+<div class="dialog-bg" id="organizeModal">
+  <div class="dialog" style="max-width:680px">
+    <div class="dialog-hdr">
+      <div>
+        <strong>✨ Smart Auto-Group Organizer</strong>
+        <div id="orgPathLbl" style="font-size:11px;color:var(--muted)"></div>
+      </div>
+      <button class="pill-btn" onclick="closeDialog('organizeModal')">Close</button>
+    </div>
+    <div class="dialog-body">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <span style="font-size:12px;color:var(--muted)">Group By:</span>
+        <button class="chip active" id="orgStratPrefix" onclick="loadOrganizePreview('prefix')">Creator / Title Prefix</button>
+        <button class="chip" id="orgStratDate" onclick="loadOrganizePreview('date')">Month (YYYY-MM)</button>
+        <button class="chip" id="orgStratType" onclick="loadOrganizePreview('type')">Media Type</button>
+      </div>
+      <div id="orgBody" style="max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:6px"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <span id="orgSummary" style="font-size:12px;color:var(--muted)"></span>
+        <button class="pill-btn primary" id="orgApplyBtn" onclick="applyOrganizeGroups()">Move Into Folders</button>
       </div>
     </div>
   </div>
@@ -2723,6 +2777,75 @@ function renderDriveAndQuickStrips(){
   });
   renderFavoritesStrip();
   renderCloudSection();
+  renderDropZonesSection();
+}
+
+function getDropZones(){
+  try{ return JSON.parse(localStorage.getItem("dv_drop_zones_v1")||"[]"); }catch{ return []; }
+}
+function saveDropZones(list){
+  localStorage.setItem("dv_drop_zones_v1", JSON.stringify(list));
+}
+function renderDropZonesSection(){
+  const row=document.getElementById("dropZonesRow");
+  if(!row) return;
+  row.innerHTML="";
+  const all=getDropZones();
+  const visible=all.filter(z=>!z.hostId || z.hostId===state.activeHostId);
+  if(!visible.length){
+    row.innerHTML=`<span style="font-size:10px;color:var(--muted)">Click + New or + Pin, then drag files or folders onto a pill to Move (Shift+Drop = Copy).</span>`;
+    return;
+  }
+  visible.forEach(z=>{
+    const wrap=document.createElement("div");
+    const active = z.hostId===state.activeHostId && z.path===state.currentPath;
+    wrap.className="chip"+(active?" active":"");
+    wrap.style.cssText="display:inline-flex;align-items:center;gap:5px;cursor:pointer;max-width:100%";
+    wrap.title=`Drop files/folders here to Move to ${z.path} (Shift+Drop = Copy) • Click to Open`;
+    wrap.innerHTML=`<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📁 ${escHtml(z.name)}</span><span data-rm="1" style="opacity:.65;font-size:11px;padding-left:2px" title="Unpin">×</span>`;
+    wrap.onclick=(ev)=>{
+      if(ev.target?.dataset?.rm){
+        ev.stopPropagation();
+        saveDropZones(getDropZones().filter(x=>!(x.hostId===z.hostId && x.path===z.path)));
+        renderDropZonesSection();
+        return;
+      }
+      if(z.hostId===state.activeHostId) loadFolder(z.path);
+      else selectHost(z.hostId, z.path);
+    };
+    wrap.oncontextmenu=(ev)=>showTargetCtxMenu(ev, z.hostId||state.activeHostId, z.path, z.name, "folder");
+    wireDropTarget(wrap, z.hostId||state.activeHostId, z.path);
+    row.appendChild(wrap);
+  });
+}
+async function createAndPinDropZone(){
+  const parent = state.currentPath || state.drives[0]?.path || "";
+  if(!parent){ showToast("Open a drive or folder first"); return; }
+  const name = await dvPrompt(`Create folder inside ${parent} & pin as Drop Zone:`, "", "Create & Pin");
+  if(!name || !name.trim()) return;
+  try{
+    const res = await hostApi(state.activeHostId, "/api/folder/create", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({parentDir: parent, name: name.trim()})
+    });
+    const newPath = res.path || (parent.replace(/[\\/]+$/,"") + (parent.includes("\\")?"\\":"/") + name.trim());
+    const list = getDropZones().filter(x=>!(x.hostId===state.activeHostId && x.path===newPath));
+    list.push({hostId: state.activeHostId, path: newPath, name: name.trim()});
+    saveDropZones(list);
+    renderDropZonesSection();
+    if(state.currentPath) await loadFolder(state.currentPath);
+    showToast(`Created & pinned "${name.trim()}"`);
+  }catch(e){ showToast("Create failed: "+e.message); }
+}
+function pinCurrentDropZone(){
+  if(!state.currentPath){ showToast("Open a folder first"); return; }
+  const parts = state.currentPath.replace(/[\\/]+$/,"").split(/[\\/]/);
+  const name = parts[parts.length-1] || state.currentPath;
+  const list = getDropZones().filter(x=>!(x.hostId===state.activeHostId && x.path===state.currentPath));
+  list.push({hostId: state.activeHostId, path: state.currentPath, name});
+  saveDropZones(list);
+  renderDropZonesSection();
+  showToast(`Pinned "${name}" to Organize Drop Zones`);
 }
 
 function renderFavoritesStrip(){
@@ -3329,13 +3452,188 @@ function toggleFolderEditsRouting(forceVal){
   syncFolderEditsChip();
   showToast(next ? "Edits in this folder will save to Edits\\" : "Edits Folder routing turned off");
 }
-function onSearchInput(){clearTimeout(window._st);window._st=setTimeout(()=>{if(state.galleryMode)loadAllFilesGallery(false);else if(state.currentPath)loadFolder(state.currentPath)},240)}
+function onSearchInput(){clearTimeout(window._st);window._st=setTimeout(()=>{if(state.globalSearch)runGlobalSearch();else if(state.galleryMode)loadAllFilesGallery(false);else if(state.currentPath)loadFolder(state.currentPath)},280)}
 function syncRailActive(mode="browse"){
   document.getElementById("railBrowse")?.classList.toggle("active", mode==="browse");
   document.getElementById("railGallery")?.classList.toggle("active", mode==="gallery");
   document.getElementById("railHogs")?.classList.toggle("active", mode==="hogs");
+  document.getElementById("railScanner")?.classList.toggle("active", mode==="scanner");
 }
-function showBrowseMode(){closeOverlay("allDrivesOverlay");if((state.spaceHogs||state.galleryMode)&&state.currentPath)loadFolder(state.currentPath);else syncRailActive("browse");}
+function showBrowseMode(){closeOverlay("allDrivesOverlay");closeOverlay("scannerOverlay");state.globalSearch=false;document.getElementById("globalSearchChip")?.classList.remove("active");if((state.spaceHogs||state.galleryMode)&&state.currentPath)loadFolder(state.currentPath);else syncRailActive("browse");}
+
+function toggleGlobalSearchMode(){
+  state.globalSearch = !state.globalSearch;
+  const chip = document.getElementById("globalSearchChip");
+  if(chip) chip.classList.toggle("active", state.globalSearch);
+  if(state.globalSearch){
+    runGlobalSearch();
+  }else if(state.currentPath){
+    loadFolder(state.currentPath);
+  }
+}
+async function runGlobalSearch(){
+  const q = document.getElementById("searchBox").value.trim();
+  if(!q && state.filter==="all"){
+    state.folders=[]; state.files=[];
+    renderBreadcrumbs("", "All Drives Search — type a title, name, or keyword above");
+    renderBrowser();
+    return;
+  }
+  state.spaceHogs=false; state.galleryMode=false;
+  syncRailActive("browse");
+  const qs = new URLSearchParams({q, filter: state.filter==="large" ? "all" : (state.filter||"all"), limit:"150"});
+  if(state.filter==="large") qs.set("minSizeMb", "100");
+  try{
+    const d = await hostApi(state.activeHostId, "/api/search/global?"+qs.toString(), {busyLabel:"Searching all drives..."});
+    state.folders = (d.folders||[]).map(x=>({name:x.name, path:x.path, sizeBytes:x.sizeBytes, fileCount:x.fileCount, mediaCount:x.mediaCount}));
+    state.files = d.files || [];
+    renderBreadcrumbs("", `All Drives Search${q?` "${q}"`:""} (${state.folders.length} folders • ${state.files.length} files${d.truncated?"+":""})`);
+    updateFooter(`${state.folders.length} folders • ${state.files.length} files across ${(d.rootsScanned||[]).length} roots`);
+    renderBrowser();
+    resetBrowserScroll("browserArea");
+  }catch(e){ showToast("Global search failed: "+e.message); }
+}
+
+const _scannerExpanded = new Set();
+const _scannerTreeCache = new Map();
+async function openStorageScanner(){
+  if(!state.activeHostId) return;
+  syncRailActive("scanner");
+  document.getElementById("scannerOverlay").classList.add("open");
+  await renderScannerTree();
+}
+async function rescanScannerAll(){
+  await hostApi(state.activeHostId,"/api/rescan",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+  _scannerTreeCache.clear();
+  showToast("Deep rescanning all drives...");
+  setTimeout(()=>renderScannerTree(), 900);
+}
+async function toggleScannerNode(path){
+  if(_scannerExpanded.has(path)){
+    _scannerExpanded.delete(path);
+    renderScannerTree();
+    return;
+  }
+  _scannerExpanded.add(path);
+  if(!_scannerTreeCache.has(path)){
+    try{
+      const d = await hostApi(state.activeHostId, "/api/tree?"+new URLSearchParams({path, sort:"size"}).toString(), {silent:true});
+      _scannerTreeCache.set(path, d.children || []);
+    }catch{ _scannerTreeCache.set(path, []); }
+  }
+  renderScannerTree();
+}
+async function renderScannerTree(){
+  const body = document.getElementById("scannerBody");
+  const sum = document.getElementById("scannerSummary");
+  if(!body) return;
+  const roots = state.drives || [];
+  let totalCap=0, totalFree=0;
+  roots.forEach(d=>{ totalCap+=(d.totalBytes||0); totalFree+=(d.freeBytes||0); });
+  if(sum) sum.textContent = `${roots.length} drive(s) • ${fmt(totalFree)} free of ${fmt(totalCap)} total • Expand folders or Send/Move entire folders`;
+  let html = "";
+  const renderNode = (item, depth, parentSize) => {
+    const pad = 10 + depth * 20;
+    const isExp = _scannerExpanded.has(item.path);
+    const sz = Math.max(0, item.sizeBytes||0);
+    const pct = parentSize > 0 ? Math.min(100, Math.round(sz * 100 / parentSize)) : 0;
+    const jp = JSON.stringify(item.path);
+    const jItem = JSON.stringify({name:item.name, path:item.path, isDir:true});
+    html += `<div style="display:flex;align-items:center;gap:8px;padding:7px 10px;padding-left:${pad}px;background:${depth===0?"var(--card)":"var(--panel)"};border:1px solid var(--border);border-radius:10px">
+      <button class="mini-btn" onclick='toggleScannerNode(${jp})' style="min-width:26px">${isExp?"▾":"▸"}</button>
+      <div style="flex:1;min-width:0;cursor:pointer" onclick='closeOverlay("scannerOverlay");loadFolder(${jp})'>
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:700">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${depth===0?"💾":"📁"} ${escHtml(item.name)}</span>
+          <span style="color:var(--primary);flex-shrink:0">${item.sizeBytes>=0?fmt(item.sizeBytes):"Scanning..."} ${pct>0?`(${pct}%)`:""}</span>
+        </div>
+        <div class="bar" style="height:4px;margin-top:4px"><div style="width:${pct}%"></div></div>
+      </div>
+      <span style="font-size:11px;color:var(--muted);min-width:74px;text-align:right">${item.fileCount>=0?`${item.fileCount} files`:""}</span>
+      <button class="mini-btn" onclick='closeOverlay("scannerOverlay");loadFolder(${jp})'>Open</button>
+      <button class="mini-btn" onclick='openTransferModal([${jItem}],true,state.activeHostId)' title="Move entire folder to another drive or device">Move Folder</button>
+      <button class="mini-btn" onclick='openTransferModal([${jItem}],false,state.activeHostId)' title="Copy/Send entire folder to another drive or device">Send Folder</button>
+    </div>`;
+    if(isExp){
+      const children = _scannerTreeCache.get(item.path) || [];
+      if(!children.length){
+        html += `<div style="padding:4px 10px 4px ${pad+34}px;font-size:11px;color:var(--muted)">No subfolders</div>`;
+      }else{
+        children.slice(0, 60).forEach(ch => renderNode(ch, depth + 1, Math.max(1, sz)));
+      }
+    }
+  };
+  for(const dr of roots){
+    const used = Math.max(0, (dr.totalBytes||0) - (dr.freeBytes||0));
+    renderNode({name:`${dr.name} (${fmt(dr.freeBytes)} free)`, path:dr.path, sizeBytes:used, fileCount:-1}, 0, Math.max(1, dr.totalBytes||used));
+  }
+  body.innerHTML = html || `<div style="padding:24px;text-align:center;color:var(--muted)">No drives detected</div>`;
+}
+
+state.orgGroups = [];
+state.orgStrategy = "prefix";
+async function openOrganizeModal(){
+  if(!state.currentPath){ showToast("Open a folder first"); return; }
+  document.getElementById("orgPathLbl").textContent = state.currentPath;
+  document.getElementById("organizeModal").classList.add("open");
+  await loadOrganizePreview(state.orgStrategy || "prefix");
+}
+async function loadOrganizePreview(strategy="prefix"){
+  state.orgStrategy = strategy;
+  document.getElementById("orgStratPrefix").classList.toggle("active", strategy==="prefix");
+  document.getElementById("orgStratDate").classList.toggle("active", strategy==="date");
+  document.getElementById("orgStratType").classList.toggle("active", strategy==="type");
+  const body = document.getElementById("orgBody");
+  const sum = document.getElementById("orgSummary");
+  body.innerHTML = `<div style="padding:18px;color:var(--muted);text-align:center">Scanning filenames & metadata...</div>`;
+  try{
+    const res = await hostApi(state.activeHostId, "/api/organize/preview", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({path: state.currentPath, strategy})
+    });
+    state.orgGroups = (res.groups || []).map(g => ({...g, checked: true}));
+    if(!state.orgGroups.length){
+      body.innerHTML = `<div style="padding:20px;color:var(--muted);text-align:center">No multi-file groups found with this strategy. Try Month or Media Type.</div>`;
+      sum.textContent = "0 groups";
+      return;
+    }
+    body.innerHTML = state.orgGroups.map((g, idx)=>`
+      <label style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--card);border:1px solid var(--border);border-radius:10px;cursor:pointer">
+        <input type="checkbox" checked onchange="state.orgGroups[${idx}].checked=this.checked;updateOrgSummary()"/>
+        <div style="flex:1;min-width:0">
+          <div style="font-size:12px;font-weight:700">📁 ${escHtml(g.folderName)}/ <span style="color:var(--primary)">(${g.count} files • ${fmt(g.totalBytes)})</span></div>
+          <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${g.files.slice(0,4).map(f=>escHtml(f.name)).join(", ")}${g.files.length>4?" ...":""}</div>
+        </div>
+      </label>
+    `).join("");
+    updateOrgSummary();
+  }catch(e){
+    body.innerHTML = `<div style="padding:18px;color:var(--danger)">Preview failed: ${escHtml(e.message)}</div>`;
+  }
+}
+function updateOrgSummary(){
+  const sel = (state.orgGroups||[]).filter(g=>g.checked);
+  const fCount = sel.reduce((a,g)=>a+g.count, 0);
+  document.getElementById("orgSummary").textContent = `${sel.length} folder(s) • ${fCount} files will be organized`;
+}
+async function applyOrganizeGroups(){
+  const sel = (state.orgGroups||[]).filter(g=>g.checked);
+  if(!sel.length){ showToast("Select at least one group"); return; }
+  const btn = document.getElementById("orgApplyBtn");
+  if(btn){ btn.disabled=true; btn.textContent="Organizing..."; }
+  try{
+    const res = await hostApi(state.activeHostId, "/api/organize/apply", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({
+        path: state.currentPath,
+        groups: sel.map(g=>({folderName: g.folderName, paths: g.files.map(f=>f.path)}))
+      })
+    });
+    showToast(`Organized ${res.movedCount||0} files into ${(res.foldersCreated||[]).length} folder(s)!`);
+    closeDialog("organizeModal");
+    await loadFolder(state.currentPath);
+  }catch(e){ showToast("Organize failed: "+e.message); }
+  finally{ if(btn){ btn.disabled=false; btn.textContent="Move Into Folders"; } }
+}
 async function createFolderHere(){if(!state.currentPath)return;const n=await dvPrompt("Create New Folder","","Create");if(!n)return;await hostApi(state.activeHostId,"/api/folder/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parentDir:state.currentPath,name:n})});await loadFolder(state.currentPath);}
 
 function toggleSelectMode(){
