@@ -2424,6 +2424,125 @@ class MediaService:
                     pass
             raise
 
+    def edit_image(
+        self,
+        path: str,
+        crop: dict[str, Any] | None = None,
+        rotate: int = 0,
+        flip_h: bool = False,
+        flip_v: bool = False,
+        brightness: float = 0.0,
+        contrast: float = 1.0,
+        saturation: float = 1.0,
+        sharpen: float = 0.0,
+        out_format: str = "orig",
+        quality: int = 94,
+        save_mode: str = "copy",
+        recycle_original: bool = False,
+        output_dir: str = "",
+        on_progress: Any = None,
+    ) -> dict[str, Any]:
+        """Crop, rotate, flip, color-adjust, and sharpen an image matching CSS preview 1:1."""
+        from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+
+        if not os.path.isfile(path):
+            raise FileNotFoundError(path)
+        old_stat = os.stat(path)
+        old_size = old_stat.st_size
+        parent = os.path.dirname(path)
+        orig_ext = os.path.splitext(path)[1].lower()
+        fmt = str(out_format or "orig").lower().lstrip(".")
+        if fmt in ("orig", "original", ""):
+            out_ext = orig_ext if orig_ext in (".jpg", ".jpeg", ".png", ".webp") else ".png"
+        elif fmt in ("jpg", "jpeg"):
+            out_ext = ".jpg"
+        elif fmt == "webp":
+            out_ext = ".webp"
+        else:
+            out_ext = ".png"
+
+        if on_progress:
+            on_progress({"progressPct": 20.0, "speed": "", "remainingSec": None})
+
+        tmp_path = os.path.join(parent, f".deckvault_imgedit_{uuid.uuid4().hex}{out_ext}")
+        try:
+            with Image.open(path) as raw_im:
+                im = ImageOps.exif_transpose(raw_im)
+                rot = int(rotate) % 360
+                if rot == 90:
+                    im = im.transpose(Image.Transpose.ROTATE_270)
+                elif rot == 180:
+                    im = im.transpose(Image.Transpose.ROTATE_180)
+                elif rot == 270:
+                    im = im.transpose(Image.Transpose.ROTATE_90)
+                if flip_h:
+                    im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                if flip_v:
+                    im = im.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+
+                if isinstance(crop, dict):
+                    iw, ih = im.size
+                    cx = max(0.0, min(0.98, float(crop.get("x", 0.0))))
+                    cy = max(0.0, min(0.98, float(crop.get("y", 0.0))))
+                    cw = max(0.02, min(1.0 - cx, float(crop.get("w", 1.0))))
+                    ch = max(0.02, min(1.0 - cy, float(crop.get("h", 1.0))))
+                    if cx > 0.002 or cy > 0.002 or cw < 0.998 or ch < 0.998:
+                        left = int(round(cx * iw))
+                        top = int(round(cy * ih))
+                        right = max(left + 2, int(round((cx + cw) * iw)))
+                        bottom = max(top + 2, int(round((cy + ch) * ih)))
+                        im = im.crop((left, top, min(iw, right), min(ih, bottom)))
+
+                if on_progress:
+                    on_progress({"progressPct": 55.0, "speed": "", "remainingSec": None})
+
+                has_alpha = im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info)
+                alpha_band = im.convert("RGBA").getchannel("A") if has_alpha else None
+                work = im.convert("RGB")
+
+                bri = max(-0.5, min(0.5, float(brightness)))
+                con = max(0.5, min(2.0, float(contrast)))
+                sat = max(0.0, min(2.0, float(saturation)))
+                shp = max(0.0, min(1.0, float(sharpen)))
+
+                if abs(bri) > 0.005:
+                    work = ImageEnhance.Brightness(work).enhance(max(0.05, 1.0 + bri))
+                if abs(con - 1.0) > 0.005:
+                    work = ImageEnhance.Contrast(work).enhance(con)
+                if abs(sat - 1.0) > 0.005:
+                    work = ImageEnhance.Color(work).enhance(sat)
+                if shp > 0.02:
+                    work = work.filter(ImageFilter.UnsharpMask(radius=1.5, percent=int(shp * 150), threshold=2))
+
+                if alpha_band is not None and out_ext in (".png", ".webp"):
+                    work = work.convert("RGBA")
+                    work.putalpha(alpha_band)
+
+                q = max(40, min(98, int(quality)))
+                if out_ext in (".jpg", ".jpeg"):
+                    work.convert("RGB").save(tmp_path, format="JPEG", quality=q, optimize=True)
+                elif out_ext == ".webp":
+                    work.save(tmp_path, format="WEBP", quality=q, method=4)
+                else:
+                    work.save(tmp_path, format="PNG", optimize=True)
+
+            if on_progress:
+                on_progress({"progressPct": 90.0, "speed": "", "remainingSec": None})
+
+            effective_mode = "copy" if (output_dir or out_ext != orig_ext) and save_mode == "copy" else save_mode
+            res = self._atomic_finish_media(
+                tmp_path, path, "_edited", out_ext, effective_mode, recycle_original, old_size, output_dir=output_dir
+            )
+            self.invalidate_media_caches(path)
+            return res
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
+
     def export_gif(
         self,
         path: str,
@@ -3117,6 +3236,7 @@ class JobManager:
 
     ROUTE_BY_TYPE = {
         "edit": "/api/video/edit",
+        "image_edit": "/api/media/image-edit",
         "compress": "/api/media/compress",
         "upscale": "/api/media/upscale",
         "extract_audio": "/api/media/extract-audio",
@@ -3143,6 +3263,8 @@ class JobManager:
             return f"Compress: {name}"
         if job_type == "edit":
             return f"Edit Studio: {name}"
+        if job_type == "image_edit":
+            return f"Pic Studio: {name}"
         if job_type == "extract_audio":
             return f"Extract Audio ({str(payload.get('format', 'm4a')).upper()}): {name}"
         if job_type == "gif":
@@ -3518,6 +3640,29 @@ class CompanionRuntime:
         save_mode = "copy" if force_copy else str(body.get("saveMode", "copy"))
         recycle = bool(body.get("recycleOriginal", True))
 
+        if route == "/api/media/image-edit":
+            out_dir = os.path.join(os.path.dirname(path_str), "Edits") if bool(body.get("saveToEditsFolder", False)) else ""
+            res = self.media.edit_image(
+                path=path_str,
+                crop=body.get("crop"),
+                rotate=int(body.get("rotate", 0) or 0),
+                flip_h=bool(body.get("flipH", False)),
+                flip_v=bool(body.get("flipV", False)),
+                brightness=float(body.get("brightness", 0.0) or 0.0),
+                contrast=float(body.get("contrast", 1.0) if body.get("contrast") is not None else 1.0),
+                saturation=float(body.get("saturation", 1.0) if body.get("saturation") is not None else 1.0),
+                sharpen=float(body.get("sharpen", 0.0) or 0.0),
+                out_format=str(body.get("format", "orig")),
+                quality=int(body.get("quality", 94) or 94),
+                save_mode=save_mode,
+                recycle_original=recycle,
+                output_dir=out_dir,
+                on_progress=on_progress,
+            )
+            if not force_copy:
+                self.indexer.adjust_ancestors(res["path"], res["sizeDeltaBytes"], 1 if res["saveMode"] == "copy" else 0, 0)
+            return res
+
         if route == "/api/video/edit":
             out_dir = os.path.join(os.path.dirname(path_str), "Edits") if bool(body.get("saveToEditsFolder", False)) else ""
             res = self.media.edit_video(
@@ -3665,6 +3810,7 @@ class CompanionRuntime:
         is_mobile_peer = ("android" in host_os_l) or ("ios" in host_os_l)
         route_to_job_type = {
             "/api/video/edit": "edit",
+            "/api/media/image-edit": "image_edit",
             "/api/media/compress": "compress",
             "/api/media/upscale": "upscale",
             "/api/media/extract-audio": "extract_audio",
@@ -3913,7 +4059,7 @@ class CompanionRuntime:
             if want_overwrite:
                 dreq = urllib.request.Request(
                     f"http://{host['ip']}:{host['port']}/api/file/delete",
-                    data=json.dumps({"paths": [raw_path], "recycle": bool(body.get("recycleOriginal", True))}).encode("utf-8"),
+                    data=json.dumps({"paths": [raw_path], "recycle": bool(body.get("recycleOriginal", False))}).encode("utf-8"),
                     headers={"X-DeckVault-Token": host["token"], "Content-Type": "application/json"},
                     method="POST",
                 )
@@ -4848,6 +4994,7 @@ def make_handler(rt: CompanionRuntime):
                     self._send_json(HTTPStatus.OK, {"cloudProviders": detect_cloud_storage_providers(rt.config.data)})
                 elif route in (
                     "/api/media/compress-estimate",
+                    "/api/media/image-edit",
                     "/api/media/compress",
                     "/api/media/upscale",
                     "/api/media/extract-audio",

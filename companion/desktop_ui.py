@@ -822,7 +822,11 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <select class="input" id="studioExecTarget" style="padding:4px 8px;display:none" title="Choose which computer runs the FFmpeg encode"></select>
       <label style="font-size:11px;color:var(--muted)" title="Save edited video into an Edits subfolder inside this folder"><input type="checkbox" id="editToEditsFolder" onchange="toggleFolderEditsRouting(this.checked)"/> Save to Edits\</label>
       <label style="font-size:11px;color:var(--muted)"><input type="checkbox" id="editRecycle"/> Recycle Original</label>
-      <button class="mini-btn" onclick="queueExtractAudio(state.activeFile, state.activeFileHostId||state.activeHostId, true)" title="Extract trimmed Audio (M4A)">🎵 Extract Audio</button>
+      <select class="input" id="editAudioFmt" style="padding:3px 6px;font-size:11px" title="Audio output format">
+        <option value="mp3" selected>MP3</option>
+        <option value="m4a">M4A</option>
+      </select>
+      <button class="mini-btn" onclick="queueExtractAudio(state.activeFile, state.activeFileHostId||state.activeHostId, true)" title="Extract trimmed Audio">🎵 Extract Audio</button>
       <button class="mini-btn" onclick="queueExportGif(state.activeFile, state.activeFileHostId||state.activeHostId, true)" title="Export trimmed & cropped Animated GIF">🎞 Export GIF</button>
       <span style="flex:1"></span>
       <button class="pill-btn" id="studioQueueBtn" onclick="executeStudioEdit(true)">+ Add to Queue</button>
@@ -831,13 +835,19 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   </div>
 </div>
 
-<!-- Image Lightbox Overlay -->
+<!-- Image Lightbox & Cut/Edit Studio Overlay -->
 <div class="overlay" id="imageOverlay">
-  <div class="dialog-hdr" style="background:var(--panel);padding:10px 16px">
-    <strong id="imgTitle" style="flex:1">Image</strong>
-    <div style="display:flex;gap:6px">
+  <div class="dialog-hdr" style="background:var(--panel);padding:10px 16px;flex-wrap:wrap;gap:8px">
+    <div style="flex:1;min-width:160px;display:flex;align-items:center;gap:8px">
+      <strong id="imgTitle" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Image</strong>
+      <span class="chip" id="imgDimBadge" style="font-size:10px;padding:2px 8px"></span>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
       <button class="pill-btn" onclick="stepImage(-1)">Prev</button>
       <button class="pill-btn" onclick="stepImage(1)">Next</button>
+      <button class="pill-btn" id="imgCropTopBtn" onclick="toggleImgCropBox()">Crop Box</button>
+      <button class="pill-btn" id="imgPreviewCropBtn" onclick="toggleImgCropPreview()">Preview Crop</button>
+      <button class="pill-btn primary" id="imgStudioToggleBtn" onclick="toggleImgStudioDrawer()">Cut &amp; Edit Studio</button>
       <button class="pill-btn" onclick="openOptimizeModal([state.activeFile],'compress',state.activeFileHostId||state.activeHostId)">Compress</button>
       <button class="pill-btn" onclick="openOptimizeModal([state.activeFile],'upscale',state.activeFileHostId||state.activeHostId)">Upscale</button>
       <button class="pill-btn" onclick="openTransferModal([state.activeFile], true, state.activeFileHostId||state.activeHostId)">Move</button>
@@ -846,7 +856,74 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <button class="pill-btn" onclick="closeOverlay('imageOverlay')">Close</button>
     </div>
   </div>
-  <div class="cinema-wrap"><img id="imgEl" style="max-width:100%;max-height:100%;object-fit:contain"/></div>
+  <div class="cinema-wrap" id="imgCinemaWrap" style="position:relative;overflow:hidden">
+    <img id="imgEl" onload="onImgStudioLoaded()" style="max-width:100%;max-height:100%;object-fit:contain;transition:transform .14s ease"/>
+    <div class="crop-layer" id="imgCropLayer">
+      <div class="crop-box" id="imgCropBox">
+        <div class="crop-dim-tag" id="imgCropDimTag">100% × 100%</div>
+        <div class="crop-h tl" data-dir="tl"></div><div class="crop-h tr" data-dir="tr"></div>
+        <div class="crop-h bl" data-dir="bl"></div><div class="crop-h br" data-dir="br"></div>
+        <div class="crop-h tm" data-dir="tm"></div><div class="crop-h bm" data-dir="bm"></div>
+        <div class="crop-h ml" data-dir="ml"></div><div class="crop-h mr" data-dir="mr"></div>
+      </div>
+    </div>
+  </div>
+  <div class="studio-drawer" id="imgStudioDrawer">
+    <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center">
+      <strong style="font-size:11px;color:var(--primary)">Crop &amp; Transform:</strong>
+      <button class="mini-btn" id="imgCropToggleBtn" onclick="toggleImgCropBox()">Enable Crop Box</button>
+      <button class="mini-btn" id="imgCropPrevBtn" onclick="toggleImgCropPreview()">Preview Cropped</button>
+      <button class="mini-btn" onclick="applyImgCropPreset(0)">Free</button>
+      <button class="mini-btn" onclick="applyImgCropPreset(16/9)">16:9</button>
+      <button class="mini-btn" onclick="applyImgCropPreset(9/16)">9:16</button>
+      <button class="mini-btn" onclick="applyImgCropPreset(1)">1:1</button>
+      <button class="mini-btn" onclick="applyImgCropPreset(4/3)">4:3</button>
+      <button class="mini-btn" onclick="applyImgCropPreset(4/5)">4:5</button>
+      <button class="mini-btn" onclick="resetImgCrop()">Reset Crop</button>
+      <button class="mini-btn" onclick="cycleImgRotate()" id="imgRotBtn">Rot: 0°</button>
+      <button class="mini-btn" onclick="toggleImgFlip('flipH')" id="imgFlipHBtn">Flip H</button>
+      <button class="mini-btn" onclick="toggleImgFlip('flipV')" id="imgFlipVBtn">Flip V</button>
+    </div>
+    <div class="studio-color-row">
+      <strong style="font-size:11px;color:var(--primary)">Color &amp; Enhance:</strong>
+      <label class="studio-slider-group" title="Brightness matching PIL ImageEnhance.Brightness (double-click to reset)">
+        Bright <input type="range" class="studio-slider" id="imgEditBright" min="-0.5" max="0.5" step="0.02" value="0" oninput="applyImgColorPreview()" ondblclick="this.value='0';applyImgColorPreview()"/>
+        <span class="studio-val" id="imgEditBrightVal">+0.00</span>
+      </label>
+      <label class="studio-slider-group" title="Contrast matching PIL ImageEnhance.Contrast (double-click to reset)">
+        Contrast <input type="range" class="studio-slider" id="imgEditContrast" min="0.5" max="1.8" step="0.02" value="1" oninput="applyImgColorPreview()" ondblclick="this.value='1';applyImgColorPreview()"/>
+        <span class="studio-val" id="imgEditContrastVal">1.00x</span>
+      </label>
+      <label class="studio-slider-group" title="Saturation matching PIL ImageEnhance.Color (double-click to reset)">
+        Sat <input type="range" class="studio-slider" id="imgEditSat" min="0" max="2" step="0.05" value="1" oninput="applyImgColorPreview()" ondblclick="this.value='1';applyImgColorPreview()"/>
+        <span class="studio-val" id="imgEditSatVal">1.00x</span>
+      </label>
+      <label class="studio-slider-group" title="UnsharpMask sharpen applied on render (double-click to reset)">
+        Sharpen <input type="range" class="studio-slider" id="imgEditSharpen" min="0" max="1" step="0.1" value="0" style="width:110px" oninput="applyImgColorPreview()" ondblclick="this.value='0';applyImgColorPreview()"/>
+        <span class="studio-val" id="imgEditSharpenVal">0.0</span>
+      </label>
+      <button class="mini-btn" onclick="resetImgColorStudio()">Reset Color</button>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:4px;border-top:1px solid var(--border)">
+      <select class="input" id="imgOutFormat" style="padding:4px 8px">
+        <option value="orig">Keep Original Format</option>
+        <option value="jpg">JPG (Compact)</option>
+        <option value="png">PNG (Lossless)</option>
+        <option value="webp">WEBP (Modern)</option>
+      </select>
+      <label style="font-size:11px;color:var(--muted)">Quality <input type="number" id="imgOutQuality" min="50" max="98" value="94" class="input" style="width:52px;padding:3px 6px"/></label>
+      <select class="input" id="imgSaveMode" style="padding:4px 8px">
+        <option value="copy">Save as Copy (_edited)</option>
+        <option value="overwrite">Save Over Original</option>
+      </select>
+      <label style="font-size:11px;color:var(--muted)"><input type="checkbox" id="imgToEditsFolder"/> Save to Edits\</label>
+      <label style="font-size:11px;color:var(--muted)"><input type="checkbox" id="imgRecycle"/> Recycle Old</label>
+      <span id="imgOutSizeBadge" style="font-size:11px;color:var(--primary);font-weight:700"></span>
+      <span style="flex:1"></span>
+      <button class="pill-btn" id="imgStudioQueueBtn" onclick="executeImgStudioEdit(true)">+ Add to Queue</button>
+      <button class="pill-btn primary" id="imgExportBtn" onclick="executeImgStudioEdit(false)">Render &amp; Save Pic</button>
+    </div>
+  </div>
 </div>
 
 <!-- Universal Audio / PDF / Text / File Overlay -->
@@ -3155,6 +3232,7 @@ function showCtxMenu(ev, item, hostOverride=""){
       <button class="ctx-item" onclick='hideCtx();openFileViewer(${JSON.stringify(item)},false,${JSON.stringify(hid)})'>Open / Play</button>
       ${item.mediaType==="video"?`<button class="ctx-item" onclick='hideCtx();openInPopoutPlayer(${JSON.stringify(item.path)},${JSON.stringify(hid)})'>⤢ Pop-Out Video Player</button>`:""}
       ${item.mediaType==="video"?`<button class="ctx-item" onclick='hideCtx();openFileViewer(${JSON.stringify(item)},true,${JSON.stringify(hid)})'>Cut, Rotate & Crop Studio</button>`:""}
+      ${item.mediaType==="image"?`<button class="ctx-item" onclick='hideCtx();openImageOverlay(${JSON.stringify(item)},${JSON.stringify(hid)},true)'>✂️ Cut & Edit Pic Studio</button>`:""}
       ${canOpt?`<button class="ctx-item" onclick='hideCtx();openOptimizeModal([${JSON.stringify(item)}],"compress",${JSON.stringify(hid)})'>🗜 Compress & Estimate Size...</button>`:""}
       ${canOpt?`<button class="ctx-item" onclick='hideCtx();openOptimizeModal([${JSON.stringify(item)}],"upscale",${JSON.stringify(hid)})'>✨ Upscale & Enhance...</button>`:""}
       ${item.mediaType==="video"?`<button class="ctx-item" onclick='hideCtx();queueExtractAudio(${JSON.stringify(item)},${JSON.stringify(hid)},false)'>🎵 Extract Audio to Queue</button>`:""}
@@ -4315,9 +4393,10 @@ async function queueExtractAudio(item, hostId="", fromStudio=false){
   const endMs = fromStudio ? Math.round(parseFloat(document.getElementById("outRange").value)*1000) : 0;
   const normalize = fromStudio ? !!document.getElementById("editNormAudio")?.checked : false;
   const execTarget = fromStudio ? (document.getElementById("studioExecTarget")?.value || "local") : "local";
+  const format = fromStudio ? (document.getElementById("editAudioFmt")?.value || "mp3") : "mp3";
   try{
-    await enqueueJobs("extract_audio", {hostId:hid, execTarget, path:item.path, format:"m4a", bitrateKbps:192, normalize, startMs, endMs}, true);
-    showToast("Queued audio extraction -> check Info Queue");
+    await enqueueJobs("extract_audio", {hostId:hid, execTarget, path:item.path, format, bitrateKbps:192, normalize, startMs, endMs}, true);
+    showToast(`Queued ${format.toUpperCase()} extraction -> check Info Queue`);
   }catch(e){showToast("Queue failed: "+e.message)}
 }
 async function queueExportGif(item, hostId="", fromStudio=false){
@@ -4447,12 +4526,224 @@ function stepVideo(delta){
   if(i>=0&&list[i+delta]) openVideoOverlay(list[i+delta], false, fHost);
 }
 
-function openImageOverlay(f, hostOverride=""){
+state.imgEdit = { x:0, y:0, w:1, h:1, cropActive:false, previewCrop:false, aspect:0, rotate:0, flipH:false, flipV:false };
+
+function openImageOverlay(f, hostOverride="", openStudio=false){
   const fHost=hostOverride || state.activeFileHostId || state.activeHostId;
   state.activeFile=f; state.activeFileHostId=fHost;
+  state.imgEdit = { x:0, y:0, w:1, h:1, cropActive:false, previewCrop:false, aspect:0, rotate:0, flipH:false, flipV:false };
+  const img=document.getElementById("imgEl");
+  img.style.filter=""; img.style.transform=""; img.style.clipPath="";
   document.getElementById("imgTitle").textContent=f.name;
-  document.getElementById("imgEl").src=hostMediaUrl(fHost,"/api/image",{path:f.path});
+  document.getElementById("imgDimBadge").textContent="";
+  document.getElementById("imgCropLayer").classList.remove("active");
+  document.getElementById("imgCropTopBtn").textContent="Crop Box";
+  document.getElementById("imgCropToggleBtn").textContent="Enable Crop Box";
+  document.getElementById("imgPreviewCropBtn").textContent="Preview Crop";
+  document.getElementById("imgCropPrevBtn").textContent="Preview Cropped";
+  document.getElementById("imgStudioDrawer").classList.toggle("open", !!openStudio);
+  document.getElementById("imgToEditsFolder").checked = isEditsFolderEnabled(_parentDirOf(f.path));
+  document.getElementById("imgRecycle").checked = !!prefs.recycleDefault;
+  resetImgColorStudio();
+  updateImgTransformButtons();
+  img.src=hostMediaUrl(fHost,"/api/image",{path:f.path, v:Date.now()});
   document.getElementById("imageOverlay").classList.add("open");
+}
+function onImgStudioLoaded(){
+  const img=document.getElementById("imgEl");
+  if(!img) return;
+  const nw=img.naturalWidth||0, nh=img.naturalHeight||0;
+  if(nw>0 && nh>0) document.getElementById("imgDimBadge").textContent=`${nw} × ${nh}`;
+  layoutCinemaImg();
+  updateImgOutSizeBadge();
+}
+function layoutCinemaImg(){
+  const wrap=document.getElementById("imgCinemaWrap"), img=document.getElementById("imgEl"), layer=document.getElementById("imgCropLayer");
+  if(!wrap||!img||!layer) return;
+  const wr=wrap.getBoundingClientRect();
+  const r=img.getBoundingClientRect();
+  if(r.width<=0||r.height<=0) return;
+  layer.style.left=(r.left - wr.left)+"px";
+  layer.style.top=(r.top - wr.top)+"px";
+  layer.style.width=r.width+"px";
+  layer.style.height=r.height+"px";
+  renderImgCropBox();
+}
+function renderImgCropBox(){
+  const e=state.imgEdit, box=document.getElementById("imgCropBox"), tag=document.getElementById("imgCropDimTag");
+  if(!box||!e) return;
+  box.style.left=(e.x*100)+"%"; box.style.top=(e.y*100)+"%";
+  box.style.width=(e.w*100)+"%"; box.style.height=(e.h*100)+"%";
+  if(tag) tag.textContent=`${Math.round(e.w*100)}% × ${Math.round(e.h*100)}%`;
+  updateImgOutSizeBadge();
+}
+function updateImgOutSizeBadge(){
+  const img=document.getElementById("imgEl"), b=document.getElementById("imgOutSizeBadge"), e=state.imgEdit;
+  if(!img||!b||!img.naturalWidth) return;
+  const rot90 = (e.rotate===90 || e.rotate===270);
+  const bw = rot90 ? img.naturalHeight : img.naturalWidth;
+  const bh = rot90 ? img.naturalWidth : img.naturalHeight;
+  const ow = Math.max(2, Math.round(bw * e.w));
+  const oh = Math.max(2, Math.round(bh * e.h));
+  b.textContent = `Out: ${ow} × ${oh}`;
+}
+function toggleImgStudioDrawer(){
+  document.getElementById("imgStudioDrawer").classList.toggle("open");
+  requestAnimationFrame(layoutCinemaImg);
+}
+function toggleImgCropBox(){
+  state.imgEdit.cropActive = !state.imgEdit.cropActive;
+  if(state.imgEdit.cropActive && state.imgEdit.previewCrop) toggleImgCropPreview();
+  document.getElementById("imgCropLayer").classList.toggle("active", state.imgEdit.cropActive);
+  document.getElementById("imgCropTopBtn").textContent = state.imgEdit.cropActive ? "Crop Box ✓" : "Crop Box";
+  document.getElementById("imgCropToggleBtn").textContent = state.imgEdit.cropActive ? "Hide Crop Box" : "Enable Crop Box";
+  requestAnimationFrame(layoutCinemaImg);
+}
+function toggleImgCropPreview(){
+  state.imgEdit.previewCrop = !state.imgEdit.previewCrop;
+  if(state.imgEdit.previewCrop && state.imgEdit.cropActive){
+    state.imgEdit.cropActive = false;
+    document.getElementById("imgCropLayer").classList.remove("active");
+    document.getElementById("imgCropTopBtn").textContent="Crop Box";
+    document.getElementById("imgCropToggleBtn").textContent="Enable Crop Box";
+  }
+  document.getElementById("imgPreviewCropBtn").textContent = state.imgEdit.previewCrop ? "Preview Crop ✓" : "Preview Crop";
+  document.getElementById("imgCropPrevBtn").textContent = state.imgEdit.previewCrop ? "Exit Crop Preview" : "Preview Cropped";
+  applyImgPreviewTransform();
+}
+function applyImgCropPreset(ar){
+  state.imgEdit.aspect=ar;
+  if(!state.imgEdit.cropActive) toggleImgCropBox();
+  if(!ar){ state.imgEdit.x=0.05; state.imgEdit.y=0.05; state.imgEdit.w=0.9; state.imgEdit.h=0.9; }
+  else{
+    const layer=document.getElementById("imgCropLayer").getBoundingClientRect();
+    const lw=Math.max(1, layer.width), lh=Math.max(1, layer.height);
+    let pw=lw*0.85, ph=pw/ar;
+    if(ph>lh*0.85){ ph=lh*0.85; pw=ph*ar; }
+    state.imgEdit.w=Math.min(1, pw/lw); state.imgEdit.h=Math.min(1, ph/lh);
+    state.imgEdit.x=(1-state.imgEdit.w)/2; state.imgEdit.y=(1-state.imgEdit.h)/2;
+  }
+  renderImgCropBox();
+}
+function resetImgCrop(){
+  state.imgEdit.x=0; state.imgEdit.y=0; state.imgEdit.w=1; state.imgEdit.h=1; state.imgEdit.aspect=0;
+  if(state.imgEdit.previewCrop) toggleImgCropPreview();
+  renderImgCropBox();
+}
+function cycleImgRotate(){ state.imgEdit.rotate=(state.imgEdit.rotate+90)%360; updateImgTransformButtons(); }
+function toggleImgFlip(k){ state.imgEdit[k]=!state.imgEdit[k]; updateImgTransformButtons(); }
+function updateImgTransformButtons(){
+  const e=state.imgEdit;
+  document.getElementById("imgRotBtn").textContent=`Rot: ${e.rotate}°`;
+  document.getElementById("imgFlipHBtn").textContent=e.flipH?"Flip H ✓":"Flip H";
+  document.getElementById("imgFlipVBtn").textContent=e.flipV?"Flip V ✓":"Flip V";
+  applyImgPreviewTransform();
+  updateImgOutSizeBadge();
+}
+function applyImgPreviewTransform(){
+  const img=document.getElementById("imgEl"), e=state.imgEdit;
+  if(!img) return;
+  const sx = e.flipH ? -1 : 1, sy = e.flipV ? -1 : 1;
+  let tf = `rotate(${e.rotate}deg) scale(${sx}, ${sy})`;
+  if(e.previewCrop && (e.x>0.002||e.y>0.002||e.w<0.998||e.h<0.998)){
+    const scale = Math.min(1/Math.max(0.05,e.w), 1/Math.max(0.05,e.h));
+    const cx = (e.x + e.w/2 - 0.5)*100, cy = (e.y + e.h/2 - 0.5)*100;
+    tf = `scale(${scale.toFixed(3)}) translate(${(-cx).toFixed(2)}%, ${(-cy).toFixed(2)}%) ` + tf;
+    const t = (e.y*100).toFixed(2)+"%", r=((1-e.x-e.w)*100).toFixed(2)+"%", b=((1-e.y-e.h)*100).toFixed(2)+"%", l=(e.x*100).toFixed(2)+"%";
+    img.style.clipPath = `inset(${t} ${r} ${b} ${l})`;
+  }else{
+    img.style.clipPath = "";
+  }
+  img.style.transform = tf;
+  requestAnimationFrame(()=>{
+    const wrap=document.getElementById("imgCinemaWrap"), layer=document.getElementById("imgCropLayer");
+    if(!wrap||!layer) return;
+    const wr=wrap.getBoundingClientRect(), rr=img.getBoundingClientRect();
+    if(rr.width>0&&rr.height>0){
+      layer.style.left=(rr.left-wr.left)+"px"; layer.style.top=(rr.top-wr.top)+"px";
+      layer.style.width=rr.width+"px"; layer.style.height=rr.height+"px";
+    }
+  });
+}
+function applyImgColorPreview(){
+  const bri=Number(document.getElementById("imgEditBright")?.value||0);
+  const con=Number(document.getElementById("imgEditContrast")?.value||1);
+  const sat=Number(document.getElementById("imgEditSat")?.value||1);
+  const shp=Number(document.getElementById("imgEditSharpen")?.value||0);
+  const bv=document.getElementById("imgEditBrightVal"), cv=document.getElementById("imgEditContrastVal"), sv=document.getElementById("imgEditSatVal"), av=document.getElementById("imgEditSharpenVal");
+  if(bv) bv.textContent=(bri>=0?"+":"")+bri.toFixed(2);
+  if(cv) cv.textContent=con.toFixed(2)+"x";
+  if(sv) sv.textContent=sat.toFixed(2)+"x";
+  if(av) av.textContent=shp.toFixed(1);
+  const img=document.getElementById("imgEl");
+  if(img){
+    const neutral = Math.abs(bri)<0.005 && Math.abs(con-1)<0.005 && Math.abs(sat-1)<0.005;
+    img.style.filter = neutral ? "" : `brightness(${Math.max(0.05,1+bri).toFixed(2)}) contrast(${con.toFixed(2)}) saturate(${sat.toFixed(2)})`;
+  }
+}
+function resetImgColorStudio(){
+  const b=document.getElementById("imgEditBright"), c=document.getElementById("imgEditContrast"), s=document.getElementById("imgEditSat"), sh=document.getElementById("imgEditSharpen");
+  if(b) b.value="0"; if(c) c.value="1"; if(s) s.value="1"; if(sh) sh.value="0";
+  applyImgColorPreview();
+}
+(function wireImgCropBox(){
+  let drag=null;
+  const layer=document.getElementById("imgCropLayer"), box=document.getElementById("imgCropBox");
+  if(!layer||!box) return;
+  box.addEventListener("pointerdown",(ev)=>{
+    if(!state.imgEdit.cropActive) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const dir=ev.target?.dataset?.dir||"move";
+    const r=layer.getBoundingClientRect();
+    drag={dir, sx:ev.clientX, sy:ev.clientY, rw:Math.max(1,r.width), rh:Math.max(1,r.height), init:{...state.imgEdit}};
+    box.setPointerCapture?.(ev.pointerId);
+  });
+  window.addEventListener("pointermove",(ev)=>{
+    if(!drag) return;
+    const dx=(ev.clientX-drag.sx)/drag.rw, dy=(ev.clientY-drag.sy)/drag.rh;
+    let {x,y,w,h}=drag.init;
+    if(drag.dir==="move"){ x=Math.max(0,Math.min(1-w,x+dx)); y=Math.max(0,Math.min(1-h,y+dy)); }
+    else{
+      if(drag.dir.includes("l")){ const nx=Math.max(0,Math.min(x+w-0.04,x+dx)); w=w+(x-nx); x=nx; }
+      if(drag.dir.includes("r")){ w=Math.max(0.04,Math.min(1-x,w+dx)); }
+      if(drag.dir.includes("t")){ const ny=Math.max(0,Math.min(y+h-0.04,y+dy)); h=h+(y-ny); y=ny; }
+      if(drag.dir.includes("b")){ h=Math.max(0.04,Math.min(1-y,h+dy)); }
+    }
+    state.imgEdit.x=x; state.imgEdit.y=y; state.imgEdit.w=w; state.imgEdit.h=h;
+    renderImgCropBox();
+  });
+  window.addEventListener("pointerup",()=>{ drag=null; });
+})();
+async function executeImgStudioEdit(queueOnly=false){
+  if(!state.activeFile || state._submittingJob) return;
+  const fHost = state.activeFileHostId || state.activeHostId;
+  const e = state.imgEdit;
+  const cropPayload = (e.cropActive || e.x>0.005 || e.y>0.005 || e.w<0.995 || e.h<0.995) ? {x:e.x, y:e.y, w:e.w, h:e.h} : null;
+  const payload = {
+    hostId: fHost,
+    execTarget: "local",
+    path: state.activeFile.path,
+    crop: cropPayload,
+    rotate: e.rotate,
+    flipH: e.flipH,
+    flipV: e.flipV,
+    brightness: Number(document.getElementById("imgEditBright")?.value||0),
+    contrast: Number(document.getElementById("imgEditContrast")?.value||1),
+    saturation: Number(document.getElementById("imgEditSat")?.value||1),
+    sharpen: Number(document.getElementById("imgEditSharpen")?.value||0),
+    format: document.getElementById("imgOutFormat")?.value||"orig",
+    quality: Number(document.getElementById("imgOutQuality")?.value||94),
+    saveMode: document.getElementById("imgSaveMode")?.value||"copy",
+    saveToEditsFolder: !!document.getElementById("imgToEditsFolder")?.checked,
+    recycleOriginal: !!document.getElementById("imgRecycle")?.checked,
+  };
+  const btn=document.getElementById("imgExportBtn");
+  if(btn && !queueOnly){ btn.disabled=true; btn.textContent="Saving..."; }
+  try{
+    await enqueueJobs("image_edit", payload, true);
+    showToast(queueOnly ? "Added Pic Edit to Info Queue!" : "Rendering Pic Edit -> check Info Queue");
+  }catch(err){ showToast("Pic edit failed: "+err.message); }
+  finally{ if(btn){ btn.disabled=false; btn.textContent="Render & Save Pic"; } }
 }
 function stepImage(delta){
   const fHost=state.activeFileHostId || state.activeHostId;
