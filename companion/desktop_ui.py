@@ -1670,7 +1670,7 @@ function refreshGlobalProgressUI(){
 
 function fmt(b){if(b==null||b<0)return"";const u=["B","KB","MB","GB","TB"];let i=0,v=b;while(v>=1024&&i<u.length-1){v/=1024;i++}return(i===0?Math.round(v):(v>=10?v.toFixed(1):v.toFixed(2)))+" "+u[i]}
 function fmtDur(ms){if(!ms||ms<=0)return"";const s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sc=s%60;return h>0?`${h}:${String(m).padStart(2,'0')}:${String(sc).padStart(2,'0')}`:`${m}:${String(sc).padStart(2,'0')}`}
-function fmtPrec(sec){if(!isFinite(sec)||sec<0)sec=0;const m=Math.floor(sec/60),r=(sec%60).toFixed(1).padStart(4,'0');return`${m}:${r}`}
+function fmtPrec(sec){if(!isFinite(sec)||sec<0)sec=0;const t=Math.round(sec*10)/10,h=Math.floor(t/3600),m=Math.floor((t%3600)/60),r=(t%60).toFixed(1).padStart(4,'0');return h>0?`${h}:${String(m).padStart(2,'0')}:${r}`:`${m}:${r}`}
 function fmtRes(w,h){if(!w||!h)return"";const m=Math.min(w,h),x=Math.max(w,h);if(x>=3800||m>=2100)return"4K";if(x>=2500||m>=1400)return"1440p";if(x>=1900||m>=1050)return"1080p";if(x>=1250||m>=700)return"720p";return m+"p"}
 function devBadge(os="",name=""){const o=(os||"").toLowerCase(),n=(name||"").toLowerCase();if(o.includes("ios")||n.includes("iphone"))return"iOS";if(o.includes("android")&&(n.includes("tab")||n.includes("pad")))return"TAB";if(o.includes("android"))return"PHN";if(n.includes("laptop")||n.includes("book"))return"LAP";return"PC"}
 function showToast(m){const t=document.getElementById("toast");t.textContent=m;t.classList.add("open");clearTimeout(window._tt);window._tt=setTimeout(()=>t.classList.remove("open"),2800)}
@@ -2700,11 +2700,12 @@ function renderDriveAndQuickStrips(){
   const drRow=document.getElementById("drivesStripRow"); drRow.innerHTML="";
   drRow.style.display = prefs.showDriveStrips ? "flex" : "none";
   if(prefs.showDriveStrips) state.drives.forEach(d=>{
-    const total=Math.max(1,d.totalBytes||1), used=Math.max(0,total-(d.freeBytes||0)), pct=Math.min(100,Math.round(used*100/total));
+    const total=Math.max(1,d.totalBytes||1), free=Math.max(0,d.freeBytes||0), used=Math.max(0,total-free), pct=Math.min(100,Math.round(used*100/total));
+    const barColor = pct>=92 ? "var(--danger)" : (pct>=80 ? "#f59e0b" : "var(--primary)");
     const el=document.createElement("div");
-    el.className="drive-strip"+(state.currentPath.startsWith(d.path)?" active":"");
-    el.innerHTML=`<div style="display:flex;justify-content:space-between;font-size:11px;font-weight:700"><span>${d.name}</span><span style="color:var(--primary)">${fmt(d.freeBytes)}</span></div><div class="bar"><div style="width:${pct}%"></div></div><div style="font-size:10px;color:var(--muted)">${fmt(total)} total</div>`;
-    el.title="Click to open • Right-click for Split View";
+    el.className="drive-strip"+(state.currentPath.toLowerCase().startsWith(d.path.toLowerCase())?" active":"");
+    el.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;font-weight:700"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${d.name}</span><span style="color:var(--muted);flex-shrink:0">${pct}%</span></div><div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin:2px 0 3px"><span style="font-size:13px;font-weight:800;color:${pct>=92?"var(--danger)":"var(--primary)"}">${fmt(free)} free</span><span style="font-size:10px;color:var(--muted);flex-shrink:0">${fmt(total)}</span></div><div class="bar" style="height:5px"><div style="width:${pct}%;background:${barColor}"></div></div>`;
+    el.title=`${d.name}: ${fmt(free)} free of ${fmt(total)} (${pct}% used) • Click to open • Right-click for Split View`;
     el.onclick=()=>loadFolder(d.path);
     el.oncontextmenu=(ev)=>showTargetCtxMenu(ev, state.activeHostId, d.path, d.name, "drive");
     wireDropTarget(el, state.activeHostId, d.path);
@@ -2812,6 +2813,11 @@ async function loadFolder(path, opts={}){
     const d = await hostApi(reqHostId, "/api/list?" + qs.toString(), fetchOpts);
     if(reqGen !== _hostSwitchGen || reqHostId !== state.activeHostId) return;
     state.folders=d.folders||[]; state.files=d.files||[]; state.parentPath=d.parentPath||"";
+    if(typeof d.diskFreeBytes==="number" && d.diskTotalBytes>0){
+      const curLow=(d.path||path).toLowerCase();
+      const dr=state.drives.find(x=>curLow.startsWith((x.path||"").toLowerCase()));
+      if(dr){ dr.freeBytes=d.diskFreeBytes; dr.totalBytes=d.diskTotalBytes; renderDriveAndQuickStrips(); }
+    }
     renderBreadcrumbs(d.path||path, state.recursive ? (q ? `Subfolders + "${q}"` : "All Underneath") : "");
     updateFooter(`${state.folders.length} folders • ${state.files.length} files${state.recursive?" (incl. subfolders)":""} • ${fmt(d.totalSizeBytes)}`);
   }catch(e){
