@@ -4916,17 +4916,25 @@ def make_handler(rt: CompanionRuntime):
                 elif route == "/api/system/open":
                     if not self._is_loopback():
                         raise PermissionError("Localhost only")
-                    safe = rt.config.resolve_safe_path(str(body.get("path", "")))
+                    raw_url = str(body.get("url", "") or "").strip()
+                    if raw_url:
+                        if not (raw_url.startswith("http://127.0.0.1:") or raw_url.startswith("http://localhost:")):
+                            raise ValueError("Only local DeckVault stream URLs are allowed")
+                        target_arg = raw_url
+                    else:
+                        target_arg = rt.config.resolve_safe_path(str(body.get("path", "")))
                     vlc_candidates = [
                         r"C:\Program Files\VideoLAN\VLC\vlc.exe",
                         r"C:\Program Files (x86)\VideoLAN\VLC\vlc.exe",
                     ]
                     vlc = next((c for c in vlc_candidates if os.path.isfile(c)), None)
                     if vlc:
-                        subprocess.Popen([vlc, safe], creationflags=SUBPROCESS_FLAGS)
+                        subprocess.Popen([vlc, target_arg], creationflags=SUBPROCESS_FLAGS)
                         self._send_json(HTTPStatus.OK, {"ok": True, "player": "VLC"})
+                    elif raw_url:
+                        raise FileNotFoundError("VLC not found in Program Files")
                     else:
-                        os.startfile(safe)
+                        os.startfile(target_arg)
                         self._send_json(HTTPStatus.OK, {"ok": True, "player": "System Default"})
                 elif route == "/api/system/popout-player":
                     if not self._is_loopback():

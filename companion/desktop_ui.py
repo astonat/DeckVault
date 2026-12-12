@@ -314,7 +314,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .studio-slider-group{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:4px 9px;font-size:11px;color:var(--muted)}
   .studio-slider{width:140px;height:20px;margin:0}
   .studio-val{min-width:38px;text-align:right;font-family:Consolas,monospace;font-size:11px;font-weight:700;color:var(--text)}
-  .ctx-menu{position:fixed;background:var(--elev);border:1px solid var(--border);border-radius:13px;padding:5px;min-width:190px;max-height:calc(100vh - 16px);overflow-y:auto;display:none;flex-direction:column;gap:2px;z-index:180;box-shadow:0 16px 36px rgba(0,0,0,.85)}
+  .ctx-menu{position:fixed;background:var(--elev);border:1px solid var(--border);border-radius:13px;padding:5px;min-width:190px;max-height:calc(100vh - 16px);overflow-y:auto;display:none;flex-direction:column;gap:2px;z-index:250;box-shadow:0 16px 36px rgba(0,0,0,.85)}
   .ctx-menu.open{display:flex}
   .ctx-item{padding:7px 11px;border:none;background:transparent;text-align:left;border-radius:8px;font-size:12px;cursor:pointer;display:flex;justify-content:space-between}
   .ctx-item:hover{background:var(--primary-container);color:var(--primary)}
@@ -1143,6 +1143,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
           <button class="pill-btn" id="gatherNextItemBtn" onclick="stepGatherPreview(1)">Next →</button>
         </div>
         <div style="display:flex;gap:8px;align-items:center">
+          <button class="pill-btn" id="gatherPrevVlcBtn" onclick="openGatherPreviewInVlc()" title="Launch in VLC / External Player">▶ Open in VLC</button>
           <button class="pill-btn" id="gatherPrevCheckBtn" onclick="toggleGatherPreviewCheck()">☐ Check for Move</button>
           <button class="pill-btn primary" onclick="closeGatherPreview()">Done</button>
         </div>
@@ -3438,6 +3439,7 @@ function showCtxMenu(ev, item, hostOverride=""){
     const selVideos = (!fromSplit && state.selected.size>=2) ? getSelectedFiles().filter(x=>x.mediaType==="video") : [];
     menu.innerHTML=`
       <button class="ctx-item" onclick='hideCtx();openFileViewer(${JSON.stringify(item)},false,${JSON.stringify(hid)})'>Open / Play</button>
+      ${canOpt?`<button class="ctx-item" onclick='hideCtx();openPathInExternalPlayer(${JSON.stringify(item.path)},${JSON.stringify(hid)})'>▶ Open in VLC / External Player</button>`:""}
       ${item.mediaType==="video"?`<button class="ctx-item" onclick='hideCtx();openInPopoutPlayer(${JSON.stringify(item.path)},${JSON.stringify(hid)})'>⤢ Pop-Out Video Player</button>`:""}
       ${item.mediaType==="video"?`<button class="ctx-item" onclick='hideCtx();openFileViewer(${JSON.stringify(item)},true,${JSON.stringify(hid)})'>Cut, Rotate & Crop Studio</button>`:""}
       ${item.mediaType==="image"?`<button class="ctx-item" onclick='hideCtx();openImageOverlay(${JSON.stringify(item)},${JSON.stringify(hid)},true)'>✂️ Cut & Edit Pic Studio</button>`:""}
@@ -3976,7 +3978,7 @@ function renderGatherWizard(){
       ? hostMediaUrl(state.activeHostId, "/api/video/thumbnail", {path: it.path, w: thumbW})
       : hostMediaUrl(state.activeHostId, "/api/image", {path: it.path, w: thumbW});
     return `
-      <div id="gatherCard_${idx}" onclick="toggleGatherMediaItem(${idx})" style="position:relative;border-radius:12px;overflow:hidden;border:2px solid ${checked?"var(--primary)":"var(--border)"};background:var(--card);cursor:pointer;display:flex;flex-direction:column">
+      <div id="gatherCard_${idx}" onclick="toggleGatherMediaItem(${idx})" oncontextmenu="showGatherCtxMenu(event, ${idx})" style="position:relative;border-radius:12px;overflow:hidden;border:2px solid ${checked?"var(--primary)":"var(--border)"};background:var(--card);cursor:pointer;display:flex;flex-direction:column">
         <div style="position:relative;aspect-ratio:16/10;background:#0a0a0c;overflow:hidden">
           <img src="${thumbUrl}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="onGatherThumbError(this)"/>
           <span style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,0.75);color:#fff;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px">${it.mediaType==="video"?"🎬 VID":"🖼 PIC"}</span>
@@ -4125,6 +4127,20 @@ function updateGatherCountLbl(){
   const mc = sel.reduce((a,f)=>a+(f.mediaCount||0), 0);
   const mb = sel.reduce((a,f)=>a+(f.mediaBytes||0), 0);
   if(lbl) lbl.textContent = sel.length ? `${sel.length} folder(s) • ${mc} media (${fmt(mb)})` : `${state.gatherFolders.length} media folder(s) found`;
+}
+function showGatherCtxMenu(ev, itemIdx){
+  const f = state.gatherFolders[state.gatherIdx];
+  const items = _getFolderMediaItems(f);
+  const it = items[itemIdx];
+  if(!it) return;
+  showCtxMenu(ev, {name: it.name, path: it.path, sizeBytes: it.sizeBytes || 0, mediaType: it.mediaType}, state.activeHostId);
+}
+function openGatherPreviewInVlc(){
+  const f = state.gatherFolders[state.gatherIdx];
+  const items = _getFolderMediaItems(f);
+  const it = items[state.gatherPreviewIdx ?? 0];
+  if(!it) return;
+  openPathInExternalPlayer(it.path, state.activeHostId);
 }
 function _stopGatherPreviewMedia(){
   const stage = document.getElementById("gatherPrevStage");
@@ -4791,16 +4807,21 @@ async function registerWindowsVideoPlayer(openSettings=true){
     showToast(res.message || "Registered DeckVault Player!");
   }catch(e){showToast("Registration failed: "+e.message)}
 }
+async function openPathInExternalPlayer(filePath, hostId=""){
+  const fHost = hostId || state.activeHostId;
+  if(!filePath) return;
+  try{
+    const payload = (fHost === state.localHostId)
+      ? {path: filePath}
+      : {url: new URL(hostMediaUrl(fHost, "/api/stream", {path: filePath}), window.location.origin).href};
+    const res = await sysFetch("/api/system/open", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)});
+    showToast("Opened in " + (res.player || "Player"));
+  }catch(e){showToast("Could not open player: "+e.message)}
+}
 async function openInExternalPlayer(){
   if(!state.activeFile) return;
   const fHost = state.activeFileHostId || state.activeHostId;
-  if(fHost!==state.localHostId){
-    showToast("External VLC launch is for files on this PC"); return;
-  }
-  try{
-    const res = await sysFetch("/api/system/open", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path:state.activeFile.path})});
-    showToast("Opened in " + (res.player || "Player"));
-  }catch(e){showToast("Could not open player: "+e.message)}
+  await openPathInExternalPlayer(state.activeFile.path, fHost);
 }
 function setVidSpeed(s){ document.getElementById("vidEl").playbackRate=parseFloat(s); }
 function toggleAbLoop(){ state.abLoop=!state.abLoop; document.getElementById("abLoopBtn").textContent="A-B Loop: "+(state.abLoop?"On":"Off"); syncVidEndModeBtn(); updateTrimUI(); }
