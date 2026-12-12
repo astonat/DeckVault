@@ -1081,30 +1081,43 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <button class="pill-btn primary" id="gatherModeWizardBtn" onclick="setGatherMode('wizard')">Step-by-Step Wizard</button>
         <button class="pill-btn" id="gatherModeChecklistBtn" onclick="setGatherMode('checklist')">Folder Checklist</button>
+        <button class="pill-btn" id="gatherModeMergeBtn" onclick="setGatherMode('merge')" title="Match multiple folder names, merge contents into a Drop Zone, and delete old empty folders">🗂 Folder Search &amp; Merge</button>
+        <button class="pill-btn" id="gatherModeDupesBtn" onclick="setGatherMode('dupes')" title="Find duplicate videos and pics across folders">👯 Duplicate Scanner</button>
         <button class="pill-btn" id="gatherFullViewBtn" onclick="toggleGatherFullView()" title="Toggle Full View vs Compact Dialog">🗗 Compact</button>
-        <button class="pill-btn" onclick="closeDialog('gatherModal')">Close</button>
+        <button class="pill-btn" onclick="closeGatherModal()">Close</button>
       </div>
     </div>
     <div class="dialog-body" id="gatherDialogBody" style="flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <select class="input" id="gatherScopeSelect" onchange="scanGatherMediaFolders()" style="padding:5px 9px;font-size:12px">
+        <select class="input" id="gatherScopeSelect" onchange="onGatherScopeChange()" style="padding:5px 9px;font-size:12px">
           <option value="all">Scan Every Folder (All Drives &amp; Folders)</option>
           <option value="mediastore" id="gatherScopeMediaStoreOpt">All Device Media (MediaStore — Excludes Drop Zones)</option>
           <option value="current">Scan Current Folder Only</option>
         </select>
-        <button class="pill-btn" onclick="scanGatherMediaFolders()">↻ Rescan</button>
+        <button class="pill-btn" onclick="rescanCurrentGatherMode()">↻ Rescan</button>
         <button class="mini-btn" id="gatherSelAllBtn" onclick="selectAllGather(true)">Select All in Folder</button>
         <button class="mini-btn" id="gatherDeselAllBtn" onclick="selectAllGather(false)">Clear Folder</button>
+        <select class="input" id="gatherSortSelect" onchange="setGatherSort(this.value)" style="padding:4px 8px;font-size:12px" title="Sort files inside this folder">
+          <option value="size:desc">Sort: Size ↓ (Largest)</option>
+          <option value="size:asc">Sort: Size ↑ (Smallest)</option>
+          <option value="name:asc">Sort: Name A–Z</option>
+          <option value="name:desc">Sort: Name Z–A</option>
+          <option value="date:desc">Sort: Newest</option>
+          <option value="date:asc">Sort: Oldest</option>
+          <option value="type:vid">Sort: Videos First</option>
+          <option value="type:pic">Sort: Pics First</option>
+        </select>
+        <input class="input" id="gatherFileFilterInput" oninput="setGatherFileFilter(this.value)" placeholder="🔍 Filter filenames..." style="padding:4px 9px;font-size:12px;width:165px"/>
         <div id="gatherCardSizeWrap" style="display:flex;align-items:center;gap:6px;padding:3px 9px;background:var(--card);border:1px solid var(--border);border-radius:999px">
           <span style="font-size:11px;color:var(--muted)">Card Size</span>
-          <input type="range" id="gatherCardSizeRange" min="140" max="420" step="10" value="240" oninput="setGatherCardSize(this.value)" style="width:110px;accent-color:var(--primary);cursor:pointer"/>
-          <span id="gatherCardSizeLbl" style="font-size:11px;font-weight:700;min-width:38px;text-align:right">240px</span>
+          <input type="range" id="gatherCardSizeRange" min="140" max="420" step="10" value="240" oninput="setGatherCardSize(this.value)" style="width:95px;accent-color:var(--primary);cursor:pointer"/>
+          <span id="gatherCardSizeLbl" style="font-size:11px;font-weight:700;min-width:36px;text-align:right">240px</span>
         </div>
         <span style="flex:1"></span>
         <span id="gatherCountLbl" style="font-size:12px;color:var(--primary);font-weight:700"></span>
       </div>
       <div id="gatherBody" style="flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px"></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:8px;border-top:1px solid var(--border)">
+      <div id="gatherDestRow" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:8px;border-top:1px solid var(--border)">
         <span style="font-size:12px;color:var(--muted)">Destination Drop Zone:</span>
         <select class="input" id="gatherDestSelect" onchange="onGatherDestChange()" style="flex:1;min-width:180px;padding:5px 9px"></select>
         <button class="mini-btn" onclick="createDropZoneFromGather()">+ New Drop Zone</button>
@@ -1120,6 +1133,23 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <div id="gatherChecklistFooter" style="display:none;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end">
         <button class="pill-btn" id="gatherMoveFoldersBtn" onclick="executeGatherMove('folders')" title="Move the checked folders themselves into the Drop Zone">Move Checked Folders</button>
         <button class="pill-btn primary" id="gatherMoveFilesBtn" onclick="executeGatherMove('files')" title="Move every video & pic inside the checked folders directly into the Drop Zone so everything is together">Move All Videos &amp; Pics Together</button>
+      </div>
+      <div id="gatherMergeFooter" style="display:none;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer">
+          <input type="checkbox" id="gatherMergeDeleteOldChk" checked style="accent-color:var(--primary)"/>
+          <span>🗑 Delete old source folder(s) once empty after moving</span>
+        </label>
+        <button class="pill-btn primary" id="gatherMergeExecBtn" onclick="executeGatherMerge()">Merge &amp; Move Matching Folders to Drop Zone</button>
+      </div>
+      <div id="gatherDupesFooter" style="display:none;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <button class="mini-btn" onclick="autoSelectDuplicates('keep_drop_oldest')">Auto-Check Extras (Keep Drop Zone / Oldest)</button>
+          <button class="mini-btn" onclick="autoSelectDuplicates('keep_newest')">Auto-Check Extras (Keep Newest)</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button class="pill-btn" id="gatherDupeMoveBtn" onclick="executeDuplicateAction('move')">Move Checked to Drop Zone</button>
+          <button class="pill-btn danger" id="gatherDupeTrashBtn" onclick="executeDuplicateAction('delete')">♻ Move Checked Copies to Recycle Bin</button>
+        </div>
       </div>
     </div>
   </div>
@@ -3722,6 +3752,17 @@ state.gatherIdx = 0;
 state.gatherSelectedPaths = new Set();
 state.gatherFullView = localStorage.getItem("dv_gather_full") !== "0";
 state.gatherCardPx = Math.max(140, Math.min(420, Number(localStorage.getItem("dv_gather_card_px")) || 240));
+state.gatherSortBy = localStorage.getItem("dv_gather_sort") || "size:desc";
+state.gatherFilterQuery = "";
+state.gatherMergeKeywords = [];
+state.gatherMergeSelected = new Set();
+state.gatherMergeMatchPath = false;
+state.gatherDupes = [];
+state.gatherDupeSelected = new Set();
+state.gatherDupeMatchBy = "exact";
+state.gatherDupeScanning = false;
+state._gatherThumbGen = 0;
+state._gatherThumbObs = null;
 
 function applyGatherFullView(){
   const modal = document.getElementById("gatherModal");
@@ -3769,6 +3810,11 @@ function setGatherCardSize(val){
   if(grid) grid.style.gridTemplateColumns = `repeat(auto-fill, minmax(${px}px, 1fr))`;
 }
 
+function closeGatherModal(){
+  state._gatherThumbGen = (state._gatherThumbGen || 0) + 1;
+  if(state._gatherThumbObs){ try{ state._gatherThumbObs.disconnect(); }catch{} state._gatherThumbObs = null; }
+  closeDialog("gatherModal");
+}
 async function openGatherModal(){
   if(!state.activeHostId){ showToast("Connect a device first"); return; }
   const h = state.hosts.find(x=>x.hostId===state.activeHostId);
@@ -3777,27 +3823,73 @@ async function openGatherModal(){
   refreshGatherDestSelect();
   applyGatherFullView();
   setGatherCardSize(state.gatherCardPx);
+  const sortEl = document.getElementById("gatherSortSelect");
+  if(sortEl) sortEl.value = state.gatherSortBy;
+  const filEl = document.getElementById("gatherFileFilterInput");
+  if(filEl) filEl.value = state.gatherFilterQuery || "";
   setGatherMode(state.gatherMode || "wizard", true);
   document.getElementById("gatherModal").classList.add("open");
   await scanGatherMediaFolders();
 }
 function setGatherMode(mode, skipRender){
-  state.gatherMode = mode === "checklist" ? "checklist" : "wizard";
+  state.gatherMode = ["checklist", "merge", "dupes"].includes(mode) ? mode : "wizard";
   const wizBtn = document.getElementById("gatherModeWizardBtn");
   const chkBtn = document.getElementById("gatherModeChecklistBtn");
+  const mrgBtn = document.getElementById("gatherModeMergeBtn");
+  const dupBtn = document.getElementById("gatherModeDupesBtn");
   const wizFoot = document.getElementById("gatherWizardFooter");
   const chkFoot = document.getElementById("gatherChecklistFooter");
+  const mrgFoot = document.getElementById("gatherMergeFooter");
+  const dupFoot = document.getElementById("gatherDupesFooter");
   const selAllBtn = document.getElementById("gatherSelAllBtn");
   const deselAllBtn = document.getElementById("gatherDeselAllBtn");
   const sizeWrap = document.getElementById("gatherCardSizeWrap");
-  if(wizBtn) wizBtn.classList.toggle("primary", state.gatherMode === "wizard");
+  const sortEl = document.getElementById("gatherSortSelect");
+  const filEl = document.getElementById("gatherFileFilterInput");
+  const isWiz = state.gatherMode === "wizard";
+  if(wizBtn) wizBtn.classList.toggle("primary", isWiz);
   if(chkBtn) chkBtn.classList.toggle("primary", state.gatherMode === "checklist");
-  if(wizFoot) wizFoot.style.display = state.gatherMode === "wizard" ? "flex" : "none";
+  if(mrgBtn) mrgBtn.classList.toggle("primary", state.gatherMode === "merge");
+  if(dupBtn) dupBtn.classList.toggle("primary", state.gatherMode === "dupes");
+  if(wizFoot) wizFoot.style.display = isWiz ? "flex" : "none";
   if(chkFoot) chkFoot.style.display = state.gatherMode === "checklist" ? "flex" : "none";
-  if(sizeWrap) sizeWrap.style.display = state.gatherMode === "wizard" ? "flex" : "none";
-  if(selAllBtn) selAllBtn.textContent = state.gatherMode === "wizard" ? "Select All in Folder" : "Select All";
-  if(deselAllBtn) deselAllBtn.textContent = state.gatherMode === "wizard" ? "Clear Folder" : "Deselect All";
-  if(!skipRender) renderGatherView();
+  if(mrgFoot) mrgFoot.style.display = state.gatherMode === "merge" ? "flex" : "none";
+  if(dupFoot) dupFoot.style.display = state.gatherMode === "dupes" ? "flex" : "none";
+  if(sizeWrap) sizeWrap.style.display = isWiz ? "flex" : "none";
+  if(sortEl) sortEl.style.display = isWiz ? "" : "none";
+  if(filEl) filEl.style.display = isWiz ? "" : "none";
+  if(selAllBtn){
+    selAllBtn.style.display = state.gatherMode === "dupes" ? "none" : "";
+    selAllBtn.textContent = isWiz ? "Select All Shown" : (state.gatherMode === "merge" ? "Select All Matching" : "Select All");
+  }
+  if(deselAllBtn){
+    deselAllBtn.textContent = isWiz ? "Clear Folder" : (state.gatherMode === "dupes" ? "Clear Checked" : "Deselect All");
+  }
+  if(!skipRender){
+    if(state.gatherMode === "dupes" && !state.gatherDupes.length && !state.gatherDupeScanning){
+      scanGatherDuplicates();
+    }else{
+      renderGatherView();
+    }
+  }
+}
+function setGatherSort(val){
+  state.gatherSortBy = val || "size:desc";
+  try{ localStorage.setItem("dv_gather_sort", state.gatherSortBy); }catch{}
+  if(state.gatherMode === "wizard") renderGatherWizard();
+}
+function setGatherFileFilter(val){
+  state.gatherFilterQuery = String(val || "");
+  state.gatherPageLimit = 120;
+  if(state.gatherMode === "wizard") renderGatherWizard();
+}
+function onGatherScopeChange(){
+  if(state.gatherMode === "dupes") scanGatherDuplicates();
+  else scanGatherMediaFolders();
+}
+function rescanCurrentGatherMode(){
+  if(state.gatherMode === "dupes") scanGatherDuplicates();
+  else scanGatherMediaFolders();
 }
 function refreshGatherDestSelect(){
   const sel = document.getElementById("gatherDestSelect");
@@ -3921,7 +4013,7 @@ async function scanGatherMediaFolders(){
                 videoCount: vc, imageCount: ic, mediaCount: media.length,
                 mediaBytes: mb, samples: media.slice(0,3).map(f=>f.name),
                 mediaPaths: media.map(f=>f.path),
-                mediaItems: media.map(f=>({name:f.name, path:f.path, sizeBytes:f.sizeBytes||0, mediaType:f.mediaType}))
+                mediaItems: media.map(f=>({name:f.name, path:f.path, sizeBytes:f.sizeBytes||0, modifiedMs:f.modifiedMs||0, mediaType:f.mediaType}))
               });
             }
             (d.folders||[]).forEach(sub=>{
@@ -3942,9 +4034,112 @@ async function scanGatherMediaFolders(){
     body.innerHTML = `<div style="padding:20px;color:var(--danger)">Scan failed: ${escHtml(e.message)}</div>`;
   }
 }
+function _getVisibleWizardItems(f){
+  const raw = _getFolderMediaItems(f).slice();
+  const q = (state.gatherFilterQuery || "").trim().toLowerCase();
+  const filtered = q ? raw.filter(it => String(it.name || "").toLowerCase().includes(q)) : raw;
+  const sortVal = state.gatherSortBy || "size:desc";
+  filtered.sort((a, b)=>{
+    switch(sortVal){
+      case "size:asc": return (a.sizeBytes || 0) - (b.sizeBytes || 0);
+      case "size:desc": return (b.sizeBytes || 0) - (a.sizeBytes || 0);
+      case "name:asc": return String(a.name || "").localeCompare(String(b.name || ""), undefined, {numeric:true, sensitivity:"base"});
+      case "name:desc": return String(b.name || "").localeCompare(String(a.name || ""), undefined, {numeric:true, sensitivity:"base"});
+      case "date:desc": return (b.modifiedMs || 0) - (a.modifiedMs || 0);
+      case "date:asc": return (a.modifiedMs || 0) - (b.modifiedMs || 0);
+      case "type:vid": {
+        const dt = (a.mediaType === "video" ? 0 : 1) - (b.mediaType === "video" ? 0 : 1);
+        return dt || ((b.sizeBytes || 0) - (a.sizeBytes || 0));
+      }
+      case "type:pic": {
+        const dt = (a.mediaType === "image" ? 0 : 1) - (b.mediaType === "image" ? 0 : 1);
+        return dt || ((b.sizeBytes || 0) - (a.sizeBytes || 0));
+      }
+      default: return 0;
+    }
+  });
+  return filtered;
+}
+function _initGatherThumbLoader(rootBody){
+  const gen = (state._gatherThumbGen = (state._gatherThumbGen || 0) + 1);
+  if(state._gatherThumbObs){ try{ state._gatherThumbObs.disconnect(); }catch{} state._gatherThumbObs = null; }
+  if(!rootBody) return;
+  const imgs = Array.from(rootBody.querySelectorAll("img[data-thumb-src]"));
+  if(!imgs.length) return;
+  const hObj = state.hosts.find(x => x.hostId === state.activeHostId);
+  const isMobile = typeof isMobileHostObj === "function" ? isMobileHostObj(hObj) : false;
+  const maxConc = isMobile ? 2 : 6;
+  const q = [];
+  const queued = new Set();
+  let active = 0;
+
+  const pump = ()=>{
+    if(gen !== state._gatherThumbGen) return;
+    while(active < maxConc && q.length){
+      const img = q.shift();
+      if(!img || !img.isConnected || img.dataset.thumbDone === "1") continue;
+      active++;
+      const src = img.dataset.thumbSrc;
+      const done = ()=>{
+        active = Math.max(0, active - 1);
+        pump();
+      };
+      img.onload = ()=>{
+        if(gen !== state._gatherThumbGen) return;
+        img.dataset.thumbDone = "1";
+        img.style.opacity = "1";
+        done();
+      };
+      img.onerror = ()=>{
+        if(gen !== state._gatherThumbGen) return;
+        const r = Number(img.dataset.retry || 0);
+        if(r < 2){
+          img.dataset.retry = String(r + 1);
+          setTimeout(()=>{
+            if(gen !== state._gatherThumbGen || !img.isConnected) return;
+            const sep = src.includes("?") ? "&" : "?";
+            img.dataset.thumbSrc = src.replace(/([?&])_r=\d+_\d+/g, "") + sep + `_r=${r+1}_${Date.now()}`;
+            q.push(img);
+            pump();
+          }, 600 * (r + 1));
+        }else{
+          img.dataset.thumbDone = "1";
+        }
+        done();
+      };
+      img.src = src;
+    }
+  };
+  const enqueue = (img, front=false)=>{
+    if(!img || queued.has(img) || img.dataset.thumbDone === "1") return;
+    queued.add(img);
+    if(front) q.unshift(img);
+    else q.push(img);
+    pump();
+  };
+
+  if("IntersectionObserver" in window){
+    const obs = new IntersectionObserver((entries)=>{
+      if(gen !== state._gatherThumbGen) return;
+      const vis = [];
+      entries.forEach(en=>{
+        if(en.isIntersecting){
+          obs.unobserve(en.target);
+          vis.push(en.target);
+        }
+      });
+      for(let i = vis.length - 1; i >= 0; i--) enqueue(vis[i], true);
+    }, {root: rootBody, rootMargin: "260px"});
+    state._gatherThumbObs = obs;
+    imgs.forEach(im => obs.observe(im));
+  }
+  imgs.slice(0, 12).forEach(im => enqueue(im, false));
+}
 function renderGatherView(){
   if(state.gatherMode === "wizard") renderGatherWizard();
-  else renderGatherList();
+  else if(state.gatherMode === "checklist") renderGatherList();
+  else if(state.gatherMode === "merge") renderGatherMerge();
+  else if(state.gatherMode === "dupes") renderGatherDupes();
 }
 function renderGatherWizard(){
   const body = document.getElementById("gatherBody");
@@ -3962,16 +4157,17 @@ function renderGatherWizard(){
   if(state.gatherIdx < 0) state.gatherIdx = 0;
   if(state.gatherIdx >= state.gatherFolders.length) state.gatherIdx = state.gatherFolders.length - 1;
   const f = state.gatherFolders[state.gatherIdx];
-  const items = _getFolderMediaItems(f);
+  const allItems = _getFolderMediaItems(f);
+  const items = _getVisibleWizardItems(f);
   const pageLimit = state.gatherPageLimit || 120;
   const visibleItems = items.slice(0, pageLimit);
-  const inFolderSel = items.filter(it=>state.gatherSelectedPaths.has(it.path)).length;
+  const inFolderSel = allItems.filter(it=>state.gatherSelectedPaths.has(it.path)).length;
   if(prevBtn) prevBtn.disabled = state.gatherIdx === 0;
   if(nextBtn) nextBtn.disabled = state.gatherIdx >= state.gatherFolders.length - 1;
   if(skipBtn) skipBtn.disabled = false;
 
   const cardPx = state.gatherCardPx || 240;
-  const thumbW = Math.min(720, Math.max(360, cardPx * 2));
+  const thumbW = Math.min(440, Math.max(220, Math.round(cardPx * 1.4)));
   const cardsHtml = visibleItems.map((it, idx)=>{
     const checked = state.gatherSelectedPaths.has(it.path);
     const thumbUrl = it.mediaType === "video"
@@ -3979,11 +4175,12 @@ function renderGatherWizard(){
       : hostMediaUrl(state.activeHostId, "/api/image", {path: it.path, w: thumbW});
     return `
       <div id="gatherCard_${idx}" onclick="toggleGatherMediaItem(${idx})" oncontextmenu="showGatherCtxMenu(event, ${idx})" style="position:relative;border-radius:12px;overflow:hidden;border:2px solid ${checked?"var(--primary)":"var(--border)"};background:var(--card);cursor:pointer;display:flex;flex-direction:column">
-        <div style="position:relative;aspect-ratio:16/10;background:#0a0a0c;overflow:hidden">
-          <img src="${thumbUrl}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="onGatherThumbError(this)"/>
-          <span style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,0.75);color:#fff;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px">${it.mediaType==="video"?"🎬 VID":"🖼 PIC"}</span>
-          <input type="checkbox" ${checked?"checked":""} onclick="event.stopPropagation();toggleGatherMediaItem(${idx})" style="position:absolute;top:8px;right:8px;width:20px;height:20px;accent-color:var(--primary);cursor:pointer"/>
-          <button class="mini-btn" onclick="event.stopPropagation();openGatherPreview(${idx})" title="Watch / preview without leaving the wizard" style="position:absolute;bottom:8px;right:8px;background:rgba(0,0,0,0.78);color:#fff;border:1px solid rgba(255,255,255,0.22);padding:3px 8px;font-size:11px">👁 Preview</button>
+        <div style="position:relative;aspect-ratio:16/10;background:#0a0a0c;overflow:hidden;display:flex;align-items:center;justify-content:center">
+          <span style="font-size:26px;opacity:0.25;pointer-events:none">${it.mediaType==="video"?"🎬":"🖼"}</span>
+          <img data-thumb-src="${thumbUrl}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;opacity:0;transition:opacity .16s"/>
+          <span style="position:absolute;top:8px;left:8px;z-index:2;background:rgba(0,0,0,0.75);color:#fff;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px">${it.mediaType==="video"?"🎬 VID":"🖼 PIC"}</span>
+          <input type="checkbox" ${checked?"checked":""} onclick="event.stopPropagation();toggleGatherMediaItem(${idx})" style="position:absolute;top:8px;right:8px;z-index:2;width:20px;height:20px;accent-color:var(--primary);cursor:pointer"/>
+          <button class="mini-btn" onclick="event.stopPropagation();openGatherPreview(${idx})" title="Watch / preview without leaving the wizard" style="position:absolute;bottom:8px;right:8px;z-index:2;background:rgba(0,0,0,0.78);color:#fff;border:1px solid rgba(255,255,255,0.22);padding:3px 8px;font-size:11px">👁 Preview</button>
         </div>
         <div style="padding:8px 10px;display:flex;flex-direction:column;gap:2px">
           <div style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
@@ -3999,6 +4196,7 @@ function renderGatherWizard(){
     return `<option value="${i}" ${selMark}>${i + 1}/${state.gatherFolders.length}: ${escHtml(gf.name)} (${gf.videoCount}v/${gf.imageCount}p • ${fmt(gf.mediaBytes)}) — ${escHtml(shortPath)}</option>`;
   }).join("");
   const remaining = Math.max(0, items.length - visibleItems.length);
+  const filterNote = state.gatherFilterQuery?.trim() ? ` • Showing ${items.length} of ${allItems.length} matching "${escHtml(state.gatherFilterQuery.trim())}"` : "";
 
   body.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;background:var(--card);border:1px solid var(--border);border-radius:10px;flex-wrap:wrap">
@@ -4006,13 +4204,13 @@ function renderGatherWizard(){
         <div style="font-size:13px;font-weight:800;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span style="color:var(--primary)">Folder ${state.gatherIdx + 1} of ${state.gatherFolders.length}</span>
           <select class="input" id="gatherFolderJumpSelect" onchange="jumpGatherFolder(this.value)" style="max-width:440px;padding:4px 8px;font-size:12px;font-weight:600">${folderOpts}</select>
-          <span style="font-size:11px;color:var(--muted);font-weight:500">(${f.videoCount} vid • ${f.imageCount} pic • ${fmt(f.mediaBytes)})</span>
+          <span style="font-size:11px;color:var(--muted);font-weight:500">(${f.videoCount} vid • ${f.imageCount} pic • ${fmt(f.mediaBytes)}${filterNote})</span>
         </div>
         <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(f.path)}">${escHtml(f.path)}</div>
       </div>
-      <div style="font-size:12px;font-weight:700;color:var(--primary)">${inFolderSel} / ${items.length} checked here</div>
+      <div style="font-size:12px;font-weight:700;color:var(--primary)">${inFolderSel} / ${allItems.length} checked here</div>
     </div>
-    <div id="gatherWizardGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(${cardPx}px,1fr));gap:12px">${cardsHtml}</div>
+    ${items.length ? `<div id="gatherWizardGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(${cardPx}px,1fr));gap:12px">${cardsHtml}</div>` : `<div style="padding:28px;text-align:center;color:var(--muted)">No files in this folder match "${escHtml(state.gatherFilterQuery)}"</div>`}
     ${remaining > 0 ? `
       <div style="display:flex;gap:8px;justify-content:center;align-items:center;padding:10px 0">
         <button class="pill-btn" onclick="showMoreGatherItems(120)">Show 120 More (${remaining} remaining)</button>
@@ -4021,6 +4219,7 @@ function renderGatherWizard(){
     ` : ""}
   `;
   updateGatherCountLbl();
+  _initGatherThumbLoader(body);
 }
 function showMoreGatherItems(add){
   const body = document.getElementById("gatherBody");
@@ -4042,7 +4241,7 @@ function toggleGatherMediaItem(itemIdx){
   const body = document.getElementById("gatherBody");
   const prevScroll = body ? body.scrollTop : 0;
   const f = state.gatherFolders[state.gatherIdx];
-  const items = _getFolderMediaItems(f);
+  const items = state.gatherMode === "wizard" ? _getVisibleWizardItems(f) : _getFolderMediaItems(f);
   const it = items[itemIdx];
   if(!it) return;
   if(state.gatherSelectedPaths.has(it.path)) state.gatherSelectedPaths.delete(it.path);
@@ -4097,15 +4296,377 @@ function renderGatherList(){
   `).join("");
   updateGatherCountLbl();
 }
+
+/* ---------- Folder Search & Merge Tab ---------- */
+function _getMergeKeywords(liveInput=""){
+  const out = [...(state.gatherMergeKeywords || [])];
+  String(liveInput || "").split(",").forEach(part=>{
+    const t = part.trim().toLowerCase();
+    if(t && !out.includes(t)) out.push(t);
+  });
+  return out;
+}
+function _getMergeMatchingFolders(){
+  const inputVal = document.getElementById("gatherMergeInput")?.value ?? state._gatherMergeDraft ?? "";
+  const kws = _getMergeKeywords(inputVal);
+  if(!kws.length) return [];
+  const matchPath = !!state.gatherMergeMatchPath;
+  return (state.gatherFolders || []).filter(f=>{
+    const hay = matchPath ? String(f.path || "").toLowerCase() : String(f.name || "").toLowerCase();
+    return kws.some(k => hay.includes(k));
+  });
+}
+function addGatherMergeKeyword(){
+  const inp = document.getElementById("gatherMergeInput");
+  if(!inp) return;
+  const parts = String(inp.value || "").split(",").map(s=>s.trim().toLowerCase()).filter(Boolean);
+  if(!parts.length) return;
+  const set = new Set(state.gatherMergeKeywords || []);
+  parts.forEach(p => set.add(p));
+  state.gatherMergeKeywords = Array.from(set);
+  state._gatherMergeDraft = "";
+  renderGatherMerge();
+}
+function removeGatherMergeKeyword(idx){
+  state.gatherMergeKeywords.splice(idx, 1);
+  renderGatherMerge();
+}
+function onGatherMergeDraftInput(val){
+  state._gatherMergeDraft = val;
+  renderGatherMergeListOnly();
+}
+function toggleGatherMergeFolder(path, checked){
+  if(checked) state.gatherMergeSelected.add(path);
+  else state.gatherMergeSelected.delete(path);
+  renderGatherMergeListOnly();
+}
+function renderGatherMerge(){
+  const body = document.getElementById("gatherBody");
+  const kws = state.gatherMergeKeywords || [];
+  const chipsHtml = kws.map((k, idx)=>`
+    <span class="chip active" style="display:inline-flex;align-items:center;gap:6px;padding:3px 9px;font-size:11px">
+      ${escHtml(k)}
+      <button onclick="removeGatherMergeKeyword(${idx})" style="background:none;border:0;color:inherit;cursor:pointer;font-weight:800;padding:0">✕</button>
+    </span>
+  `).join("");
+  body.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;background:var(--card);border:1px solid var(--border);border-radius:10px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input class="input" id="gatherMergeInput" value="${escHtml(state._gatherMergeDraft || "")}" oninput="onGatherMergeDraftInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();addGatherMergeKeyword();}" placeholder="Type folder name(s) separated by commas or press Enter to add..." style="flex:1;min-width:240px;padding:6px 10px;font-size:12px"/>
+        <button class="pill-btn primary" onclick="addGatherMergeKeyword()">+ Add Name</button>
+        <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);cursor:pointer">
+          <input type="checkbox" ${state.gatherMergeMatchPath?"checked":""} onchange="state.gatherMergeMatchPath=this.checked;renderGatherMergeListOnly()" style="accent-color:var(--primary)"/>
+          <span>Match full path too</span>
+        </label>
+      </div>
+      ${kws.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span style="font-size:11px;color:var(--muted)">Added Names:</span>${chipsHtml}<button class="mini-btn" onclick="state.gatherMergeKeywords=[];renderGatherMerge()">Clear Tags</button></div>` : `<div style="font-size:11px;color:var(--muted)">Tip: Add multiple folder names (e.g. <b>tiktok</b>, <b>saved</b>, <b>clips</b>), check the matching folders below, and click <b>Merge &amp; Move Matching Folders to Drop Zone</b> to combine all their media into one Drop Zone and clean up empty old folders.</div>`}
+    </div>
+    <div id="gatherMergeResults" style="display:flex;flex-direction:column;gap:6px"></div>
+  `;
+  renderGatherMergeListOnly();
+}
+function renderGatherMergeListOnly(){
+  const box = document.getElementById("gatherMergeResults");
+  if(!box) return;
+  const matches = _getMergeMatchingFolders();
+  const kws = _getMergeKeywords(document.getElementById("gatherMergeInput")?.value ?? state._gatherMergeDraft ?? "");
+  if(!kws.length){
+    box.innerHTML = `<div style="padding:20px;text-align:center;color:var(--muted)">Enter one or more folder names above to find matching folders across ${state.gatherFolders.length} scanned media folders.</div>`;
+    updateGatherCountLbl();
+    return;
+  }
+  if(!matches.length){
+    box.innerHTML = `<div style="padding:20px;text-align:center;color:var(--muted)">No scanned media folders matched: ${kws.map(escHtml).join(", ")}</div>`;
+    updateGatherCountLbl();
+    return;
+  }
+  box.innerHTML = matches.map((f)=>{
+    const checked = state.gatherMergeSelected.has(f.path);
+    return `
+      <label style="display:flex;align-items:flex-start;gap:10px;padding:8px 10px;background:var(--card);border:1px solid ${checked?"var(--primary)":"var(--border)"};border-radius:10px;cursor:pointer">
+        <input type="checkbox" ${checked?"checked":""} onchange="toggleGatherMergeFolder(${escHtml(JSON.stringify(f.path))}, this.checked)" style="margin-top:3px;accent-color:var(--primary)"/>
+        <div style="flex:1;min-width:0">
+          <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:700">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📁 ${escHtml(f.name)}</span>
+            <span style="color:var(--primary);flex-shrink:0">${f.videoCount} vid • ${f.imageCount} pic • ${fmt(f.mediaBytes)}</span>
+          </div>
+          <div style="font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f.path)}</div>
+        </div>
+      </label>
+    `;
+  }).join("");
+  updateGatherCountLbl();
+}
+async function executeGatherMerge(){
+  const dest = document.getElementById("gatherDestSelect")?.value || "";
+  if(!dest){ showToast("Create or select a Drop Zone first"); return; }
+  const selFolders = (state.gatherFolders || []).filter(f => state.gatherMergeSelected.has(f.path));
+  if(!selFolders.length){ showToast("Check at least one matching folder to merge"); return; }
+  const deleteOld = !!document.getElementById("gatherMergeDeleteOldChk")?.checked;
+  const paths = selFolders.flatMap(f => f.mediaPaths || _getFolderMediaItems(f).map(it=>it.path));
+  if(!paths.length){ showToast("No media files found in checked folders"); return; }
+  const vidCount = selFolders.reduce((a,f)=>a+(f.videoCount||0), 0);
+  const picCount = selFolders.reduce((a,f)=>a+(f.imageCount||0), 0);
+  const btn = document.getElementById("gatherMergeExecBtn");
+  if(btn){ btn.disabled = true; btn.textContent = "Merging..."; }
+  try{
+    const res = await hostApi(state.activeHostId, "/api/file/transfer", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({paths, destinationDir: dest, mode:"move", conflict:"rename"})
+    });
+    const moved = (res && typeof res.transferredCount === "number") ? res.transferredCount : paths.length;
+    const errs = Array.isArray(res?.errors) ? res.errors : [];
+    if(moved === 0 && errs.length > 0){
+      showToast(`❌ Merge failed: ${errs[0]}`, 6000);
+      return;
+    }
+    let deletedFolders = 0;
+    if(deleteOld){
+      const folderPaths = selFolders.map(f=>f.path).sort((a,b)=>b.length - a.length);
+      for(const fp of folderPaths){
+        try{
+          const d = await hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:fp}).toString(), {silent:true});
+          if(!(d.files||[]).length && !(d.folders||[]).length){
+            await hostApi(state.activeHostId, "/api/file/delete", {
+              method:"POST", headers:{"Content-Type":"application/json"},
+              body: JSON.stringify({paths:[fp], permanent:true})
+            });
+            deletedFolders++;
+          }
+        }catch{}
+      }
+    }
+    state.gatherMergeSelected.clear();
+    const extraNote = deleteOld ? ` • Deleted ${deletedFolders}/${selFolders.length} empty folder(s)` : "";
+    await _finishGatherMoveSuccess(dest, res, vidCount, picCount, paths.length, `merged file(s)${extraNote}`);
+  }catch(e){
+    showToast("❌ Merge failed: " + e.message, 6000);
+  }finally{
+    if(btn){ btn.disabled = false; btn.textContent = "Merge & Move Matching Folders to Drop Zone"; }
+  }
+}
+
+/* ---------- Duplicate Scanner Tab ---------- */
+async function scanGatherDuplicates(){
+  const body = document.getElementById("gatherBody");
+  const scope = document.getElementById("gatherScopeSelect")?.value || "all";
+  const scanPath = scope === "current" ? (state.currentPath || "") : "";
+  const matchBy = state.gatherDupeMatchBy || "exact";
+  state.gatherDupeScanning = true;
+  state.gatherDupes = [];
+  state.gatherDupeSelected = new Set();
+  updateGatherCountLbl();
+  if(body) body.innerHTML = `<div style="padding:28px;text-align:center;color:var(--muted)">🔍 Scanning for duplicate videos &amp; pics (${escHtml(matchBy)})... This may take a few seconds on large drives.</div>`;
+  try{
+    let groups = [];
+    try{
+      const qs = new URLSearchParams({path: scanPath, matchBy});
+      const res = await hostApi(state.activeHostId, "/api/scan/duplicates?"+qs.toString(), {silent:true});
+      groups = res.groups || [];
+    }catch(_){
+      if(!state.gatherFolders.length) await scanGatherMediaFolders();
+      const map = new Map();
+      (state.gatherFolders || []).forEach(f=>{
+        _getFolderMediaItems(f).forEach(it=>{
+          const sz = it.sizeBytes || 0;
+          const k = matchBy === "name" ? String(it.name||"").toLowerCase() : `${String(it.name||"").toLowerCase()}::${sz}`;
+          if(!map.has(k)) map.set(k, []);
+          map.get(k).push({
+            name: it.name, path: it.path, folder: f.path,
+            sizeBytes: sz, modifiedMs: it.modifiedMs || 0, mediaType: it.mediaType
+          });
+        });
+      });
+      map.forEach((items, k)=>{
+        const uniq = [];
+        const seenP = new Set();
+        items.forEach(x=>{
+          const pk = _normSlashKey(x.path);
+          if(!seenP.has(pk)){ seenP.add(pk); uniq.push(x); }
+        });
+        if(uniq.length >= 2){
+          uniq.sort((a,b)=>(b.sizeBytes - a.sizeBytes) || (a.modifiedMs - b.modifiedMs));
+          const wasted = uniq.slice(1).reduce((a,x)=>a+(x.sizeBytes||0), 0);
+          groups.push({
+            id: k, matchType: matchBy === "name" ? "Same Name" : "Same Name + Size",
+            sizeBytes: uniq[0].sizeBytes, wastedBytes: wasted, count: uniq.length,
+            name: uniq[0].name, mediaType: uniq[0].mediaType, files: uniq
+          });
+        }
+      });
+      groups.sort((a,b)=>(b.wastedBytes - a.wastedBytes) || (b.count - a.count));
+    }
+    state.gatherDupes = groups;
+    renderGatherDupes();
+  }catch(e){
+    if(body) body.innerHTML = `<div style="padding:20px;color:var(--danger)">Duplicate scan failed: ${escHtml(e.message)}</div>`;
+  }finally{
+    state.gatherDupeScanning = false;
+  }
+}
+function toggleGatherDupeFile(path, checked){
+  if(checked) state.gatherDupeSelected.add(path);
+  else state.gatherDupeSelected.delete(path);
+  renderGatherDupesListOnly();
+}
+function autoSelectDuplicates(strategy){
+  const zoneKeys = _getActiveDropZoneKeys();
+  state.gatherDupeSelected.clear();
+  (state.gatherDupes || []).forEach(g=>{
+    const files = (g.files || []).slice();
+    if(files.length < 2) return;
+    let keepIdx = 0;
+    if(strategy === "keep_newest"){
+      let bestT = -1;
+      files.forEach((f, i)=>{ if((f.modifiedMs || 0) >= bestT){ bestT = f.modifiedMs || 0; keepIdx = i; } });
+    }else{
+      const dzIdx = files.findIndex(f => _isInsideDropZone(f.path, zoneKeys));
+      if(dzIdx >= 0) keepIdx = dzIdx;
+      else{
+        let bestT = Infinity;
+        files.forEach((f, i)=>{ const t = f.modifiedMs || Infinity; if(t < bestT){ bestT = t; keepIdx = i; } });
+      }
+    }
+    files.forEach((f, i)=>{ if(i !== keepIdx) state.gatherDupeSelected.add(f.path); });
+  });
+  renderGatherDupesListOnly();
+}
+function openDupePreview(gIdx, fIdx){
+  const g = state.gatherDupes?.[gIdx];
+  const f = g?.files?.[fIdx];
+  if(!f) return;
+  openGatherPreview({
+    items: g.files.map(x=>({name:x.name, path:x.path, sizeBytes:x.sizeBytes, mediaType:x.mediaType, folder:x.folder})),
+    idx: fIdx,
+    folderName: f.folder || g.name,
+    isDupe: true
+  });
+}
+function renderGatherDupes(){
+  const body = document.getElementById("gatherBody");
+  if(!body) return;
+  const totalExtra = (state.gatherDupes || []).reduce((a,g)=>a+Math.max(0,(g.files||[]).length-1), 0);
+  const totalWasted = (state.gatherDupes || []).reduce((a,g)=>a+(g.wastedBytes||0), 0);
+  body.innerHTML = `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:10px 12px;background:var(--card);border:1px solid var(--border);border-radius:10px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span style="font-size:12px;font-weight:700">Match Rule:</span>
+        <select class="input" onchange="state.gatherDupeMatchBy=this.value;scanGatherDuplicates()" style="padding:4px 8px;font-size:12px">
+          <option value="exact" ${state.gatherDupeMatchBy==="exact"?"selected":""}>Exact Content (Byte Size + Hash)</option>
+          <option value="name_size" ${state.gatherDupeMatchBy==="name_size"?"selected":""}>Same Filename + Exact Size</option>
+          <option value="name" ${state.gatherDupeMatchBy==="name"?"selected":""}>Same Filename (Even if Re-encoded)</option>
+        </select>
+        <button class="pill-btn primary" onclick="scanGatherDuplicates()">🔍 Scan Now</button>
+      </div>
+      <div style="font-size:12px;font-weight:700;color:var(--primary)">${state.gatherDupes.length} group(s) • ${totalExtra} extra copies • ${fmt(totalWasted)} reclaimable</div>
+    </div>
+    <div id="gatherDupesList" style="display:flex;flex-direction:column;gap:8px"></div>
+  `;
+  renderGatherDupesListOnly();
+}
+function renderGatherDupesListOnly(){
+  const listEl = document.getElementById("gatherDupesList");
+  if(!listEl) return;
+  const zoneKeys = _getActiveDropZoneKeys();
+  const groups = state.gatherDupes || [];
+  if(!groups.length){
+    listEl.innerHTML = `<div style="padding:28px;text-align:center;color:var(--muted)">No duplicate videos or pics found in this scan!</div>`;
+    updateGatherCountLbl();
+    return;
+  }
+  const shown = groups.slice(0, 150);
+  listEl.innerHTML = shown.map((g, gIdx)=>`
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div style="font-size:12px;font-weight:800;display:flex;align-items:center;gap:8px">
+          <span>${g.mediaType==="video"?"🎬":"🖼"} ${escHtml(g.name)}</span>
+          <span class="mini-btn" style="pointer-events:none">${g.count} copies • ${fmt(g.sizeBytes)}</span>
+        </div>
+        <span style="font-size:11px;color:var(--primary);font-weight:700">${escHtml(g.matchType)} • ${fmt(g.wastedBytes)} extra</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px">
+        ${(g.files||[]).map((f, fIdx)=>{
+          const checked = state.gatherDupeSelected.has(f.path);
+          const inDz = _isInsideDropZone(f.path, zoneKeys);
+          return `
+            <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;background:var(--panel);border:1px solid ${checked?"var(--primary)":"var(--border)"}">
+              <input type="checkbox" ${checked?"checked":""} onchange="toggleGatherDupeFile(${escHtml(JSON.stringify(f.path))}, this.checked)" style="accent-color:var(--primary);cursor:pointer"/>
+              <div style="flex:1;min-width:0">
+                <div style="font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(f.path)}">${escHtml(f.path)}</div>
+                <div style="font-size:10px;color:var(--muted)">${fmt(f.sizeBytes)}${f.modifiedMs?" • "+fmtDateTime(f.modifiedMs):""}${inDz?" • 📁 IN DROP ZONE":""}</div>
+              </div>
+              <button class="mini-btn" onclick="openDupePreview(${gIdx},${fIdx})">👁 Preview</button>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    </div>
+  `).join("") + (groups.length > shown.length ? `<div style="text-align:center;color:var(--muted);font-size:11px;padding:6px">Showing top ${shown.length} of ${groups.length} duplicate groups (sorted by largest reclaimable size).</div>` : "");
+  updateGatherCountLbl();
+}
+async function executeDuplicateAction(action){
+  const paths = Array.from(state.gatherDupeSelected || []);
+  if(!paths.length){ showToast("Check at least one duplicate copy first"); return; }
+  if(action === "move"){
+    const dest = document.getElementById("gatherDestSelect")?.value || "";
+    if(!dest){ showToast("Create or select a Drop Zone first"); return; }
+    const btn = document.getElementById("gatherDupeMoveBtn");
+    if(btn){ btn.disabled = true; btn.textContent = "Moving..."; }
+    try{
+      const res = await hostApi(state.activeHostId, "/api/file/transfer", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({paths, destinationDir: dest, mode:"move", conflict:"rename"})
+      });
+      state.gatherDupeSelected.clear();
+      await _finishGatherMoveSuccess(dest, res, 0, 0, paths.length, "duplicate copy(s)");
+    }catch(e){ showToast("❌ Move failed: " + e.message, 6000); }
+    finally{ if(btn){ btn.disabled = false; btn.textContent = "Move Checked to Drop Zone"; } }
+    return;
+  }
+  const ok = await dvConfirm(`Move ${paths.length} checked duplicate copy(s) to the Recycle Bin / Trash?`, "Remove Duplicates", "Move to Recycle Bin", true);
+  if(!ok) return;
+  const btn = document.getElementById("gatherDupeTrashBtn");
+  if(btn){ btn.disabled = true; btn.textContent = "Removing..."; }
+  try{
+    const res = await hostApi(state.activeHostId, "/api/file/delete", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({paths, permanent: false})
+    });
+    const removedSet = new Set(paths);
+    state.gatherDupes = state.gatherDupes
+      .map(g => ({...g, files: (g.files||[]).filter(f => !removedSet.has(f.path))}))
+      .filter(g => g.files.length >= 2)
+      .map(g => ({...g, count: g.files.length, wastedBytes: (g.files[0]?.sizeBytes||0) * (g.files.length - 1)}));
+    state.gatherDupeSelected.clear();
+    renderGatherDupes();
+    const cnt = res?.deletedCount ?? paths.length;
+    const freed = res?.freedBytes ? ` (${fmt(res.freedBytes)} freed)` : "";
+    showToast(`♻ Moved ${cnt} duplicate copy(s) to Recycle Bin${freed}`, 5500);
+  }catch(e){ showToast("❌ Delete failed: " + e.message, 6000); }
+  finally{ if(btn){ btn.disabled = false; btn.textContent = "♻ Move Checked Copies to Recycle Bin"; } }
+}
 function selectAllGather(val){
   if(state.gatherMode === "wizard"){
     const f = state.gatherFolders[state.gatherIdx];
-    const items = _getFolderMediaItems(f);
+    const items = _getVisibleWizardItems(f);
     items.forEach(it=>{
       if(val) state.gatherSelectedPaths.add(it.path);
       else state.gatherSelectedPaths.delete(it.path);
     });
     renderGatherWizard();
+    return;
+  }
+  if(state.gatherMode === "merge"){
+    const matches = _getMergeMatchingFolders();
+    matches.forEach(f=>{
+      if(val) state.gatherMergeSelected.add(f.path);
+      else state.gatherMergeSelected.delete(f.path);
+    });
+    renderGatherMergeListOnly();
+    return;
+  }
+  if(state.gatherMode === "dupes"){
+    if(!val){ state.gatherDupeSelected.clear(); renderGatherDupesListOnly(); }
     return;
   }
   state.gatherFolders.forEach(f=>f.checked=!!val);
@@ -4123,6 +4684,18 @@ function updateGatherCountLbl(){
     }
     return;
   }
+  if(state.gatherMode === "merge"){
+    const sel = (state.gatherFolders || []).filter(f => state.gatherMergeSelected.has(f.path));
+    const mc = sel.reduce((a,f)=>a+(f.mediaCount||0), 0);
+    const mb = sel.reduce((a,f)=>a+(f.mediaBytes||0), 0);
+    if(lbl) lbl.textContent = sel.length ? `${sel.length} matched folder(s) • ${mc} media (${fmt(mb)})` : `${_getMergeMatchingFolders().length} matching folder(s)`;
+    return;
+  }
+  if(state.gatherMode === "dupes"){
+    const cnt = state.gatherDupeSelected.size;
+    if(lbl) lbl.textContent = cnt ? `${cnt} duplicate copy(s) checked` : `${state.gatherDupes.length} duplicate group(s)`;
+    return;
+  }
   const sel = state.gatherFolders.filter(f=>f.checked);
   const mc = sel.reduce((a,f)=>a+(f.mediaCount||0), 0);
   const mb = sel.reduce((a,f)=>a+(f.mediaBytes||0), 0);
@@ -4130,15 +4703,14 @@ function updateGatherCountLbl(){
 }
 function showGatherCtxMenu(ev, itemIdx){
   const f = state.gatherFolders[state.gatherIdx];
-  const items = _getFolderMediaItems(f);
+  const items = _getVisibleWizardItems(f);
   const it = items[itemIdx];
   if(!it) return;
   showCtxMenu(ev, {name: it.name, path: it.path, sizeBytes: it.sizeBytes || 0, mediaType: it.mediaType}, state.activeHostId);
 }
 function openGatherPreviewInVlc(){
-  const f = state.gatherFolders[state.gatherIdx];
-  const items = _getFolderMediaItems(f);
-  const it = items[state.gatherPreviewIdx ?? 0];
+  const ctx = state._gatherPrevCtx;
+  const it = ctx?.items?.[state.gatherPreviewIdx ?? 0];
   if(!it) return;
   openPathInExternalPlayer(it.path, state.activeHostId);
 }
@@ -4149,11 +4721,22 @@ function _stopGatherPreviewMedia(){
   if(v){ try{ v.pause(); v.removeAttribute("src"); v.load(); }catch{} }
   stage.innerHTML = "";
 }
-function openGatherPreview(itemIdx){
-  const f = state.gatherFolders[state.gatherIdx];
-  const items = _getFolderMediaItems(f);
+function openGatherPreview(itemIdxOrOpts){
+  let items, idx, folderName, isDupe = false;
+  if(typeof itemIdxOrOpts === "object" && itemIdxOrOpts !== null){
+    items = itemIdxOrOpts.items || [];
+    idx = itemIdxOrOpts.idx || 0;
+    folderName = itemIdxOrOpts.folderName || "Duplicates";
+    isDupe = !!itemIdxOrOpts.isDupe;
+  }else{
+    const f = state.gatherFolders[state.gatherIdx];
+    items = _getVisibleWizardItems(f);
+    idx = Number(itemIdxOrOpts) || 0;
+    folderName = f?.name || "";
+  }
   if(!items.length) return;
-  state.gatherPreviewIdx = Math.max(0, Math.min(items.length - 1, Number(itemIdx) || 0));
+  state.gatherPreviewIdx = Math.max(0, Math.min(items.length - 1, idx));
+  state._gatherPrevCtx = {items, folderName, isDupe};
   const it = items[state.gatherPreviewIdx];
   _stopGatherPreviewMedia();
   const titleEl = document.getElementById("gatherPrevTitle");
@@ -4162,7 +4745,7 @@ function openGatherPreview(itemIdx){
   const prevBtn = document.getElementById("gatherPrevItemBtn");
   const nextBtn = document.getElementById("gatherNextItemBtn");
   if(titleEl) titleEl.textContent = it.name || "Preview";
-  if(subEl) subEl.textContent = `${f.name} • Item ${state.gatherPreviewIdx + 1} of ${items.length}${it.sizeBytes ? " • " + fmt(it.sizeBytes) : ""}`;
+  if(subEl) subEl.textContent = `${folderName} • Item ${state.gatherPreviewIdx + 1} of ${items.length}${it.sizeBytes ? " • " + fmt(it.sizeBytes) : ""}`;
   if(prevBtn) prevBtn.disabled = state.gatherPreviewIdx === 0;
   if(nextBtn) nextBtn.disabled = state.gatherPreviewIdx >= items.length - 1;
   if(stage){
@@ -4195,41 +4778,34 @@ function openGatherPreview(itemIdx){
   syncGatherPreviewCheckBtn();
   document.getElementById("gatherPreviewModal")?.classList.add("open");
 }
-function onGatherThumbError(img){
-  const n = Number(img.dataset.retry || 0);
-  if(n < 3){
-    img.dataset.retry = String(n + 1);
-    const baseSrc = img.dataset.baseSrc || img.src;
-    img.dataset.baseSrc = baseSrc;
-    setTimeout(()=>{
-      if(!img.isConnected) return;
-      img.src = baseSrc + (baseSrc.includes("?") ? "&" : "?") + "_r=" + (n + 1) + "_" + Date.now();
-    }, 650 * (n + 1) + Math.floor(Math.random() * 400));
-  }else{
-    img.style.opacity = "0.15";
-  }
-}
 function syncGatherPreviewCheckBtn(){
-  const f = state.gatherFolders[state.gatherIdx];
-  const items = _getFolderMediaItems(f);
-  const it = items[state.gatherPreviewIdx ?? 0];
+  const ctx = state._gatherPrevCtx;
+  const it = ctx?.items?.[state.gatherPreviewIdx ?? 0];
   const btn = document.getElementById("gatherPrevCheckBtn");
   if(!btn || !it) return;
-  const checked = state.gatherSelectedPaths.has(it.path);
-  btn.textContent = checked ? "✓ Checked for Move (Click to Uncheck)" : "☐ Check for Move";
+  const selSet = ctx.isDupe ? state.gatherDupeSelected : state.gatherSelectedPaths;
+  const checked = selSet.has(it.path);
+  btn.textContent = checked ? (ctx.isDupe ? "✓ Checked (Click to Uncheck)" : "✓ Checked for Move (Click to Uncheck)") : (ctx.isDupe ? "☐ Check Duplicate" : "☐ Check for Move");
   btn.classList.toggle("primary", checked);
 }
 function toggleGatherPreviewCheck(){
-  const idx = state.gatherPreviewIdx ?? 0;
-  toggleGatherMediaItem(idx);
+  const ctx = state._gatherPrevCtx;
+  const it = ctx?.items?.[state.gatherPreviewIdx ?? 0];
+  if(!it) return;
+  if(ctx.isDupe){
+    toggleGatherDupeFile(it.path, !state.gatherDupeSelected.has(it.path));
+  }else{
+    const idx = state.gatherPreviewIdx ?? 0;
+    toggleGatherMediaItem(idx);
+  }
   syncGatherPreviewCheckBtn();
 }
 function stepGatherPreview(delta){
-  const f = state.gatherFolders[state.gatherIdx];
-  const items = _getFolderMediaItems(f);
+  const ctx = state._gatherPrevCtx;
+  const items = ctx?.items || [];
   const next = (state.gatherPreviewIdx ?? 0) + delta;
   if(next < 0 || next >= items.length) return;
-  openGatherPreview(next);
+  openGatherPreview({...ctx, idx: next});
 }
 function closeGatherPreview(){
   _stopGatherPreviewMedia();
@@ -4245,7 +4821,7 @@ async function _finishGatherMoveSuccess(dest, res, vidCount, picCount, fallbackC
     return false;
   }
   closeGatherPreview();
-  closeDialog("gatherModal");
+  closeGatherModal();
   await loadFolder(dest);
   const newFileCount = (state.files || []).length;
   const destName = String(dest).split(/[\\/]/).filter(Boolean).pop() || dest;

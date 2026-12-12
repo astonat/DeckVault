@@ -4616,6 +4616,8 @@ def make_handler(rt: CompanionRuntime):
                     self._handle_global_search(qs)
                 elif route == "/api/scan/media-folders":
                     self._handle_scan_media_folders(qs)
+                elif route == "/api/scan/duplicates":
+                    self._handle_scan_duplicates(qs)
                 elif route == "/api/fleet/discover":
                     devices = discover_all_lan_hosts(
                         rt.config.data["host_id"],
@@ -6601,35 +6603,59 @@ def make_handler(rt: CompanionRuntime):
                         continue
             self._send_json(HTTPStatus.OK, {"ok": True, "movedCount": moved_total, "foldersCreated": created_folders})
 
+        _SCAN_SKIP_DIRS = {
+            "windows", "program files", "program files (x86)", "programdata",
+            "appdata", "$recycle.bin", "system volume information", "recovery",
+            "perflogs", "msocache", "node_modules", ".git", "venv", ".venv",
+            "__pycache__", "site-packages", "windowsapps",
+        }
+
+        def _get_scan_roots(self, raw_path: str) -> list[str]:
+            if raw_path:
+                return [rt.config.resolve_safe_path(raw_path)]
+            scan_roots: list[str] = []
+            seen_r: set[str] = set()
+            home = Path.home()
+            for sub in ("Downloads", "Videos", "Pictures", "Desktop", "Documents"):
+                p = str(home / sub)
+                if os.path.isdir(p) and p.lower() not in seen_r:
+                    seen_r.add(p.lower())
+                    scan_roots.append(p)
+            for r in rt.config.get_roots():
+                nr = os.path.normpath(r)
+                if os.path.isdir(nr) and nr.lower() not in seen_r:
+                    seen_r.add(nr.lower())
+                    scan_roots.append(nr)
+            return scan_roots
+
+        @staticmethod
+        def _fast_content_sig(file_path: str, sz: int) -> str:
+            h = hashlib.sha256()
+            h.update(str(sz).encode("ascii"))
+            chunk = 262144  # 256 KB head + mid + tail (or full file <= 4 MB)
+            with open(file_path, "rb") as fh:
+                if sz <= 4 * 1024 * 1024:
+                    while True:
+                        buf = fh.read(chunk)
+                        if not buf:
+                            break
+                        h.update(buf)
+                else:
+                    h.update(fh.read(chunk))
+                    mid_off = max(0, (sz // 2) - (chunk // 2))
+                    fh.seek(mid_off)
+                    h.update(fh.read(chunk))
+                    fh.seek(max(0, sz - chunk))
+                    h.update(fh.read(chunk))
+            return h.hexdigest()
+
         def _handle_scan_media_folders(self, qs: dict[str, list[str]]) -> None:
             raw_path = (qs.get("path") or [""])[0].strip()
             raw_limit = int((qs.get("limit") or ["0"])[0] or "0")
             limit = 0 if raw_limit <= 0 else max(20, raw_limit)
             min_media = max(1, int((qs.get("minMedia") or ["1"])[0] or "1"))
 
-            if raw_path:
-                scan_roots = [rt.config.resolve_safe_path(raw_path)]
-            else:
-                scan_roots = []
-                seen_r: set[str] = set()
-                home = Path.home()
-                for sub in ("Downloads", "Videos", "Pictures", "Desktop", "Documents"):
-                    p = str(home / sub)
-                    if os.path.isdir(p) and p.lower() not in seen_r:
-                        seen_r.add(p.lower())
-                        scan_roots.append(p)
-                for r in rt.config.get_roots():
-                    nr = os.path.normpath(r)
-                    if os.path.isdir(nr) and nr.lower() not in seen_r:
-                        seen_r.add(nr.lower())
-                        scan_roots.append(nr)
-
-            skip_extra = {
-                "windows", "program files", "program files (x86)", "programdata",
-                "appdata", "$recycle.bin", "system volume information", "recovery",
-                "perflogs", "msocache", "node_modules", ".git", "venv", ".venv",
-                "__pycache__", "site-packages", "windowsapps",
-            }
+            scan_roots = self._get_scan_roots(raw_path)
             folders_out: list[dict[str, Any]] = []
             seen_dirs: set[str] = set()
             deadline = time.monotonic() + 120.0
@@ -6667,7 +6693,7 @@ def make_handler(rt: CompanionRuntime):
                     try:
                         if entry.is_dir(follow_symlinks=False):
                             nl = name.lower()
-                            if name in DiskIndexer.SKIP_NAMES or nl in skip_extra or name.startswith("."):
+                            if name in DiskIndexer.SKIP_NAMES or nl in self._SCAN_SKIP_DIRS or name.startswith("."):
                                 continue
                             sub_path = entry.path
                             if sub_path.lower() not in seen_dirs:
@@ -6683,7 +6709,9 @@ def make_handler(rt: CompanionRuntime):
                     if mt not in ("video", "image"):
                         continue
                     try:
-                        sz = entry.stat(follow_symlinks=False).st_size
+                        st = entry.stat(follow_symlinks=False)
+                        sz = st.st_size
+                        mod_ms = int(st.st_mtime_ns // 1_000_000)
                     except OSError:
                         continue
                     full = entry.path
@@ -6697,6 +6725,7 @@ def make_handler(rt: CompanionRuntime):
                         "name": name,
                         "path": full,
                         "sizeBytes": sz,
+                        "modifiedMs": mod_ms,
                         "mediaType": mt,
                     })
                     if len(samples) < 3:
@@ -6721,6 +6750,139 @@ def make_handler(rt: CompanionRuntime):
                 "folders": folders_out,
                 "truncated": truncated,
                 "scannedDirs": scanned_dirs,
+            })
+
+        def _handle_scan_duplicates(self, qs: dict[str, list[str]]) -> None:
+            raw_path = (qs.get("path") or [""])[0].strip()
+            match_by = (qs.get("matchBy") or ["exact"])[0].strip().lower()
+            if match_by not in ("exact", "name_size", "name"):
+                match_by = "exact"
+
+            scan_roots = self._get_scan_roots(raw_path)
+            seen_dirs: set[str] = set()
+            deadline = time.monotonic() + 120.0
+            truncated = False
+            buckets: dict[Any, list[dict[str, Any]]] = {}
+
+            q: deque[str] = deque()
+            for r in scan_roots:
+                nr = os.path.normpath(r)
+                if nr.lower() not in seen_dirs:
+                    seen_dirs.add(nr.lower())
+                    q.append(nr)
+
+            while q:
+                if time.monotonic() > deadline:
+                    truncated = True
+                    break
+                cur = q.popleft()
+                try:
+                    with os.scandir(cur) as it:
+                        entries = list(it)
+                except OSError:
+                    continue
+
+                for entry in entries:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            nl = name.lower()
+                            if name in DiskIndexer.SKIP_NAMES or nl in self._SCAN_SKIP_DIRS or name.startswith("."):
+                                continue
+                            sub = entry.path
+                            if sub.lower() not in seen_dirs:
+                                seen_dirs.add(sub.lower())
+                                q.append(sub)
+                            continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                    except OSError:
+                        continue
+
+                    mt = classify_media_type(name)
+                    if mt not in ("video", "image"):
+                        continue
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                        sz = st.st_size
+                        if sz <= 0:
+                            continue
+                        mod_ms = int(st.st_mtime_ns // 1_000_000)
+                    except OSError:
+                        continue
+
+                    rec = {
+                        "name": name,
+                        "path": entry.path,
+                        "folder": cur,
+                        "sizeBytes": sz,
+                        "modifiedMs": mod_ms,
+                        "mediaType": mt,
+                    }
+                    if match_by == "name":
+                        key: Any = name.lower()
+                    elif match_by == "name_size":
+                        key = (name.lower(), sz)
+                    else:
+                        key = sz
+                    buckets.setdefault(key, []).append(rec)
+
+            groups_out: list[dict[str, Any]] = []
+            for key, items in buckets.items():
+                if len(items) < 2:
+                    continue
+                if match_by == "exact":
+                    by_sig: dict[str, list[dict[str, Any]]] = {}
+                    for it in items:
+                        if time.monotonic() > deadline:
+                            truncated = True
+                            break
+                        try:
+                            sig = self._fast_content_sig(it["path"], it["sizeBytes"])
+                        except OSError:
+                            continue
+                        by_sig.setdefault(sig, []).append(it)
+                    for sig, sub_items in by_sig.items():
+                        if len(sub_items) < 2:
+                            continue
+                        sub_items.sort(key=lambda x: (x["modifiedMs"], x["path"]))
+                        sz = sub_items[0]["sizeBytes"]
+                        wasted = sz * (len(sub_items) - 1)
+                        groups_out.append({
+                            "id": sig[:16],
+                            "matchType": "Exact Content",
+                            "sizeBytes": sz,
+                            "wastedBytes": wasted,
+                            "count": len(sub_items),
+                            "name": sub_items[0]["name"],
+                            "mediaType": sub_items[0]["mediaType"],
+                            "files": sub_items,
+                        })
+                else:
+                    items.sort(key=lambda x: (-x["sizeBytes"], x["modifiedMs"], x["path"]))
+                    wasted = sum(x["sizeBytes"] for x in items[1:])
+                    groups_out.append({
+                        "id": str(abs(hash(key))),
+                        "matchType": "Same Name + Size" if match_by == "name_size" else "Same Name",
+                        "sizeBytes": items[0]["sizeBytes"],
+                        "wastedBytes": wasted,
+                        "count": len(items),
+                        "name": items[0]["name"],
+                        "mediaType": items[0]["mediaType"],
+                        "files": items,
+                    })
+
+            groups_out.sort(key=lambda g: (g["wastedBytes"], g["count"]), reverse=True)
+            total_extra = sum(max(0, g["count"] - 1) for g in groups_out)
+            total_wasted = sum(g["wastedBytes"] for g in groups_out)
+            self._send_json(HTTPStatus.OK, {
+                "path": raw_path,
+                "matchBy": match_by,
+                "groups": groups_out,
+                "totalGroups": len(groups_out),
+                "totalExtraFiles": total_extra,
+                "totalWastedBytes": total_wasted,
+                "truncated": truncated,
             })
 
         def _handle_gallery(self, qs: dict[str, list[str]]) -> None:
