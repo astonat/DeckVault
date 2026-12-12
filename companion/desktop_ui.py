@@ -420,6 +420,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
         <div class="cloud-hdr">
           <span>ORGANIZE DROP ZONES</span>
           <div style="display:flex;gap:4px">
+            <button class="mini-btn" onclick="openGatherModal()" title="Scan this device for folders with videos/pics (skipping empty/non-media folders) and move them into a Drop Zone">🧹 Gather</button>
             <button class="mini-btn" onclick="createAndPinDropZone()" title="Create a new folder and pin it here as a drag-and-drop target">+ New</button>
             <button class="mini-btn" onclick="pinCurrentDropZone()" title="Pin current folder here to drop files into">+ Pin</button>
           </div>
@@ -1064,6 +1065,42 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
         <span id="orgSummary" style="font-size:12px;color:var(--muted)"></span>
         <button class="pill-btn primary" id="orgApplyBtn" onclick="applyOrganizeGroups()">Move Into Folders</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Per-Device Media Gather & Move-to-Drop-Zone Modal -->
+<div class="dialog-bg" id="gatherModal">
+  <div class="dialog" style="max-width:760px">
+    <div class="dialog-hdr">
+      <div>
+        <strong>🧹 Gather Media to Drop Zone</strong>
+        <div id="gatherSubLbl" style="font-size:11px;color:var(--muted)">Scans this device for folders containing Videos or Pics (skips empty/non-media folders)</div>
+      </div>
+      <button class="pill-btn" onclick="closeDialog('gatherModal')">Close</button>
+    </div>
+    <div class="dialog-body">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select class="input" id="gatherScopeSelect" onchange="scanGatherMediaFolders()" style="padding:5px 9px;font-size:12px">
+          <option value="all">Scan All Drives on This Device</option>
+          <option value="current">Scan Current Folder Only</option>
+        </select>
+        <button class="pill-btn" onclick="scanGatherMediaFolders()">↻ Rescan</button>
+        <button class="mini-btn" onclick="selectAllGather(true)">Select All</button>
+        <button class="mini-btn" onclick="selectAllGather(false)">Deselect All</button>
+        <span style="flex:1"></span>
+        <span id="gatherCountLbl" style="font-size:12px;color:var(--primary);font-weight:700"></span>
+      </div>
+      <div id="gatherBody" style="max-height:330px;overflow-y:auto;display:flex;flex-direction:column;gap:6px"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:8px;border-top:1px solid var(--border)">
+        <span style="font-size:12px;color:var(--muted)">Destination Drop Zone:</span>
+        <select class="input" id="gatherDestSelect" style="flex:1;min-width:180px;padding:5px 9px"></select>
+        <button class="mini-btn" onclick="createDropZoneFromGather()">+ New Drop Zone</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end">
+        <button class="pill-btn" id="gatherMoveFoldersBtn" onclick="executeGatherMove('folders')" title="Move the checked folders themselves into the Drop Zone">Move Checked Folders</button>
+        <button class="pill-btn primary" id="gatherMoveFilesBtn" onclick="executeGatherMove('files')" title="Move every video & pic inside the checked folders directly into the Drop Zone so everything is together">Move All Videos &amp; Pics Together</button>
       </div>
     </div>
   </div>
@@ -3633,6 +3670,144 @@ async function applyOrganizeGroups(){
     await loadFolder(state.currentPath);
   }catch(e){ showToast("Organize failed: "+e.message); }
   finally{ if(btn){ btn.disabled=false; btn.textContent="Move Into Folders"; } }
+}
+
+state.gatherFolders = [];
+async function openGatherModal(){
+  if(!state.activeHostId){ showToast("Connect a device first"); return; }
+  const h = state.hosts.find(x=>x.hostId===state.activeHostId);
+  const hName = h ? (h.label || h.name) : "This Device";
+  document.getElementById("gatherSubLbl").textContent = `Device: ${hName} • Automatically skips folders with 0 videos & 0 pics`;
+  refreshGatherDestSelect();
+  document.getElementById("gatherModal").classList.add("open");
+  await scanGatherMediaFolders();
+}
+function refreshGatherDestSelect(){
+  const sel = document.getElementById("gatherDestSelect");
+  if(!sel) return;
+  const zones = getDropZones().filter(z=>!z.hostId || z.hostId===state.activeHostId);
+  if(!zones.length){
+    sel.innerHTML = `<option value="">-- Click + New Drop Zone first --</option>`;
+  }else{
+    sel.innerHTML = zones.map(z=>`<option value="${escHtml(z.path)}">📁 ${escHtml(z.name)} (${escHtml(z.path)})</option>`).join("");
+  }
+}
+async function createDropZoneFromGather(){
+  await createAndPinDropZone();
+  refreshGatherDestSelect();
+  const sel = document.getElementById("gatherDestSelect");
+  if(sel && sel.options.length) sel.selectedIndex = sel.options.length - 1;
+}
+async function scanGatherMediaFolders(){
+  const body = document.getElementById("gatherBody");
+  const scope = document.getElementById("gatherScopeSelect")?.value || "all";
+  const scanPath = scope === "current" ? (state.currentPath || "") : "";
+  body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted)">Scanning for folders with videos &amp; pics (skipping empty/non-media folders)...</div>`;
+  state.gatherFolders = [];
+  updateGatherCountLbl();
+  try{
+    let list = [];
+    try{
+      const qs = new URLSearchParams({path: scanPath, minMedia: "1", limit: "250"});
+      const res = await hostApi(state.activeHostId, "/api/scan/media-folders?"+qs.toString(), {silent:true});
+      list = res.folders || [];
+    }catch(_){
+      // Fallback for mobile peers (Android/iOS) or older servers: walk via /api/list
+      const roots = scanPath ? [scanPath] : (state.quickFolders.length ? state.quickFolders.map(q=>q.path) : state.drives.map(d=>d.path));
+      const seen = new Set();
+      const q = roots.slice(0, 6);
+      let steps = 0;
+      while(q.length && steps < 45){
+        const p = q.shift();
+        if(!p || seen.has(p)) continue;
+        seen.add(p); steps++;
+        try{
+          const d = await hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:p, sort:"size", order:"desc"}).toString(), {silent:true});
+          const media = (d.files||[]).filter(f=>f.mediaType==="video"||f.mediaType==="image");
+          if(media.length > 0){
+            const vc = media.filter(f=>f.mediaType==="video").length;
+            const ic = media.length - vc;
+            const mb = media.reduce((a,f)=>a+(f.sizeBytes||0), 0);
+            list.push({
+              name: d.name || p, path: d.path || p,
+              videoCount: vc, imageCount: ic, mediaCount: media.length,
+              mediaBytes: mb, samples: media.slice(0,3).map(f=>f.name),
+              mediaPaths: media.map(f=>f.path)
+            });
+          }
+          (d.folders||[]).slice(0, 12).forEach(sub=>{ if(sub.path && !seen.has(sub.path)) q.push(sub.path); });
+        }catch{}
+      }
+      list.sort((a,b)=>b.mediaBytes - a.mediaBytes);
+    }
+    const zones = new Set(getDropZones().filter(z=>!z.hostId||z.hostId===state.activeHostId).map(z=>_normFolderKey(z.path)));
+    state.gatherFolders = list
+      .filter(f => !zones.has(_normFolderKey(f.path)))
+      .map(f => ({...f, checked: false}));
+    renderGatherList();
+  }catch(e){
+    body.innerHTML = `<div style="padding:20px;color:var(--danger)">Scan failed: ${escHtml(e.message)}</div>`;
+  }
+}
+function renderGatherList(){
+  const body = document.getElementById("gatherBody");
+  if(!state.gatherFolders.length){
+    body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted)">No folders with videos or pics found (all non-media folders were skipped).</div>`;
+    updateGatherCountLbl();
+    return;
+  }
+  body.innerHTML = state.gatherFolders.map((f, idx)=>`
+    <label style="display:flex;align-items:flex-start;gap:10px;padding:8px 10px;background:var(--card);border:1px solid ${f.checked?"var(--primary)":"var(--border)"};border-radius:10px;cursor:pointer">
+      <input type="checkbox" ${f.checked?"checked":""} onchange="state.gatherFolders[${idx}].checked=this.checked;updateGatherCountLbl()" style="margin-top:3px"/>
+      <div style="flex:1;min-width:0">
+        <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:700">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📁 ${escHtml(f.name)}</span>
+          <span style="color:var(--primary);flex-shrink:0">${f.videoCount} vid • ${f.imageCount} pic • ${fmt(f.mediaBytes)}</span>
+        </div>
+        <div style="font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f.path)}</div>
+        ${f.samples?.length?`<div style="font-size:10px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${f.samples.map(s=>escHtml(s)).join(", ")}</div>`:""}
+      </div>
+    </label>
+  `).join("");
+  updateGatherCountLbl();
+}
+function selectAllGather(val){
+  state.gatherFolders.forEach(f=>f.checked=!!val);
+  renderGatherList();
+}
+function updateGatherCountLbl(){
+  const sel = state.gatherFolders.filter(f=>f.checked);
+  const mc = sel.reduce((a,f)=>a+(f.mediaCount||0), 0);
+  const mb = sel.reduce((a,f)=>a+(f.mediaBytes||0), 0);
+  const lbl = document.getElementById("gatherCountLbl");
+  if(lbl) lbl.textContent = sel.length ? `${sel.length} folder(s) • ${mc} media (${fmt(mb)})` : `${state.gatherFolders.length} media folder(s) found`;
+}
+async function executeGatherMove(mode="files"){
+  const dest = document.getElementById("gatherDestSelect")?.value || "";
+  if(!dest){ showToast("Create or select a Drop Zone first"); return; }
+  const sel = state.gatherFolders.filter(f=>f.checked);
+  if(!sel.length){ showToast("Check at least one folder to move"); return; }
+  const paths = mode === "folders"
+    ? sel.map(f=>f.path)
+    : sel.flatMap(f=>f.mediaPaths || []);
+  if(!paths.length){ showToast("No files found in selected folders"); return; }
+  const btn = document.getElementById(mode==="folders"?"gatherMoveFoldersBtn":"gatherMoveFilesBtn");
+  if(btn){ btn.disabled=true; btn.textContent="Moving..."; }
+  try{
+    await hostApi(state.activeHostId, "/api/file/transfer", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({paths, destinationDir: dest, mode:"move", conflict:"rename"})
+    });
+    showToast(`Moved ${paths.length} ${mode==="folders"?"folder(s)":"media file(s)"} into Drop Zone!`);
+    closeDialog("gatherModal");
+    if(state.currentPath) await loadFolder(state.currentPath);
+  }catch(e){ showToast("Move failed: "+e.message); }
+  finally{
+    if(btn){
+      btn.disabled=false;
+      btn.textContent = mode==="folders" ? "Move Checked Folders" : "Move All Videos & Pics Together";
+    }
+  }
 }
 async function createFolderHere(){if(!state.currentPath)return;const n=await dvPrompt("Create New Folder","","Create");if(!n)return;await hostApi(state.activeHostId,"/api/folder/create",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parentDir:state.currentPath,name:n})});await loadFolder(state.currentPath);}
 
