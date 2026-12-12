@@ -1124,7 +1124,31 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   </div>
 </div>
 
-<!-- Themed Confirm / Prompt Dialog (Replaces native 127.0.0.1 browser popups) -->
+<!-- In-Wizard Media Preview Modal (sits above gatherModal without losing state) -->
+<div class="dialog-bg" id="gatherPreviewModal" style="z-index:220" onclick="if(event.target===this)closeGatherPreview()">
+  <div class="dialog" style="width:min(1040px,96vw);max-width:96vw;max-height:92vh">
+    <div class="dialog-hdr">
+      <div style="min-width:0;flex:1">
+        <strong id="gatherPrevTitle" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Preview</strong>
+        <div id="gatherPrevSub" style="font-size:11px;color:var(--muted)"></div>
+      </div>
+      <button class="pill-btn" onclick="closeGatherPreview()">✕ Back to Wizard</button>
+    </div>
+    <div class="dialog-body" style="gap:10px">
+      <div id="gatherPrevStage" style="background:#000;border-radius:12px;display:flex;align-items:center;justify-content:center;min-height:320px;max-height:66vh;overflow:hidden"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+        <div style="display:flex;gap:6px;align-items:center">
+          <button class="pill-btn" id="gatherPrevItemBtn" onclick="stepGatherPreview(-1)">← Prev</button>
+          <button class="pill-btn" id="gatherNextItemBtn" onclick="stepGatherPreview(1)">Next →</button>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="pill-btn" id="gatherPrevCheckBtn" onclick="toggleGatherPreviewCheck()">☐ Check for Move</button>
+          <button class="pill-btn primary" onclick="closeGatherPreview()">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 <div class="dialog-bg" id="dvDialogModal" style="z-index:260">
   <div class="dialog" style="max-width:440px">
     <div class="dialog-hdr">
@@ -1782,7 +1806,7 @@ function fmtDur(ms){if(!ms||ms<=0)return"";const s=Math.floor(ms/1000),h=Math.fl
 function fmtPrec(sec){if(!isFinite(sec)||sec<0)sec=0;const t=Math.round(sec*10)/10,h=Math.floor(t/3600),m=Math.floor((t%3600)/60),r=(t%60).toFixed(1).padStart(4,'0');return h>0?`${h}:${String(m).padStart(2,'0')}:${r}`:`${m}:${r}`}
 function fmtRes(w,h){if(!w||!h)return"";const m=Math.min(w,h),x=Math.max(w,h);if(x>=3800||m>=2100)return"4K";if(x>=2500||m>=1400)return"1440p";if(x>=1900||m>=1050)return"1080p";if(x>=1250||m>=700)return"720p";return m+"p"}
 function devBadge(os="",name=""){const o=(os||"").toLowerCase(),n=(name||"").toLowerCase();if(o.includes("ios")||n.includes("iphone"))return"iOS";if(o.includes("android")&&(n.includes("tab")||n.includes("pad")))return"TAB";if(o.includes("android"))return"PHN";if(n.includes("laptop")||n.includes("book"))return"LAP";return"PC"}
-function showToast(m){const t=document.getElementById("toast");t.textContent=m;t.classList.add("open");clearTimeout(window._tt);window._tt=setTimeout(()=>t.classList.remove("open"),2800)}
+function showToast(m, ms=2800){const t=document.getElementById("toast");t.textContent=m;t.classList.add("open");clearTimeout(window._tt);window._tt=setTimeout(()=>t.classList.remove("open"),ms)}
 
 /* Frameless Window Bridge */
 function initDesktopChrome(){
@@ -3892,6 +3916,7 @@ function renderGatherWizard(){
           <img src="${thumbUrl}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.opacity='0.2'"/>
           <span style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,0.75);color:#fff;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px">${it.mediaType==="video"?"🎬 VID":"🖼 PIC"}</span>
           <input type="checkbox" ${checked?"checked":""} onclick="event.stopPropagation();toggleGatherMediaItem(${idx})" style="position:absolute;top:8px;right:8px;width:20px;height:20px;accent-color:var(--primary);cursor:pointer"/>
+          <button class="mini-btn" onclick="event.stopPropagation();openGatherPreview(${idx})" title="Watch / preview without leaving the wizard" style="position:absolute;bottom:8px;right:8px;background:rgba(0,0,0,0.78);color:#fff;border:1px solid rgba(255,255,255,0.22);padding:3px 8px;font-size:11px">👁 Preview</button>
         </div>
         <div style="padding:8px 10px;display:flex;flex-direction:column;gap:2px">
           <div style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
@@ -4006,23 +4031,118 @@ function updateGatherCountLbl(){
   const mb = sel.reduce((a,f)=>a+(f.mediaBytes||0), 0);
   if(lbl) lbl.textContent = sel.length ? `${sel.length} folder(s) • ${mc} media (${fmt(mb)})` : `${state.gatherFolders.length} media folder(s) found`;
 }
+function _stopGatherPreviewMedia(){
+  const stage = document.getElementById("gatherPrevStage");
+  if(!stage) return;
+  const v = stage.querySelector("video");
+  if(v){ try{ v.pause(); v.removeAttribute("src"); v.load(); }catch{} }
+  stage.innerHTML = "";
+}
+function openGatherPreview(itemIdx){
+  const f = state.gatherFolders[state.gatherIdx];
+  const items = _getFolderMediaItems(f);
+  if(!items.length) return;
+  state.gatherPreviewIdx = Math.max(0, Math.min(items.length - 1, Number(itemIdx) || 0));
+  const it = items[state.gatherPreviewIdx];
+  _stopGatherPreviewMedia();
+  const titleEl = document.getElementById("gatherPrevTitle");
+  const subEl = document.getElementById("gatherPrevSub");
+  const stage = document.getElementById("gatherPrevStage");
+  const prevBtn = document.getElementById("gatherPrevItemBtn");
+  const nextBtn = document.getElementById("gatherNextItemBtn");
+  if(titleEl) titleEl.textContent = it.name || "Preview";
+  if(subEl) subEl.textContent = `${f.name} • Item ${state.gatherPreviewIdx + 1} of ${items.length}${it.sizeBytes ? " • " + fmt(it.sizeBytes) : ""}`;
+  if(prevBtn) prevBtn.disabled = state.gatherPreviewIdx === 0;
+  if(nextBtn) nextBtn.disabled = state.gatherPreviewIdx >= items.length - 1;
+  if(stage){
+    if(it.mediaType === "video"){
+      const vidUrl = hostMediaUrl(state.activeHostId, "/api/stream/playable", {
+        path: it.path, start: "0.00", forceTranscode: "0", loop: "0", v: Date.now()
+      });
+      stage.innerHTML = `<video src="${vidUrl}" controls autoplay playsinline style="max-width:100%;max-height:66vh;width:100%;outline:none"></video>`;
+    }else{
+      const imgUrl = hostMediaUrl(state.activeHostId, "/api/image", {path: it.path, v: Date.now()});
+      stage.innerHTML = `<img src="${imgUrl}" style="max-width:100%;max-height:66vh;object-fit:contain;display:block"/>`;
+    }
+  }
+  syncGatherPreviewCheckBtn();
+  document.getElementById("gatherPreviewModal")?.classList.add("open");
+}
+function syncGatherPreviewCheckBtn(){
+  const f = state.gatherFolders[state.gatherIdx];
+  const items = _getFolderMediaItems(f);
+  const it = items[state.gatherPreviewIdx ?? 0];
+  const btn = document.getElementById("gatherPrevCheckBtn");
+  if(!btn || !it) return;
+  const checked = state.gatherSelectedPaths.has(it.path);
+  btn.textContent = checked ? "✓ Checked for Move (Click to Uncheck)" : "☐ Check for Move";
+  btn.classList.toggle("primary", checked);
+}
+function toggleGatherPreviewCheck(){
+  const idx = state.gatherPreviewIdx ?? 0;
+  toggleGatherMediaItem(idx);
+  syncGatherPreviewCheckBtn();
+}
+function stepGatherPreview(delta){
+  const f = state.gatherFolders[state.gatherIdx];
+  const items = _getFolderMediaItems(f);
+  const next = (state.gatherPreviewIdx ?? 0) + delta;
+  if(next < 0 || next >= items.length) return;
+  openGatherPreview(next);
+}
+function closeGatherPreview(){
+  _stopGatherPreviewMedia();
+  document.getElementById("gatherPreviewModal")?.classList.remove("open");
+}
+
+async function _finishGatherMoveSuccess(dest, res, vidCount, picCount, fallbackCount, label){
+  const moved = (res && typeof res.transferredCount === "number") ? res.transferredCount : fallbackCount;
+  const movedBytes = (res && typeof res.transferredBytes === "number") ? res.transferredBytes : 0;
+  const errs = Array.isArray(res?.errors) ? res.errors : [];
+  if(moved === 0 && errs.length > 0){
+    showToast(`❌ Move failed: ${errs[0]}`, 6000);
+    return false;
+  }
+  closeGatherPreview();
+  closeDialog("gatherModal");
+  await loadFolder(dest);
+  const newFileCount = (state.files || []).length;
+  const destName = String(dest).split(/[\\/]/).filter(Boolean).pop() || dest;
+  const parts = [];
+  if(vidCount) parts.push(`${vidCount} vid`);
+  if(picCount) parts.push(`${picCount} pic`);
+  const detail = parts.length ? parts.join(", ") : label;
+  const sizePart = movedBytes ? ` • ${fmt(movedBytes)}` : "";
+  const errPart = errs.length ? ` (${errs.length} failed)` : "";
+  showToast(`✅ Moved ${moved} ${label} (${detail}${sizePart}) to "${destName}" — ${newFileCount} file(s) now in folder${errPart}`, 6500);
+  return true;
+}
+
 async function executeGatherSelectedFiles(){
   const dest = document.getElementById("gatherDestSelect")?.value || "";
   if(!dest){ showToast("Create or select a Drop Zone first"); return; }
   const paths = Array.from(state.gatherSelectedPaths);
   if(!paths.length){ showToast("Check at least one video or pic first"); return; }
+  let vidCount = 0, picCount = 0;
+  const selSet = new Set(paths);
+  state.gatherFolders.forEach(f=>{
+    _getFolderMediaItems(f).forEach(it=>{
+      if(selSet.has(it.path)){
+        if(it.mediaType === "video") vidCount++;
+        else picCount++;
+      }
+    });
+  });
   const btn = document.getElementById("gatherMoveSelectedBtn");
   if(btn){ btn.disabled=true; btn.textContent="Moving..."; }
   try{
-    await hostApi(state.activeHostId, "/api/file/transfer", {
+    const res = await hostApi(state.activeHostId, "/api/file/transfer", {
       method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({paths, destinationDir: dest, mode:"move", conflict:"rename"})
     });
-    showToast(`Moved ${paths.length} selected media file(s) into Drop Zone!`);
-    state.gatherSelectedPaths.clear();
-    closeDialog("gatherModal");
-    if(state.currentPath) await loadFolder(state.currentPath);
-  }catch(e){ showToast("Move failed: "+e.message); }
+    const ok = await _finishGatherMoveSuccess(dest, res, vidCount, picCount, paths.length, "file(s)");
+    if(ok) state.gatherSelectedPaths.clear();
+  }catch(e){ showToast("❌ Move failed: "+e.message, 6000); }
   finally{
     if(btn){ btn.disabled=false; updateGatherCountLbl(); }
   }
@@ -4036,17 +4156,17 @@ async function executeGatherMove(mode="files"){
     ? sel.map(f=>f.path)
     : sel.flatMap(f=>f.mediaPaths || []);
   if(!paths.length){ showToast("No files found in selected folders"); return; }
+  const vidCount = mode === "folders" ? 0 : sel.reduce((a,f)=>a+(f.videoCount||0), 0);
+  const picCount = mode === "folders" ? 0 : sel.reduce((a,f)=>a+(f.imageCount||0), 0);
   const btn = document.getElementById(mode==="folders"?"gatherMoveFoldersBtn":"gatherMoveFilesBtn");
   if(btn){ btn.disabled=true; btn.textContent="Moving..."; }
   try{
-    await hostApi(state.activeHostId, "/api/file/transfer", {
+    const res = await hostApi(state.activeHostId, "/api/file/transfer", {
       method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({paths, destinationDir: dest, mode:"move", conflict:"rename"})
     });
-    showToast(`Moved ${paths.length} ${mode==="folders"?"folder(s)":"media file(s)"} into Drop Zone!`);
-    closeDialog("gatherModal");
-    if(state.currentPath) await loadFolder(state.currentPath);
-  }catch(e){ showToast("Move failed: "+e.message); }
+    await _finishGatherMoveSuccess(dest, res, vidCount, picCount, paths.length, mode==="folders"?"folder(s)":"file(s)");
+  }catch(e){ showToast("❌ Move failed: "+e.message, 6000); }
   finally{
     if(btn){
       btn.disabled=false;
