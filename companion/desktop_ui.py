@@ -1072,13 +1072,17 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 
 <!-- Per-Device Media Gather & Move-to-Drop-Zone Modal -->
 <div class="dialog-bg" id="gatherModal">
-  <div class="dialog" style="max-width:760px">
+  <div class="dialog" style="max-width:860px">
     <div class="dialog-hdr">
       <div>
         <strong>🧹 Gather Media to Drop Zone</strong>
         <div id="gatherSubLbl" style="font-size:11px;color:var(--muted)">Scans this device for folders containing Videos or Pics (skips empty/non-media folders)</div>
       </div>
-      <button class="pill-btn" onclick="closeDialog('gatherModal')">Close</button>
+      <div style="display:flex;gap:6px;align-items:center">
+        <button class="pill-btn primary" id="gatherModeWizardBtn" onclick="setGatherMode('wizard')">Step-by-Step Wizard</button>
+        <button class="pill-btn" id="gatherModeChecklistBtn" onclick="setGatherMode('checklist')">Folder Checklist</button>
+        <button class="pill-btn" onclick="closeDialog('gatherModal')">Close</button>
+      </div>
     </div>
     <div class="dialog-body">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -1087,18 +1091,26 @@ DESKTOP_APP_HTML = r"""<!doctype html>
           <option value="current">Scan Current Folder Only</option>
         </select>
         <button class="pill-btn" onclick="scanGatherMediaFolders()">↻ Rescan</button>
-        <button class="mini-btn" onclick="selectAllGather(true)">Select All</button>
-        <button class="mini-btn" onclick="selectAllGather(false)">Deselect All</button>
+        <button class="mini-btn" id="gatherSelAllBtn" onclick="selectAllGather(true)">Select All</button>
+        <button class="mini-btn" id="gatherDeselAllBtn" onclick="selectAllGather(false)">Deselect All</button>
         <span style="flex:1"></span>
         <span id="gatherCountLbl" style="font-size:12px;color:var(--primary);font-weight:700"></span>
       </div>
-      <div id="gatherBody" style="max-height:330px;overflow-y:auto;display:flex;flex-direction:column;gap:6px"></div>
+      <div id="gatherBody" style="max-height:430px;overflow-y:auto;display:flex;flex-direction:column;gap:8px"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:8px;border-top:1px solid var(--border)">
         <span style="font-size:12px;color:var(--muted)">Destination Drop Zone:</span>
         <select class="input" id="gatherDestSelect" style="flex:1;min-width:180px;padding:5px 9px"></select>
         <button class="mini-btn" onclick="createDropZoneFromGather()">+ New Drop Zone</button>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end">
+      <div id="gatherWizardFooter" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <button class="pill-btn" id="gatherPrevBtn" onclick="gatherStep(-1)">← Prev Folder</button>
+          <button class="pill-btn" id="gatherSkipBtn" onclick="gatherSkipFolder()" title="Clear any selections in this folder and move to the next folder">Skip Folder</button>
+          <button class="pill-btn" id="gatherNextBtn" onclick="gatherStep(1)">Next Folder →</button>
+        </div>
+        <button class="pill-btn primary" id="gatherMoveSelectedBtn" onclick="executeGatherSelectedFiles()">Move Selected Media to Drop Zone</button>
+      </div>
+      <div id="gatherChecklistFooter" style="display:none;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end">
         <button class="pill-btn" id="gatherMoveFoldersBtn" onclick="executeGatherMove('folders')" title="Move the checked folders themselves into the Drop Zone">Move Checked Folders</button>
         <button class="pill-btn primary" id="gatherMoveFilesBtn" onclick="executeGatherMove('files')" title="Move every video & pic inside the checked folders directly into the Drop Zone so everything is together">Move All Videos &amp; Pics Together</button>
       </div>
@@ -3673,14 +3685,35 @@ async function applyOrganizeGroups(){
 }
 
 state.gatherFolders = [];
+state.gatherMode = "wizard";
+state.gatherIdx = 0;
+state.gatherSelectedPaths = new Set();
+
 async function openGatherModal(){
   if(!state.activeHostId){ showToast("Connect a device first"); return; }
   const h = state.hosts.find(x=>x.hostId===state.activeHostId);
   const hName = h ? (h.label || h.name) : "This Device";
   document.getElementById("gatherSubLbl").textContent = `Device: ${hName} • Automatically skips folders with 0 videos & 0 pics`;
   refreshGatherDestSelect();
+  setGatherMode(state.gatherMode || "wizard", true);
   document.getElementById("gatherModal").classList.add("open");
   await scanGatherMediaFolders();
+}
+function setGatherMode(mode, skipRender){
+  state.gatherMode = mode === "checklist" ? "checklist" : "wizard";
+  const wizBtn = document.getElementById("gatherModeWizardBtn");
+  const chkBtn = document.getElementById("gatherModeChecklistBtn");
+  const wizFoot = document.getElementById("gatherWizardFooter");
+  const chkFoot = document.getElementById("gatherChecklistFooter");
+  const selAllBtn = document.getElementById("gatherSelAllBtn");
+  const deselAllBtn = document.getElementById("gatherDeselAllBtn");
+  if(wizBtn) wizBtn.classList.toggle("primary", state.gatherMode === "wizard");
+  if(chkBtn) chkBtn.classList.toggle("primary", state.gatherMode === "checklist");
+  if(wizFoot) wizFoot.style.display = state.gatherMode === "wizard" ? "flex" : "none";
+  if(chkFoot) chkFoot.style.display = state.gatherMode === "checklist" ? "flex" : "none";
+  if(selAllBtn) selAllBtn.textContent = state.gatherMode === "wizard" ? "Select All in Folder" : "Select All";
+  if(deselAllBtn) deselAllBtn.textContent = state.gatherMode === "wizard" ? "Clear Folder" : "Deselect All";
+  if(!skipRender) renderGatherView();
 }
 function refreshGatherDestSelect(){
   const sel = document.getElementById("gatherDestSelect");
@@ -3698,12 +3731,24 @@ async function createDropZoneFromGather(){
   const sel = document.getElementById("gatherDestSelect");
   if(sel && sel.options.length) sel.selectedIndex = sel.options.length - 1;
 }
+function _getFolderMediaItems(f){
+  if(!f) return [];
+  if(Array.isArray(f.mediaItems) && f.mediaItems.length) return f.mediaItems;
+  return (f.mediaPaths || []).map(p=>{
+    const name = String(p).split(/[\\/]/).pop() || p;
+    const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+    const isImg = ["jpg","jpeg","png","gif","webp","bmp","heic","avif"].includes(ext);
+    return {name, path: p, sizeBytes: 0, mediaType: isImg ? "image" : "video"};
+  });
+}
 async function scanGatherMediaFolders(){
   const body = document.getElementById("gatherBody");
   const scope = document.getElementById("gatherScopeSelect")?.value || "all";
   const scanPath = scope === "current" ? (state.currentPath || "") : "";
   body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted)">Scanning for folders with videos &amp; pics (skipping empty/non-media folders)...</div>`;
   state.gatherFolders = [];
+  state.gatherIdx = 0;
+  state.gatherSelectedPaths = new Set();
   updateGatherCountLbl();
   try{
     let list = [];
@@ -3732,7 +3777,8 @@ async function scanGatherMediaFolders(){
               name: d.name || p, path: d.path || p,
               videoCount: vc, imageCount: ic, mediaCount: media.length,
               mediaBytes: mb, samples: media.slice(0,3).map(f=>f.name),
-              mediaPaths: media.map(f=>f.path)
+              mediaPaths: media.map(f=>f.path),
+              mediaItems: media.slice(0, 250).map(f=>({name:f.name, path:f.path, sizeBytes:f.sizeBytes||0, mediaType:f.mediaType}))
             });
           }
           (d.folders||[]).slice(0, 12).forEach(sub=>{ if(sub.path && !seen.has(sub.path)) q.push(sub.path); });
@@ -3744,9 +3790,104 @@ async function scanGatherMediaFolders(){
     state.gatherFolders = list
       .filter(f => !zones.has(_normFolderKey(f.path)))
       .map(f => ({...f, checked: false}));
-    renderGatherList();
+    renderGatherView();
   }catch(e){
     body.innerHTML = `<div style="padding:20px;color:var(--danger)">Scan failed: ${escHtml(e.message)}</div>`;
+  }
+}
+function renderGatherView(){
+  if(state.gatherMode === "wizard") renderGatherWizard();
+  else renderGatherList();
+}
+function renderGatherWizard(){
+  const body = document.getElementById("gatherBody");
+  const prevBtn = document.getElementById("gatherPrevBtn");
+  const nextBtn = document.getElementById("gatherNextBtn");
+  const skipBtn = document.getElementById("gatherSkipBtn");
+  if(!state.gatherFolders.length){
+    body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted)">No folders with videos or pics found (all non-media folders were skipped).</div>`;
+    if(prevBtn) prevBtn.disabled = true;
+    if(nextBtn) nextBtn.disabled = true;
+    if(skipBtn) skipBtn.disabled = true;
+    updateGatherCountLbl();
+    return;
+  }
+  if(state.gatherIdx < 0) state.gatherIdx = 0;
+  if(state.gatherIdx >= state.gatherFolders.length) state.gatherIdx = state.gatherFolders.length - 1;
+  const f = state.gatherFolders[state.gatherIdx];
+  const items = _getFolderMediaItems(f);
+  const inFolderSel = items.filter(it=>state.gatherSelectedPaths.has(it.path)).length;
+  if(prevBtn) prevBtn.disabled = state.gatherIdx === 0;
+  if(nextBtn) nextBtn.disabled = state.gatherIdx >= state.gatherFolders.length - 1;
+  if(skipBtn) skipBtn.disabled = false;
+
+  const cardsHtml = items.map((it, idx)=>{
+    const checked = state.gatherSelectedPaths.has(it.path);
+    const thumbUrl = it.mediaType === "video"
+      ? hostMediaUrl(state.activeHostId, "/api/video/thumbnail", {path: it.path, w: 280})
+      : hostMediaUrl(state.activeHostId, "/api/image", {path: it.path, w: 280});
+    return `
+      <div id="gatherCard_${idx}" onclick="toggleGatherMediaItem(${idx})" style="position:relative;border-radius:10px;overflow:hidden;border:2px solid ${checked?"var(--primary)":"var(--border)"};background:var(--card);cursor:pointer;display:flex;flex-direction:column">
+        <div style="position:relative;aspect-ratio:16/10;background:#0a0a0c;overflow:hidden">
+          <img src="${thumbUrl}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.opacity='0.2'"/>
+          <span style="position:absolute;top:6px;left:6px;background:rgba(0,0,0,0.72);color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:6px">${it.mediaType==="video"?"🎬 VID":"🖼 PIC"}</span>
+          <input type="checkbox" ${checked?"checked":""} onclick="event.stopPropagation();toggleGatherMediaItem(${idx})" style="position:absolute;top:6px;right:6px;width:16px;height:16px;accent-color:var(--primary);cursor:pointer"/>
+        </div>
+        <div style="padding:6px 8px;display:flex;flex-direction:column;gap:2px">
+          <div style="font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
+          <div style="font-size:10px;color:var(--muted)">${it.sizeBytes?fmt(it.sizeBytes):""}</div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  body.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;background:var(--card);border:1px solid var(--border);border-radius:10px;flex-wrap:wrap">
+      <div style="min-width:0;flex:1">
+        <div style="font-size:13px;font-weight:800;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span style="color:var(--primary)">Folder ${state.gatherIdx + 1} of ${state.gatherFolders.length}</span>
+          <span>📁 ${escHtml(f.name)}</span>
+          <span style="font-size:11px;color:var(--muted);font-weight:500">(${f.videoCount} vid • ${f.imageCount} pic • ${fmt(f.mediaBytes)})</span>
+        </div>
+        <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px" title="${escHtml(f.path)}">${escHtml(f.path)}</div>
+      </div>
+      <div style="font-size:11px;font-weight:700;color:var(--primary)">${inFolderSel} / ${items.length} checked here</div>
+    </div>
+    ${f.mediaCount > items.length ? `<div style="font-size:11px;color:var(--muted);padding:0 4px">Showing first ${items.length} of ${f.mediaCount} media files in this folder.</div>` : ""}
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px">${cardsHtml}</div>
+  `;
+  updateGatherCountLbl();
+}
+function toggleGatherMediaItem(itemIdx){
+  const f = state.gatherFolders[state.gatherIdx];
+  const items = _getFolderMediaItems(f);
+  const it = items[itemIdx];
+  if(!it) return;
+  if(state.gatherSelectedPaths.has(it.path)) state.gatherSelectedPaths.delete(it.path);
+  else state.gatherSelectedPaths.add(it.path);
+  renderGatherWizard();
+}
+function gatherStep(delta){
+  if(!state.gatherFolders.length) return;
+  const next = state.gatherIdx + delta;
+  if(next < 0 || next >= state.gatherFolders.length) return;
+  state.gatherIdx = next;
+  renderGatherWizard();
+  const body = document.getElementById("gatherBody");
+  if(body) body.scrollTop = 0;
+}
+function gatherSkipFolder(){
+  if(!state.gatherFolders.length) return;
+  const f = state.gatherFolders[state.gatherIdx];
+  _getFolderMediaItems(f).forEach(it=>state.gatherSelectedPaths.delete(it.path));
+  if(state.gatherIdx < state.gatherFolders.length - 1){
+    state.gatherIdx += 1;
+    renderGatherWizard();
+    const body = document.getElementById("gatherBody");
+    if(body) body.scrollTop = 0;
+  }else{
+    renderGatherWizard();
+    showToast("Reached the last folder — click Move Selected Media when ready");
   }
 }
 function renderGatherList(){
@@ -3772,15 +3913,56 @@ function renderGatherList(){
   updateGatherCountLbl();
 }
 function selectAllGather(val){
+  if(state.gatherMode === "wizard"){
+    const f = state.gatherFolders[state.gatherIdx];
+    const items = _getFolderMediaItems(f);
+    items.forEach(it=>{
+      if(val) state.gatherSelectedPaths.add(it.path);
+      else state.gatherSelectedPaths.delete(it.path);
+    });
+    renderGatherWizard();
+    return;
+  }
   state.gatherFolders.forEach(f=>f.checked=!!val);
   renderGatherList();
 }
 function updateGatherCountLbl(){
+  const lbl = document.getElementById("gatherCountLbl");
+  const moveSelBtn = document.getElementById("gatherMoveSelectedBtn");
+  if(state.gatherMode === "wizard"){
+    const cnt = state.gatherSelectedPaths.size;
+    if(lbl) lbl.textContent = cnt ? `${cnt} media selected across folders` : `${state.gatherFolders.length} media folder(s) found`;
+    if(moveSelBtn){
+      moveSelBtn.textContent = cnt ? `Move ${cnt} Selected Media to Drop Zone` : "Move Selected Media to Drop Zone";
+      moveSelBtn.disabled = cnt === 0;
+    }
+    return;
+  }
   const sel = state.gatherFolders.filter(f=>f.checked);
   const mc = sel.reduce((a,f)=>a+(f.mediaCount||0), 0);
   const mb = sel.reduce((a,f)=>a+(f.mediaBytes||0), 0);
-  const lbl = document.getElementById("gatherCountLbl");
   if(lbl) lbl.textContent = sel.length ? `${sel.length} folder(s) • ${mc} media (${fmt(mb)})` : `${state.gatherFolders.length} media folder(s) found`;
+}
+async function executeGatherSelectedFiles(){
+  const dest = document.getElementById("gatherDestSelect")?.value || "";
+  if(!dest){ showToast("Create or select a Drop Zone first"); return; }
+  const paths = Array.from(state.gatherSelectedPaths);
+  if(!paths.length){ showToast("Check at least one video or pic first"); return; }
+  const btn = document.getElementById("gatherMoveSelectedBtn");
+  if(btn){ btn.disabled=true; btn.textContent="Moving..."; }
+  try{
+    await hostApi(state.activeHostId, "/api/file/transfer", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({paths, destinationDir: dest, mode:"move", conflict:"rename"})
+    });
+    showToast(`Moved ${paths.length} selected media file(s) into Drop Zone!`);
+    state.gatherSelectedPaths.clear();
+    closeDialog("gatherModal");
+    if(state.currentPath) await loadFolder(state.currentPath);
+  }catch(e){ showToast("Move failed: "+e.message); }
+  finally{
+    if(btn){ btn.disabled=false; updateGatherCountLbl(); }
+  }
 }
 async function executeGatherMove(mode="files"){
   const dest = document.getElementById("gatherDestSelect")?.value || "";

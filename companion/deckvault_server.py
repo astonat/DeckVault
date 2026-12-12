@@ -6636,6 +6636,7 @@ def make_handler(rt: CompanionRuntime):
                     m_bytes = 0
                     samples: list[str] = []
                     media_paths: list[str] = []
+                    media_items: list[dict[str, Any]] = []
                     for fn in filenames:
                         mt = classify_media_type(fn)
                         if mt not in ("video", "image"):
@@ -6651,6 +6652,13 @@ def make_handler(rt: CompanionRuntime):
                             i_cnt += 1
                         m_bytes += sz
                         media_paths.append(full)
+                        if len(media_items) < 250:
+                            media_items.append({
+                                "name": fn,
+                                "path": full,
+                                "sizeBytes": sz,
+                                "mediaType": mt,
+                            })
                         if len(samples) < 3:
                             samples.append(fn)
                     if (v_cnt + i_cnt) >= min_media:
@@ -6663,6 +6671,7 @@ def make_handler(rt: CompanionRuntime):
                             "mediaBytes": m_bytes,
                             "samples": samples,
                             "mediaPaths": media_paths,
+                            "mediaItems": media_items,
                         })
 
             folders_out.sort(key=lambda x: (x["mediaBytes"], x["mediaCount"]), reverse=True)
