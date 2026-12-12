@@ -3835,19 +3835,18 @@ async function scanGatherMediaFolders(){
   try{
     let list = [];
     try{
-      const qs = new URLSearchParams({path: scanPath, minMedia: "1", limit: "1000"});
+      const qs = new URLSearchParams({path: scanPath, minMedia: "1", limit: "0"});
       const res = await hostApi(state.activeHostId, "/api/scan/media-folders?"+qs.toString(), {silent:true});
       list = res.folders || [];
     }catch(_){
       // Fallback for mobile peers (Android/iOS) or older servers: walk via /api/list
       const roots = scanPath ? [scanPath] : (state.quickFolders.length ? state.quickFolders.map(q=>q.path) : state.drives.map(d=>d.path));
       const seen = new Set();
-      const q = roots.slice(0, 8);
-      let steps = 0;
-      while(q.length && steps < 120){
+      const q = roots.slice();
+      while(q.length){
         const p = q.shift();
         if(!p || seen.has(p)) continue;
-        seen.add(p); steps++;
+        seen.add(p);
         try{
           const d = await hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:p, sort:"size", order:"desc"}).toString(), {silent:true});
           const media = (d.files||[]).filter(f=>f.mediaType==="video"||f.mediaType==="image");
@@ -3863,7 +3862,7 @@ async function scanGatherMediaFolders(){
               mediaItems: media.map(f=>({name:f.name, path:f.path, sizeBytes:f.sizeBytes||0, mediaType:f.mediaType}))
             });
           }
-          (d.folders||[]).slice(0, 24).forEach(sub=>{ if(sub.path && !seen.has(sub.path)) q.push(sub.path); });
+          (d.folders||[]).forEach(sub=>{ if(sub.path && !seen.has(sub.path)) q.push(sub.path); });
         }catch{}
       }
       list.sort((a,b)=>b.mediaBytes - a.mediaBytes);

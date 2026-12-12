@@ -6595,7 +6595,8 @@ def make_handler(rt: CompanionRuntime):
 
         def _handle_scan_media_folders(self, qs: dict[str, list[str]]) -> None:
             raw_path = (qs.get("path") or [""])[0].strip()
-            limit = max(20, min(2000, int((qs.get("limit") or ["500"])[0] or "500")))
+            raw_limit = int((qs.get("limit") or ["0"])[0] or "0")
+            limit = 0 if raw_limit <= 0 else max(20, raw_limit)
             min_media = max(1, int((qs.get("minMedia") or ["1"])[0] or "1"))
 
             if raw_path:
@@ -6623,7 +6624,7 @@ def make_handler(rt: CompanionRuntime):
             }
             folders_out: list[dict[str, Any]] = []
             seen_dirs: set[str] = set()
-            deadline = time.monotonic() + 25.0
+            deadline = time.monotonic() + 120.0
             truncated = False
             scanned_dirs = 0
 
@@ -6635,7 +6636,7 @@ def make_handler(rt: CompanionRuntime):
                     queue.append(nr)
 
             while queue:
-                if time.monotonic() > deadline or len(folders_out) >= limit:
+                if time.monotonic() > deadline or (limit > 0 and len(folders_out) >= limit):
                     truncated = True
                     break
                 root_dir = queue.popleft()
@@ -6684,13 +6685,12 @@ def make_handler(rt: CompanionRuntime):
                         i_cnt += 1
                     m_bytes += sz
                     media_paths.append(full)
-                    if len(media_items) < 2000:
-                        media_items.append({
-                            "name": name,
-                            "path": full,
-                            "sizeBytes": sz,
-                            "mediaType": mt,
-                        })
+                    media_items.append({
+                        "name": name,
+                        "path": full,
+                        "sizeBytes": sz,
+                        "mediaType": mt,
+                    })
                     if len(samples) < 3:
                         samples.append(name)
 
