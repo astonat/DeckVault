@@ -1081,7 +1081,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <button class="pill-btn primary" id="gatherModeWizardBtn" onclick="setGatherMode('wizard')">Step-by-Step Wizard</button>
         <button class="pill-btn" id="gatherModeChecklistBtn" onclick="setGatherMode('checklist')">Folder Checklist</button>
-        <button class="pill-btn" id="gatherModeMergeBtn" onclick="setGatherMode('merge')" title="Match multiple folder names, merge contents into a Drop Zone, and delete old empty folders">🗂 Folder Search &amp; Merge</button>
+        <button class="pill-btn" id="gatherModeMergeBtn" onclick="setGatherMode('merge')" title="Match multiple folder names or filenames across all folders, move into a Drop Zone, and delete empty old folders">🔍 Search &amp; Merge</button>
         <button class="pill-btn" id="gatherModeDupesBtn" onclick="setGatherMode('dupes')" title="Find duplicate videos and pics across folders">👯 Duplicate Scanner</button>
         <button class="pill-btn" id="gatherFullViewBtn" onclick="toggleGatherFullView()" title="Toggle Full View vs Compact Dialog">🗗 Compact</button>
         <button class="pill-btn" onclick="closeGatherModal()">Close</button>
@@ -3757,6 +3757,9 @@ state.gatherFilterQuery = "";
 state.gatherMergeKeywords = [];
 state.gatherMergeSelected = new Set();
 state.gatherMergeMatchPath = false;
+state.gatherMergeTarget = "folders";
+state.gatherMergeSelectedFiles = new Set();
+state.gatherMergeFilePageLimit = 120;
 state.gatherDupes = [];
 state.gatherDupeSelected = new Set();
 state.gatherDupeMatchBy = "exact";
@@ -4297,7 +4300,14 @@ function renderGatherList(){
   updateGatherCountLbl();
 }
 
-/* ---------- Folder Search & Merge Tab ---------- */
+/* ---------- Folder & File Search & Merge Tab ---------- */
+function setGatherMergeTarget(t){
+  state.gatherMergeTarget = t === "files" ? "files" : "folders";
+  state.gatherMergeFilePageLimit = 120;
+  const btn = document.getElementById("gatherMergeExecBtn");
+  if(btn) btn.textContent = state.gatherMergeTarget === "files" ? "Move Matching Files to Drop Zone" : "Merge & Move Matching Folders to Drop Zone";
+  renderGatherMerge();
+}
 function _getMergeKeywords(liveInput=""){
   const out = [...(state.gatherMergeKeywords || [])];
   String(liveInput || "").split(",").forEach(part=>{
@@ -4315,6 +4325,25 @@ function _getMergeMatchingFolders(){
     const hay = matchPath ? String(f.path || "").toLowerCase() : String(f.name || "").toLowerCase();
     return kws.some(k => hay.includes(k));
   });
+}
+function _getMergeMatchingFiles(){
+  const inputVal = document.getElementById("gatherMergeInput")?.value ?? state._gatherMergeDraft ?? "";
+  const kws = _getMergeKeywords(inputVal);
+  if(!kws.length) return [];
+  const matchPath = !!state.gatherMergeMatchPath;
+  const out = [];
+  const seen = new Set();
+  (state.gatherFolders || []).forEach(f=>{
+    _getFolderMediaItems(f).forEach(it=>{
+      const hay = matchPath ? String(it.path || "").toLowerCase() : String(it.name || "").toLowerCase();
+      if(!kws.some(k => hay.includes(k))) return;
+      const pk = _normSlashKey(it.path);
+      if(seen.has(pk)) return;
+      seen.add(pk);
+      out.push({...it, folder: f.path || ""});
+    });
+  });
+  return out;
 }
 function addGatherMergeKeyword(){
   const inp = document.getElementById("gatherMergeInput");
@@ -4340,9 +4369,40 @@ function toggleGatherMergeFolder(path, checked){
   else state.gatherMergeSelected.delete(path);
   renderGatherMergeListOnly();
 }
+function toggleGatherMergeFile(idx){
+  const files = _getMergeMatchingFiles();
+  const it = files[idx];
+  if(!it) return;
+  if(state.gatherMergeSelectedFiles.has(it.path)) state.gatherMergeSelectedFiles.delete(it.path);
+  else state.gatherMergeSelectedFiles.add(it.path);
+  const body = document.getElementById("gatherBody");
+  const prevScroll = body ? body.scrollTop : 0;
+  renderGatherMergeListOnly();
+  if(body) body.scrollTop = prevScroll;
+}
+function openMergeFilePreview(idx){
+  const files = _getMergeMatchingFiles();
+  const it = files[idx];
+  if(!it) return;
+  openGatherPreview({
+    items: files,
+    idx,
+    folderName: it.folder || "Search Results",
+    selMode: "merge"
+  });
+}
+function showMergeFileCtxMenu(ev, idx){
+  const files = _getMergeMatchingFiles();
+  const it = files[idx];
+  if(!it) return;
+  showCtxMenu(ev, {name: it.name, path: it.path, sizeBytes: it.sizeBytes || 0, mediaType: it.mediaType}, state.activeHostId);
+}
 function renderGatherMerge(){
   const body = document.getElementById("gatherBody");
   const kws = state.gatherMergeKeywords || [];
+  const isFiles = state.gatherMergeTarget === "files";
+  const btn = document.getElementById("gatherMergeExecBtn");
+  if(btn) btn.textContent = isFiles ? "Move Matching Files to Drop Zone" : "Merge & Move Matching Folders to Drop Zone";
   const chipsHtml = kws.map((k, idx)=>`
     <span class="chip active" style="display:inline-flex;align-items:center;gap:6px;padding:3px 9px;font-size:11px">
       ${escHtml(k)}
@@ -4352,29 +4412,75 @@ function renderGatherMerge(){
   body.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;background:var(--card);border:1px solid var(--border);border-radius:10px">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <input class="input" id="gatherMergeInput" value="${escHtml(state._gatherMergeDraft || "")}" oninput="onGatherMergeDraftInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();addGatherMergeKeyword();}" placeholder="Type folder name(s) separated by commas or press Enter to add..." style="flex:1;min-width:240px;padding:6px 10px;font-size:12px"/>
-        <button class="pill-btn primary" onclick="addGatherMergeKeyword()">+ Add Name</button>
+        <button class="pill-btn ${!isFiles?"primary":""}" onclick="setGatherMergeTarget('folders')" style="padding:5px 11px;font-size:12px">📁 Match Folders</button>
+        <button class="pill-btn ${isFiles?"primary":""}" onclick="setGatherMergeTarget('files')" style="padding:5px 11px;font-size:12px">🎬 Match Files Across Folders</button>
+        <input class="input" id="gatherMergeInput" value="${escHtml(state._gatherMergeDraft || "")}" oninput="onGatherMergeDraftInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();addGatherMergeKeyword();}" placeholder="${isFiles?"Type filenames/keywords (comma-separated or Enter to add)...":"Type folder name(s) separated by commas or press Enter to add..."}" style="flex:1;min-width:220px;padding:6px 10px;font-size:12px"/>
+        <button class="pill-btn primary" onclick="addGatherMergeKeyword()">+ Add Keyword</button>
         <label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);cursor:pointer">
           <input type="checkbox" ${state.gatherMergeMatchPath?"checked":""} onchange="state.gatherMergeMatchPath=this.checked;renderGatherMergeListOnly()" style="accent-color:var(--primary)"/>
           <span>Match full path too</span>
         </label>
       </div>
-      ${kws.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span style="font-size:11px;color:var(--muted)">Added Names:</span>${chipsHtml}<button class="mini-btn" onclick="state.gatherMergeKeywords=[];renderGatherMerge()">Clear Tags</button></div>` : `<div style="font-size:11px;color:var(--muted)">Tip: Add multiple folder names (e.g. <b>tiktok</b>, <b>saved</b>, <b>clips</b>), check the matching folders below, and click <b>Merge &amp; Move Matching Folders to Drop Zone</b> to combine all their media into one Drop Zone and clean up empty old folders.</div>`}
+      ${kws.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span style="font-size:11px;color:var(--muted)">Added Keywords:</span>${chipsHtml}<button class="mini-btn" onclick="state.gatherMergeKeywords=[];renderGatherMerge()">Clear Tags</button></div>` : `<div style="font-size:11px;color:var(--muted)">Tip: Switch between <b>Match Folders</b> and <b>Match Files Across Folders</b>, add one or more keywords (e.g. <b>tiktok</b>, <b>clips</b>), check results below, and move them all into your Drop Zone.</div>`}
     </div>
-    <div id="gatherMergeResults" style="display:flex;flex-direction:column;gap:6px"></div>
+    <div id="gatherMergeResults" style="display:flex;flex-direction:column;gap:8px"></div>
   `;
   renderGatherMergeListOnly();
 }
 function renderGatherMergeListOnly(){
   const box = document.getElementById("gatherMergeResults");
+  const body = document.getElementById("gatherBody");
   if(!box) return;
-  const matches = _getMergeMatchingFolders();
   const kws = _getMergeKeywords(document.getElementById("gatherMergeInput")?.value ?? state._gatherMergeDraft ?? "");
+  const isFiles = state.gatherMergeTarget === "files";
   if(!kws.length){
-    box.innerHTML = `<div style="padding:20px;text-align:center;color:var(--muted)">Enter one or more folder names above to find matching folders across ${state.gatherFolders.length} scanned media folders.</div>`;
+    box.innerHTML = `<div style="padding:20px;text-align:center;color:var(--muted)">Enter one or more ${isFiles?"filename keywords":"folder names"} above to search across ${state.gatherFolders.length} scanned media folders.</div>`;
     updateGatherCountLbl();
     return;
   }
+  if(isFiles){
+    const matches = _getMergeMatchingFiles();
+    if(!matches.length){
+      box.innerHTML = `<div style="padding:20px;text-align:center;color:var(--muted)">No media files matched: ${kws.map(escHtml).join(", ")}</div>`;
+      updateGatherCountLbl();
+      return;
+    }
+    const pageLimit = state.gatherMergeFilePageLimit || 120;
+    const shown = matches.slice(0, pageLimit);
+    const remaining = Math.max(0, matches.length - shown.length);
+    const cardPx = state.gatherCardPx || 220;
+    const thumbW = Math.min(440, Math.max(220, Math.round(cardPx * 1.4)));
+    const cardsHtml = shown.map((it, idx)=>{
+      const checked = state.gatherMergeSelectedFiles.has(it.path);
+      const thumbUrl = it.mediaType === "video"
+        ? hostMediaUrl(state.activeHostId, "/api/video/thumbnail", {path: it.path, w: thumbW})
+        : hostMediaUrl(state.activeHostId, "/api/image", {path: it.path, w: thumbW});
+      return `
+        <div onclick="toggleGatherMergeFile(${idx})" oncontextmenu="showMergeFileCtxMenu(event, ${idx})" style="position:relative;border-radius:12px;overflow:hidden;border:2px solid ${checked?"var(--primary)":"var(--border)"};background:var(--card);cursor:pointer;display:flex;flex-direction:column">
+          <div style="position:relative;aspect-ratio:16/10;background:#0a0a0c;overflow:hidden;display:flex;align-items:center;justify-content:center">
+            <span style="font-size:26px;opacity:0.25;pointer-events:none">${it.mediaType==="video"?"🎬":"🖼"}</span>
+            <img data-thumb-src="${thumbUrl}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;opacity:0;transition:opacity .16s"/>
+            <span style="position:absolute;top:8px;left:8px;z-index:2;background:rgba(0,0,0,0.75);color:#fff;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px">${it.mediaType==="video"?"🎬 VID":"🖼 PIC"}</span>
+            <input type="checkbox" ${checked?"checked":""} onclick="event.stopPropagation();toggleGatherMergeFile(${idx})" style="position:absolute;top:8px;right:8px;z-index:2;width:20px;height:20px;accent-color:var(--primary);cursor:pointer"/>
+            <button class="mini-btn" onclick="event.stopPropagation();openMergeFilePreview(${idx})" style="position:absolute;bottom:8px;right:8px;z-index:2;background:rgba(0,0,0,0.78);color:#fff;border:1px solid rgba(255,255,255,0.22);padding:3px 8px;font-size:11px">👁 Preview</button>
+          </div>
+          <div style="padding:8px 10px;display:flex;flex-direction:column;gap:2px">
+            <div style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
+            <div style="font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(it.folder)}">${it.sizeBytes?fmt(it.sizeBytes)+" • ":""}${escHtml(it.folder)}</div>
+          </div>
+        </div>
+      `;
+    }).join("");
+    box.innerHTML = `
+      <div style="font-size:12px;color:var(--muted);padding:0 2px">${matches.length} matching media file(s) found across folders</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(${cardPx}px,1fr));gap:12px">${cardsHtml}</div>
+      ${remaining > 0 ? `<div style="display:flex;gap:8px;justify-content:center;padding:8px 0"><button class="pill-btn" onclick="state.gatherMergeFilePageLimit+=120;renderGatherMergeListOnly()">Show 120 More (${remaining} left)</button><button class="pill-btn primary" onclick="state.gatherMergeFilePageLimit=${matches.length};renderGatherMergeListOnly()">Show All ${matches.length}</button></div>` : ""}
+    `;
+    updateGatherCountLbl();
+    _initGatherThumbLoader(body);
+    return;
+  }
+  const matches = _getMergeMatchingFolders();
   if(!matches.length){
     box.innerHTML = `<div style="padding:20px;text-align:center;color:var(--muted)">No scanned media folders matched: ${kws.map(escHtml).join(", ")}</div>`;
     updateGatherCountLbl();
@@ -4400,15 +4506,32 @@ function renderGatherMergeListOnly(){
 async function executeGatherMerge(){
   const dest = document.getElementById("gatherDestSelect")?.value || "";
   if(!dest){ showToast("Create or select a Drop Zone first"); return; }
-  const selFolders = (state.gatherFolders || []).filter(f => state.gatherMergeSelected.has(f.path));
-  if(!selFolders.length){ showToast("Check at least one matching folder to merge"); return; }
   const deleteOld = !!document.getElementById("gatherMergeDeleteOldChk")?.checked;
-  const paths = selFolders.flatMap(f => f.mediaPaths || _getFolderMediaItems(f).map(it=>it.path));
-  if(!paths.length){ showToast("No media files found in checked folders"); return; }
-  const vidCount = selFolders.reduce((a,f)=>a+(f.videoCount||0), 0);
-  const picCount = selFolders.reduce((a,f)=>a+(f.imageCount||0), 0);
+  const isFiles = state.gatherMergeTarget === "files";
+  let paths = [];
+  let folderPathsToCheck = [];
+  let vidCount = 0, picCount = 0;
+
+  if(isFiles){
+    const selSet = state.gatherMergeSelectedFiles;
+    const matched = _getMergeMatchingFiles().filter(it => selSet.has(it.path));
+    if(!matched.length){ showToast("Check at least one matching file to move"); return; }
+    paths = matched.map(it=>it.path);
+    vidCount = matched.filter(it=>it.mediaType==="video").length;
+    picCount = matched.length - vidCount;
+    folderPathsToCheck = Array.from(new Set(matched.map(it=>it.folder).filter(Boolean)));
+  }else{
+    const selFolders = (state.gatherFolders || []).filter(f => state.gatherMergeSelected.has(f.path));
+    if(!selFolders.length){ showToast("Check at least one matching folder to merge"); return; }
+    paths = selFolders.flatMap(f => f.mediaPaths || _getFolderMediaItems(f).map(it=>it.path));
+    if(!paths.length){ showToast("No media files found in checked folders"); return; }
+    vidCount = selFolders.reduce((a,f)=>a+(f.videoCount||0), 0);
+    picCount = selFolders.reduce((a,f)=>a+(f.imageCount||0), 0);
+    folderPathsToCheck = selFolders.map(f=>f.path);
+  }
+
   const btn = document.getElementById("gatherMergeExecBtn");
-  if(btn){ btn.disabled = true; btn.textContent = "Merging..."; }
+  if(btn){ btn.disabled = true; btn.textContent = "Moving..."; }
   try{
     const res = await hostApi(state.activeHostId, "/api/file/transfer", {
       method:"POST", headers:{"Content-Type":"application/json"},
@@ -4417,13 +4540,13 @@ async function executeGatherMerge(){
     const moved = (res && typeof res.transferredCount === "number") ? res.transferredCount : paths.length;
     const errs = Array.isArray(res?.errors) ? res.errors : [];
     if(moved === 0 && errs.length > 0){
-      showToast(`❌ Merge failed: ${errs[0]}`, 6000);
+      showToast(`❌ Move failed: ${errs[0]}`, 6000);
       return;
     }
     let deletedFolders = 0;
-    if(deleteOld){
-      const folderPaths = selFolders.map(f=>f.path).sort((a,b)=>b.length - a.length);
-      for(const fp of folderPaths){
+    if(deleteOld && folderPathsToCheck.length){
+      const sortedFps = folderPathsToCheck.slice().sort((a,b)=>b.length - a.length);
+      for(const fp of sortedFps){
         try{
           const d = await hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:fp}).toString(), {silent:true});
           if(!(d.files||[]).length && !(d.folders||[]).length){
@@ -4436,13 +4559,17 @@ async function executeGatherMerge(){
         }catch{}
       }
     }
-    state.gatherMergeSelected.clear();
-    const extraNote = deleteOld ? ` • Deleted ${deletedFolders}/${selFolders.length} empty folder(s)` : "";
-    await _finishGatherMoveSuccess(dest, res, vidCount, picCount, paths.length, `merged file(s)${extraNote}`);
+    if(isFiles) state.gatherMergeSelectedFiles.clear();
+    else state.gatherMergeSelected.clear();
+    const extraNote = (deleteOld && deletedFolders) ? ` • Deleted ${deletedFolders} empty folder(s)` : "";
+    await _finishGatherMoveSuccess(dest, res, vidCount, picCount, paths.length, `${isFiles?"matching file(s)":"merged file(s)"}${extraNote}`);
   }catch(e){
-    showToast("❌ Merge failed: " + e.message, 6000);
+    showToast("❌ Move failed: " + e.message, 6000);
   }finally{
-    if(btn){ btn.disabled = false; btn.textContent = "Merge & Move Matching Folders to Drop Zone"; }
+    if(btn){
+      btn.disabled = false;
+      btn.textContent = state.gatherMergeTarget === "files" ? "Move Matching Files to Drop Zone" : "Merge & Move Matching Folders to Drop Zone";
+    }
   }
 }
 
@@ -4657,11 +4784,19 @@ function selectAllGather(val){
     return;
   }
   if(state.gatherMode === "merge"){
-    const matches = _getMergeMatchingFolders();
-    matches.forEach(f=>{
-      if(val) state.gatherMergeSelected.add(f.path);
-      else state.gatherMergeSelected.delete(f.path);
-    });
+    if(state.gatherMergeTarget === "files"){
+      const matches = _getMergeMatchingFiles();
+      matches.forEach(it=>{
+        if(val) state.gatherMergeSelectedFiles.add(it.path);
+        else state.gatherMergeSelectedFiles.delete(it.path);
+      });
+    }else{
+      const matches = _getMergeMatchingFolders();
+      matches.forEach(f=>{
+        if(val) state.gatherMergeSelected.add(f.path);
+        else state.gatherMergeSelected.delete(f.path);
+      });
+    }
     renderGatherMergeListOnly();
     return;
   }
@@ -4685,6 +4820,12 @@ function updateGatherCountLbl(){
     return;
   }
   if(state.gatherMode === "merge"){
+    if(state.gatherMergeTarget === "files"){
+      const cnt = state.gatherMergeSelectedFiles.size;
+      const tot = _getMergeMatchingFiles().length;
+      if(lbl) lbl.textContent = cnt ? `${cnt} matching file(s) checked` : `${tot} matching file(s)`;
+      return;
+    }
     const sel = (state.gatherFolders || []).filter(f => state.gatherMergeSelected.has(f.path));
     const mc = sel.reduce((a,f)=>a+(f.mediaCount||0), 0);
     const mb = sel.reduce((a,f)=>a+(f.mediaBytes||0), 0);
@@ -4783,17 +4924,21 @@ function syncGatherPreviewCheckBtn(){
   const it = ctx?.items?.[state.gatherPreviewIdx ?? 0];
   const btn = document.getElementById("gatherPrevCheckBtn");
   if(!btn || !it) return;
-  const selSet = ctx.isDupe ? state.gatherDupeSelected : state.gatherSelectedPaths;
+  const isDupe = !!ctx.isDupe || ctx.selMode === "dupes";
+  const isMerge = ctx.selMode === "merge";
+  const selSet = isDupe ? state.gatherDupeSelected : (isMerge ? state.gatherMergeSelectedFiles : state.gatherSelectedPaths);
   const checked = selSet.has(it.path);
-  btn.textContent = checked ? (ctx.isDupe ? "✓ Checked (Click to Uncheck)" : "✓ Checked for Move (Click to Uncheck)") : (ctx.isDupe ? "☐ Check Duplicate" : "☐ Check for Move");
+  btn.textContent = checked ? (isDupe ? "✓ Checked (Click to Uncheck)" : "✓ Checked for Move (Click to Uncheck)") : (isDupe ? "☐ Check Duplicate" : "☐ Check for Move");
   btn.classList.toggle("primary", checked);
 }
 function toggleGatherPreviewCheck(){
   const ctx = state._gatherPrevCtx;
   const it = ctx?.items?.[state.gatherPreviewIdx ?? 0];
   if(!it) return;
-  if(ctx.isDupe){
+  if(ctx.isDupe || ctx.selMode === "dupes"){
     toggleGatherDupeFile(it.path, !state.gatherDupeSelected.has(it.path));
+  }else if(ctx.selMode === "merge"){
+    toggleGatherMergeFile(state.gatherPreviewIdx ?? 0);
   }else{
     const idx = state.gatherPreviewIdx ?? 0;
     toggleGatherMediaItem(idx);
