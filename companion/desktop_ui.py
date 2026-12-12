@@ -477,6 +477,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
         <input class="input" id="searchBox" placeholder="Search files... (Ctrl+F, or click All Drives)" oninput="onSearchInput()" onkeydown="if(event.key==='Enter'&&state.globalSearch){runGlobalSearch()}" style="flex:1;min-width:170px"/>
         <button class="chip" id="globalSearchChip" onclick="toggleGlobalSearchMode()" title="Search across ALL drives on this device (or all paired devices)">🌐 All Drives</button>
         <button class="chip" onclick="openOrganizeModal()" title="Auto-group loose files in this folder by Creator/Prefix, Month, or Type">✨ Auto-Group</button>
+        <button class="chip" onclick="openFolderDuplicatesModal()" title="Scan this folder &amp; subfolders for duplicate videos and pics">👯 Find Duplicates</button>
         <button class="chip" id="recursiveChip" onclick="toggleRecursive()">Include Subfolders: Off</button>
         <button class="chip" id="editsFolderChip" onclick="toggleFolderEditsRouting()" title="When ON, edited videos in this folder save into an Edits subfolder">Edits Folder: Off</button>
         <div class="chip-row" id="filterRow" style="flex:0 1 auto"></div>
@@ -610,7 +611,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   <div class="dialog-hdr" style="background:var(--panel);flex-wrap:wrap;gap:8px">
     <div style="flex:1;min-width:200px">
       <strong style="font-size:18px">Storage Tree Scanner</strong>
-      <div id="scannerSummary" style="font-size:12px;color:var(--muted)">Inspect folder sizes across every drive • Expand folders or Send/Move entire folders</div>
+      <div id="scannerSummary" style="font-size:12px;color:var(--muted)">Inspect folder &amp; file sizes across every drive • Expand folders to view, open, move, or delete files &amp; subfolders</div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="pill-btn" onclick="rescanScannerAll()">↻ Deep Rescan All Drives</button>
@@ -3455,6 +3456,7 @@ function showCtxMenu(ev, item, hostOverride=""){
     menu.innerHTML=`
       <button class="ctx-item" onclick='hideCtx();${fromSplit?`loadSplitFolder(${JSON.stringify(item.path)})`:`loadFolder(${JSON.stringify(item.path)})`}'>Open Folder</button>
       <button class="ctx-item" onclick='hideCtx();openInSplitView(${JSON.stringify(hid)},${JSON.stringify(item.path)})'>◫ Open in Split View</button>
+      <button class="ctx-item" onclick='hideCtx();openFolderDuplicatesModal(${JSON.stringify(item.path)},${JSON.stringify(hid)})'>👯 Find Duplicates in Folder...</button>
       <button class="ctx-item" onclick='hideCtx();toggleFavoriteCurrentFolder(${JSON.stringify(item.path)},${JSON.stringify(item.name)},${JSON.stringify(hid)})'>★ Pin / Unpin Favorite</button>
       <button class="ctx-item" onclick='hideCtx();openTransferModal([${JSON.stringify(item)}],true,${JSON.stringify(hid)})'>Move Folder...</button>
       <button class="ctx-item" onclick='hideCtx();openTransferModal([${JSON.stringify(item)}],false,${JSON.stringify(hid)})'>Copy Folder...</button>
@@ -3619,6 +3621,22 @@ async function rescanScannerAll(){
   showToast("Deep rescanning all drives...");
   setTimeout(()=>renderScannerTree(), 900);
 }
+async function _loadScannerNodeData(path){
+  try{
+    const [treeRes, listRes] = await Promise.all([
+      hostApi(state.activeHostId, "/api/tree?"+new URLSearchParams({path, sort:"size"}).toString(), {silent:true}).catch(()=>({children:[]})),
+      hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path, sort:"size", order:"desc"}).toString(), {silent:true}).catch(()=>({files:[]}))
+    ]);
+    _scannerTreeCache.set(path, {
+      children: treeRes.children || [],
+      files: listRes.files || [],
+      childLimit: 60,
+      fileLimit: 60
+    });
+  }catch{
+    _scannerTreeCache.set(path, {children:[], files:[], childLimit:60, fileLimit:60});
+  }
+}
 async function toggleScannerNode(path){
   if(_scannerExpanded.has(path)){
     _scannerExpanded.delete(path);
@@ -3627,22 +3645,41 @@ async function toggleScannerNode(path){
   }
   _scannerExpanded.add(path);
   if(!_scannerTreeCache.has(path)){
-    try{
-      const d = await hostApi(state.activeHostId, "/api/tree?"+new URLSearchParams({path, sort:"size"}).toString(), {silent:true});
-      _scannerTreeCache.set(path, d.children || []);
-    }catch{ _scannerTreeCache.set(path, []); }
+    await _loadScannerNodeData(path);
   }
   renderScannerTree();
+}
+function showMoreScannerEntries(path, kind, addCount){
+  const entry = _scannerTreeCache.get(path);
+  if(!entry) return;
+  if(kind === "folders") entry.childLimit = (entry.childLimit || 60) + Number(addCount || 60);
+  else entry.fileLimit = (entry.fileLimit || 60) + Number(addCount || 60);
+  renderScannerTree();
+}
+async function scannerDeleteItem(filePath, parentPath){
+  const ok = await dvConfirm(`Move "${String(filePath).split(/[\\/]/).pop()}" to Recycle Bin / Trash?`, "Delete File", "Move to Recycle Bin", true);
+  if(!ok) return;
+  try{
+    await hostApi(state.activeHostId, "/api/file/delete", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({paths:[filePath], permanent:false})
+    });
+    if(parentPath) await _loadScannerNodeData(parentPath);
+    renderScannerTree();
+    showToast("♻ Moved to Recycle Bin");
+  }catch(e){ showToast("Delete failed: "+e.message); }
 }
 async function renderScannerTree(){
   const body = document.getElementById("scannerBody");
   const sum = document.getElementById("scannerSummary");
   if(!body) return;
+  const prevScroll = body.scrollTop;
   const roots = state.drives || [];
   let totalCap=0, totalFree=0;
   roots.forEach(d=>{ totalCap+=(d.totalBytes||0); totalFree+=(d.freeBytes||0); });
-  if(sum) sum.textContent = `${roots.length} drive(s) • ${fmt(totalFree)} free of ${fmt(totalCap)} total • Expand folders or Send/Move entire folders`;
+  if(sum) sum.textContent = `${roots.length} drive(s) • ${fmt(totalFree)} free of ${fmt(totalCap)} total • Expand folders to inspect subfolders & individual files`;
   let html = "";
+  const _fileBadge = (mt) => mt==="video" ? "🎬" : (mt==="image" ? "🖼" : (mt==="audio" ? "🎵" : "📄"));
   const renderNode = (item, depth, parentSize) => {
     const pad = 10 + depth * 20;
     const isExp = _scannerExpanded.has(item.path);
@@ -3661,15 +3698,48 @@ async function renderScannerTree(){
       </div>
       <span style="font-size:11px;color:var(--muted);min-width:74px;text-align:right">${item.fileCount>=0?`${item.fileCount} files`:""}</span>
       <button class="mini-btn" onclick='closeOverlay("scannerOverlay");loadFolder(${jp})'>Open</button>
+      <button class="mini-btn" onclick='closeOverlay("scannerOverlay");openFolderDuplicatesModal(${jp},state.activeHostId)' title="Find duplicates inside this folder">👯 Dupes</button>
       <button class="mini-btn" onclick='openTransferModal([${jItem}],true,state.activeHostId)' title="Move entire folder to another drive or device">Move Folder</button>
       <button class="mini-btn" onclick='openTransferModal([${jItem}],false,state.activeHostId)' title="Copy/Send entire folder to another drive or device">Send Folder</button>
     </div>`;
     if(isExp){
-      const children = _scannerTreeCache.get(item.path) || [];
-      if(!children.length){
-        html += `<div style="padding:4px 10px 4px ${pad+34}px;font-size:11px;color:var(--muted)">No subfolders</div>`;
+      const cached = _scannerTreeCache.get(item.path) || {children:[], files:[], childLimit:60, fileLimit:60};
+      const children = Array.isArray(cached) ? cached : (cached.children || []);
+      const files = Array.isArray(cached) ? [] : (cached.files || []);
+      const childLimit = cached.childLimit || 60;
+      const fileLimit = cached.fileLimit || 60;
+      if(!children.length && !files.length){
+        html += `<div style="padding:4px 10px 4px ${pad+34}px;font-size:11px;color:var(--muted)">Empty folder (no files or subfolders)</div>`;
       }else{
-        children.slice(0, 60).forEach(ch => renderNode(ch, depth + 1, Math.max(1, sz)));
+        children.slice(0, childLimit).forEach(ch => renderNode(ch, depth + 1, Math.max(1, sz)));
+        if(children.length > childLimit){
+          html += `<div style="padding:4px 10px 4px ${pad+34}px"><button class="mini-btn" onclick='showMoreScannerEntries(${jp},"folders",100)'>Show More Subfolders (${children.length - childLimit} left)</button></div>`;
+        }
+        const fPad = pad + 26;
+        const shownFiles = files.slice(0, fileLimit);
+        shownFiles.forEach(f=>{
+          const fSz = Math.max(0, f.sizeBytes || 0);
+          const fPct = sz > 0 ? Math.min(100, Math.round(fSz * 100 / sz)) : 0;
+          const jf = JSON.stringify({name:f.name, path:f.path, sizeBytes:fSz, mediaType:f.mediaType||"other", extension:f.extension||"", modifiedMs:f.modifiedMs||0});
+          const jfp = JSON.stringify(f.path);
+          html += `<div oncontextmenu='showCtxMenu(event,${jf},state.activeHostId)' style="display:flex;align-items:center;gap:8px;padding:6px 10px;padding-left:${fPad}px;background:var(--bg);border:1px solid var(--border);border-radius:9px">
+            <span style="font-size:14px;flex-shrink:0">${_fileBadge(f.mediaType)}</span>
+            <div style="flex:1;min-width:0;cursor:pointer" onclick='closeOverlay("scannerOverlay");openFileViewer(${jf},false,state.activeHostId)'>
+              <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:600">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(f.name)}">${escHtml(f.name)}</span>
+                <span style="color:var(--muted);flex-shrink:0">${fmt(fSz)}${fPct>0?` (${fPct}%)`:""}</span>
+              </div>
+              <div class="bar" style="height:3px;margin-top:3px"><div style="width:${fPct}%"></div></div>
+            </div>
+            <button class="mini-btn" onclick='closeOverlay("scannerOverlay");openFileViewer(${jf},false,state.activeHostId)'>Open</button>
+            <button class="mini-btn" onclick='openTransferModal([${jf}],true,state.activeHostId)'>Move</button>
+            <button class="mini-btn" style="color:var(--danger)" onclick='scannerDeleteItem(${jfp},${jp})'>♻</button>
+          </div>`;
+        });
+        if(files.length > shownFiles.length){
+          const rem = files.length - shownFiles.length;
+          html += `<div style="padding:4px 10px 4px ${fPad}px;display:flex;gap:6px"><button class="mini-btn" onclick='showMoreScannerEntries(${jp},"files",100)'>Show 100 More Files (${rem} left)</button><button class="mini-btn" onclick='showMoreScannerEntries(${jp},"files",${files.length})'>Show All ${files.length} Files</button></div>`;
+        }
       }
     }
   };
@@ -3678,6 +3748,7 @@ async function renderScannerTree(){
     renderNode({name:`${dr.name} (${fmt(dr.freeBytes)} free)`, path:dr.path, sizeBytes:used, fileCount:-1}, 0, Math.max(1, dr.totalBytes||used));
   }
   body.innerHTML = html || `<div style="padding:24px;text-align:center;color:var(--muted)">No drives detected</div>`;
+  body.scrollTop = prevScroll;
 }
 
 state.orgGroups = [];
@@ -3820,6 +3891,7 @@ function closeGatherModal(){
 }
 async function openGatherModal(){
   if(!state.activeHostId){ showToast("Connect a device first"); return; }
+  state.gatherCustomScanPath = "";
   const h = state.hosts.find(x=>x.hostId===state.activeHostId);
   const hName = h ? (h.label || h.name) : "This Device";
   document.getElementById("gatherSubLbl").textContent = `Device: ${hName} • Automatically skips folders with 0 videos & 0 pics`;
@@ -3833,6 +3905,30 @@ async function openGatherModal(){
   setGatherMode(state.gatherMode || "wizard", true);
   document.getElementById("gatherModal").classList.add("open");
   await scanGatherMediaFolders();
+}
+async function openFolderDuplicatesModal(folderPath="", hostOverride=""){
+  const targetHost = hostOverride || state.activeHostId;
+  if(!targetHost){ showToast("Connect a device first"); return; }
+  if(hostOverride && hostOverride !== state.activeHostId){
+    state.activeHostId = hostOverride;
+  }
+  const targetPath = folderPath || state.currentPath || "";
+  if(!targetPath){ showToast("Open or right-click a folder first (or choose All Drives inside the scanner)"); }
+  state.gatherCustomScanPath = targetPath;
+  const h = state.hosts.find(x=>x.hostId===targetHost);
+  const hName = h ? (h.label || h.name) : "This Device";
+  document.getElementById("gatherSubLbl").textContent = targetPath
+    ? `Device: ${hName} • Duplicate Scan Folder: ${targetPath}`
+    : `Device: ${hName} • Duplicate Scan`;
+  const scopeSel = document.getElementById("gatherScopeSelect");
+  if(scopeSel && targetPath) scopeSel.value = "current";
+  refreshGatherDestSelect();
+  applyGatherFullView();
+  setGatherCardSize(state.gatherCardPx);
+  state.gatherDupes = [];
+  setGatherMode("dupes", true);
+  document.getElementById("gatherModal").classList.add("open");
+  await scanGatherDuplicates();
 }
 function setGatherMode(mode, skipRender){
   state.gatherMode = ["checklist", "merge", "dupes"].includes(mode) ? mode : "wizard";
@@ -3887,6 +3983,7 @@ function setGatherFileFilter(val){
   if(state.gatherMode === "wizard") renderGatherWizard();
 }
 function onGatherScopeChange(){
+  state.gatherCustomScanPath = "";
   if(state.gatherMode === "dupes") scanGatherDuplicates();
   else scanGatherMediaFolders();
 }
@@ -3958,7 +4055,7 @@ async function scanGatherMediaFolders(){
   if(msOpt) msOpt.style.display = hasMediaStore ? "" : "none";
   if(scopeSel && scopeSel.value === "mediastore" && !hasMediaStore) scopeSel.value = "all";
   const scope = scopeSel?.value || "all";
-  const scanPath = scope === "current" ? (state.currentPath || "") : "";
+  const scanPath = scope === "current" ? (state.gatherCustomScanPath || state.currentPath || "") : "";
   const zoneKeys = _getActiveDropZoneKeys();
   body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted)">${scope==="mediastore" ? "Loading MediaStore (excluding Drop Zones)..." : "Scanning every folder &amp; subfolder for videos &amp; pics (skipping Drop Zones &amp; non-media folders)..."}</div>`;
   state.gatherFolders = [];
@@ -4577,7 +4674,7 @@ async function executeGatherMerge(){
 async function scanGatherDuplicates(){
   const body = document.getElementById("gatherBody");
   const scope = document.getElementById("gatherScopeSelect")?.value || "all";
-  const scanPath = scope === "current" ? (state.currentPath || "") : "";
+  const scanPath = scope === "current" ? (state.gatherCustomScanPath || state.currentPath || "") : "";
   const matchBy = state.gatherDupeMatchBy || "exact";
   state.gatherDupeScanning = true;
   state.gatherDupes = [];
@@ -4591,9 +4688,11 @@ async function scanGatherDuplicates(){
       const res = await hostApi(state.activeHostId, "/api/scan/duplicates?"+qs.toString(), {silent:true});
       groups = res.groups || [];
     }catch(_){
-      if(!state.gatherFolders.length) await scanGatherMediaFolders();
+      if(!state.gatherFolders.length || scanPath) await scanGatherMediaFolders();
       const map = new Map();
+      const scanKey = _normSlashKey(scanPath);
       (state.gatherFolders || []).forEach(f=>{
+        if(scanKey && !_normSlashKey(f.path).startsWith(scanKey)) return;
         _getFolderMediaItems(f).forEach(it=>{
           const sz = it.sizeBytes || 0;
           const k = matchBy === "name" ? String(it.name||"").toLowerCase() : `${String(it.name||"").toLowerCase()}::${sz}`;
