@@ -2834,10 +2834,9 @@ function renderDriveAndQuickStrips(){
   drRow.style.display = prefs.showDriveStrips ? "flex" : "none";
   if(prefs.showDriveStrips) state.drives.forEach(d=>{
     const total=Math.max(1,d.totalBytes||1), free=Math.max(0,d.freeBytes||0), used=Math.max(0,total-free), pct=Math.min(100,Math.round(used*100/total));
-    const barColor = pct>=92 ? "var(--danger)" : (pct>=80 ? "#f59e0b" : "var(--primary)");
     const el=document.createElement("div");
     el.className="drive-strip"+(state.currentPath.toLowerCase().startsWith(d.path.toLowerCase())?" active":"");
-    el.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;font-weight:700"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${d.name}</span><span style="color:var(--muted);flex-shrink:0">${pct}%</span></div><div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin:2px 0 3px"><span style="font-size:13px;font-weight:800;color:${pct>=92?"var(--danger)":"var(--primary)"}">${fmt(free)} free</span><span style="font-size:10px;color:var(--muted);flex-shrink:0">${fmt(total)}</span></div><div class="bar" style="height:5px"><div style="width:${pct}%;background:${barColor}"></div></div>`;
+    el.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11px;font-weight:700"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${d.name}</span><span style="color:var(--muted);flex-shrink:0">${pct}%</span></div><div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin:2px 0 3px"><span style="font-size:13px;font-weight:800;color:var(--primary)">${fmt(free)} free</span><span style="font-size:10px;color:var(--muted);flex-shrink:0">${fmt(total)}</span></div><div class="bar" style="height:5px"><div style="width:${pct}%;background:var(--primary)"></div></div>`;
     el.title=`${d.name}: ${fmt(free)} free of ${fmt(total)} (${pct}% used) • Click to open • Right-click for Split View`;
     el.onclick=()=>loadFolder(d.path);
     el.oncontextmenu=(ev)=>showTargetCtxMenu(ev, state.activeHostId, d.path, d.name, "drive");
@@ -3830,21 +3829,22 @@ async function scanGatherMediaFolders(){
   body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted)">Scanning for folders with videos &amp; pics (skipping empty/non-media folders)...</div>`;
   state.gatherFolders = [];
   state.gatherIdx = 0;
+  state.gatherPageLimit = 120;
   state.gatherSelectedPaths = new Set();
   updateGatherCountLbl();
   try{
     let list = [];
     try{
-      const qs = new URLSearchParams({path: scanPath, minMedia: "1", limit: "250"});
+      const qs = new URLSearchParams({path: scanPath, minMedia: "1", limit: "1000"});
       const res = await hostApi(state.activeHostId, "/api/scan/media-folders?"+qs.toString(), {silent:true});
       list = res.folders || [];
     }catch(_){
       // Fallback for mobile peers (Android/iOS) or older servers: walk via /api/list
       const roots = scanPath ? [scanPath] : (state.quickFolders.length ? state.quickFolders.map(q=>q.path) : state.drives.map(d=>d.path));
       const seen = new Set();
-      const q = roots.slice(0, 6);
+      const q = roots.slice(0, 8);
       let steps = 0;
-      while(q.length && steps < 45){
+      while(q.length && steps < 120){
         const p = q.shift();
         if(!p || seen.has(p)) continue;
         seen.add(p); steps++;
@@ -3860,10 +3860,10 @@ async function scanGatherMediaFolders(){
               videoCount: vc, imageCount: ic, mediaCount: media.length,
               mediaBytes: mb, samples: media.slice(0,3).map(f=>f.name),
               mediaPaths: media.map(f=>f.path),
-              mediaItems: media.slice(0, 250).map(f=>({name:f.name, path:f.path, sizeBytes:f.sizeBytes||0, mediaType:f.mediaType}))
+              mediaItems: media.map(f=>({name:f.name, path:f.path, sizeBytes:f.sizeBytes||0, mediaType:f.mediaType}))
             });
           }
-          (d.folders||[]).slice(0, 12).forEach(sub=>{ if(sub.path && !seen.has(sub.path)) q.push(sub.path); });
+          (d.folders||[]).slice(0, 24).forEach(sub=>{ if(sub.path && !seen.has(sub.path)) q.push(sub.path); });
         }catch{}
       }
       list.sort((a,b)=>b.mediaBytes - a.mediaBytes);
@@ -3898,6 +3898,8 @@ function renderGatherWizard(){
   if(state.gatherIdx >= state.gatherFolders.length) state.gatherIdx = state.gatherFolders.length - 1;
   const f = state.gatherFolders[state.gatherIdx];
   const items = _getFolderMediaItems(f);
+  const pageLimit = state.gatherPageLimit || 120;
+  const visibleItems = items.slice(0, pageLimit);
   const inFolderSel = items.filter(it=>state.gatherSelectedPaths.has(it.path)).length;
   if(prevBtn) prevBtn.disabled = state.gatherIdx === 0;
   if(nextBtn) nextBtn.disabled = state.gatherIdx >= state.gatherFolders.length - 1;
@@ -3905,7 +3907,7 @@ function renderGatherWizard(){
 
   const cardPx = state.gatherCardPx || 240;
   const thumbW = Math.min(720, Math.max(360, cardPx * 2));
-  const cardsHtml = items.map((it, idx)=>{
+  const cardsHtml = visibleItems.map((it, idx)=>{
     const checked = state.gatherSelectedPaths.has(it.path);
     const thumbUrl = it.mediaType === "video"
       ? hostMediaUrl(state.activeHostId, "/api/video/thumbnail", {path: it.path, w: thumbW})
@@ -3926,22 +3928,50 @@ function renderGatherWizard(){
     `;
   }).join("");
 
+  const folderOpts = state.gatherFolders.map((gf, i)=>{
+    const selMark = i === state.gatherIdx ? "selected" : "";
+    const shortPath = String(gf.path || "").replace(/^[A-Za-z]:[\\/]/, "");
+    return `<option value="${i}" ${selMark}>${i + 1}/${state.gatherFolders.length}: ${escHtml(gf.name)} (${gf.videoCount}v/${gf.imageCount}p • ${fmt(gf.mediaBytes)}) — ${escHtml(shortPath)}</option>`;
+  }).join("");
+  const remaining = Math.max(0, items.length - visibleItems.length);
+
   body.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;background:var(--card);border:1px solid var(--border);border-radius:10px;flex-wrap:wrap">
-      <div style="min-width:0;flex:1">
+      <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:4px">
         <div style="font-size:13px;font-weight:800;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span style="color:var(--primary)">Folder ${state.gatherIdx + 1} of ${state.gatherFolders.length}</span>
-          <span>📁 ${escHtml(f.name)}</span>
+          <select class="input" id="gatherFolderJumpSelect" onchange="jumpGatherFolder(this.value)" style="max-width:440px;padding:4px 8px;font-size:12px;font-weight:600">${folderOpts}</select>
           <span style="font-size:11px;color:var(--muted);font-weight:500">(${f.videoCount} vid • ${f.imageCount} pic • ${fmt(f.mediaBytes)})</span>
         </div>
-        <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px" title="${escHtml(f.path)}">${escHtml(f.path)}</div>
+        <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(f.path)}">${escHtml(f.path)}</div>
       </div>
       <div style="font-size:12px;font-weight:700;color:var(--primary)">${inFolderSel} / ${items.length} checked here</div>
     </div>
-    ${f.mediaCount > items.length ? `<div style="font-size:11px;color:var(--muted);padding:0 4px">Showing first ${items.length} of ${f.mediaCount} media files in this folder.</div>` : ""}
     <div id="gatherWizardGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(${cardPx}px,1fr));gap:12px">${cardsHtml}</div>
+    ${remaining > 0 ? `
+      <div style="display:flex;gap:8px;justify-content:center;align-items:center;padding:10px 0">
+        <button class="pill-btn" onclick="showMoreGatherItems(120)">Show 120 More (${remaining} remaining)</button>
+        <button class="pill-btn primary" onclick="showMoreGatherItems(${items.length})">Show All ${items.length} Items</button>
+      </div>
+    ` : ""}
   `;
   updateGatherCountLbl();
+}
+function showMoreGatherItems(add){
+  const body = document.getElementById("gatherBody");
+  const prevScroll = body ? body.scrollTop : 0;
+  state.gatherPageLimit = (state.gatherPageLimit || 120) + Number(add || 120);
+  renderGatherWizard();
+  if(body) body.scrollTop = prevScroll;
+}
+function jumpGatherFolder(idx){
+  const next = Number(idx);
+  if(Number.isNaN(next) || next < 0 || next >= state.gatherFolders.length) return;
+  state.gatherIdx = next;
+  state.gatherPageLimit = 120;
+  renderGatherWizard();
+  const body = document.getElementById("gatherBody");
+  if(body) body.scrollTop = 0;
 }
 function toggleGatherMediaItem(itemIdx){
   const body = document.getElementById("gatherBody");
@@ -3960,6 +3990,7 @@ function gatherStep(delta){
   const next = state.gatherIdx + delta;
   if(next < 0 || next >= state.gatherFolders.length) return;
   state.gatherIdx = next;
+  state.gatherPageLimit = 120;
   renderGatherWizard();
   const body = document.getElementById("gatherBody");
   if(body) body.scrollTop = 0;
@@ -3970,6 +4001,7 @@ function gatherSkipFolder(){
   _getFolderMediaItems(f).forEach(it=>state.gatherSelectedPaths.delete(it.path));
   if(state.gatherIdx < state.gatherFolders.length - 1){
     state.gatherIdx += 1;
+    state.gatherPageLimit = 120;
     renderGatherWizard();
     const body = document.getElementById("gatherBody");
     if(body) body.scrollTop = 0;

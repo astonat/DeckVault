@@ -9,6 +9,7 @@ the original file (optionally moving the replaced original to the Recycle Bin).
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import ctypes
 from ctypes import wintypes
 import concurrent.futures
@@ -6594,7 +6595,7 @@ def make_handler(rt: CompanionRuntime):
 
         def _handle_scan_media_folders(self, qs: dict[str, list[str]]) -> None:
             raw_path = (qs.get("path") or [""])[0].strip()
-            limit = max(20, min(500, int((qs.get("limit") or ["200"])[0] or "200")))
+            limit = max(20, min(2000, int((qs.get("limit") or ["500"])[0] or "500")))
             min_media = max(1, int((qs.get("minMedia") or ["1"])[0] or "1"))
 
             if raw_path:
@@ -6614,71 +6615,104 @@ def make_handler(rt: CompanionRuntime):
                         seen_r.add(nr.lower())
                         scan_roots.append(nr)
 
+            skip_extra = {
+                "windows", "program files", "program files (x86)", "programdata",
+                "appdata", "$recycle.bin", "system volume information", "recovery",
+                "perflogs", "msocache", "node_modules", ".git", "venv", ".venv",
+                "__pycache__", "site-packages", "windowsapps",
+            }
             folders_out: list[dict[str, Any]] = []
             seen_dirs: set[str] = set()
-            deadline = time.monotonic() + 9.0
+            deadline = time.monotonic() + 25.0
             truncated = False
+            scanned_dirs = 0
 
-            for root in scan_roots:
+            queue: deque[str] = deque()
+            for r in scan_roots:
+                nr = os.path.normpath(r)
+                if nr.lower() not in seen_dirs:
+                    seen_dirs.add(nr.lower())
+                    queue.append(nr)
+
+            while queue:
                 if time.monotonic() > deadline or len(folders_out) >= limit:
                     truncated = True
                     break
-                for root_dir, dirs, filenames in os.walk(root):
-                    if time.monotonic() > deadline or len(folders_out) >= limit:
-                        truncated = True
-                        break
-                    dirs[:] = [d for d in dirs if d not in DiskIndexer.SKIP_NAMES and not d.startswith(".")]
-                    if root_dir.lower() in seen_dirs:
+                root_dir = queue.popleft()
+                scanned_dirs += 1
+                try:
+                    with os.scandir(root_dir) as it:
+                        entries = list(it)
+                except OSError:
+                    continue
+
+                v_cnt = 0
+                i_cnt = 0
+                m_bytes = 0
+                samples: list[str] = []
+                media_paths: list[str] = []
+                media_items: list[dict[str, Any]] = []
+
+                for entry in entries:
+                    name = entry.name
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            nl = name.lower()
+                            if name in DiskIndexer.SKIP_NAMES or nl in skip_extra or name.startswith("."):
+                                continue
+                            sub_path = entry.path
+                            if sub_path.lower() not in seen_dirs:
+                                seen_dirs.add(sub_path.lower())
+                                queue.append(sub_path)
+                            continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                    except OSError:
                         continue
-                    seen_dirs.add(root_dir.lower())
-                    v_cnt = 0
-                    i_cnt = 0
-                    m_bytes = 0
-                    samples: list[str] = []
-                    media_paths: list[str] = []
-                    media_items: list[dict[str, Any]] = []
-                    for fn in filenames:
-                        mt = classify_media_type(fn)
-                        if mt not in ("video", "image"):
-                            continue
-                        full = os.path.join(root_dir, fn)
-                        try:
-                            sz = os.path.getsize(full)
-                        except OSError:
-                            continue
-                        if mt == "video":
-                            v_cnt += 1
-                        else:
-                            i_cnt += 1
-                        m_bytes += sz
-                        media_paths.append(full)
-                        if len(media_items) < 250:
-                            media_items.append({
-                                "name": fn,
-                                "path": full,
-                                "sizeBytes": sz,
-                                "mediaType": mt,
-                            })
-                        if len(samples) < 3:
-                            samples.append(fn)
-                    if (v_cnt + i_cnt) >= min_media:
-                        folders_out.append({
-                            "name": os.path.basename(root_dir.rstrip("\\/")) or root_dir,
-                            "path": root_dir,
-                            "videoCount": v_cnt,
-                            "imageCount": i_cnt,
-                            "mediaCount": v_cnt + i_cnt,
-                            "mediaBytes": m_bytes,
-                            "samples": samples,
-                            "mediaPaths": media_paths,
-                            "mediaItems": media_items,
+
+                    mt = classify_media_type(name)
+                    if mt not in ("video", "image"):
+                        continue
+                    try:
+                        sz = entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+                    full = entry.path
+                    if mt == "video":
+                        v_cnt += 1
+                    else:
+                        i_cnt += 1
+                    m_bytes += sz
+                    media_paths.append(full)
+                    if len(media_items) < 2000:
+                        media_items.append({
+                            "name": name,
+                            "path": full,
+                            "sizeBytes": sz,
+                            "mediaType": mt,
                         })
+                    if len(samples) < 3:
+                        samples.append(name)
+
+                if (v_cnt + i_cnt) >= min_media:
+                    folders_out.append({
+                        "name": os.path.basename(root_dir.rstrip("\\/")) or root_dir,
+                        "path": root_dir,
+                        "videoCount": v_cnt,
+                        "imageCount": i_cnt,
+                        "mediaCount": v_cnt + i_cnt,
+                        "mediaBytes": m_bytes,
+                        "samples": samples,
+                        "mediaPaths": media_paths,
+                        "mediaItems": media_items,
+                    })
 
             folders_out.sort(key=lambda x: (x["mediaBytes"], x["mediaCount"]), reverse=True)
             self._send_json(HTTPStatus.OK, {
                 "path": raw_path,
                 "folders": folders_out,
                 "truncated": truncated,
+                "scannedDirs": scanned_dirs,
             })
 
         def _handle_gallery(self, qs: dict[str, list[str]]) -> None:
