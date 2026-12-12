@@ -1072,31 +1072,37 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 
 <!-- Per-Device Media Gather & Move-to-Drop-Zone Modal -->
 <div class="dialog-bg" id="gatherModal">
-  <div class="dialog" style="max-width:860px">
+  <div class="dialog" id="gatherDialog" style="width:98vw;max-width:98vw;height:95vh;max-height:95vh;border-radius:16px">
     <div class="dialog-hdr">
       <div>
         <strong>🧹 Gather Media to Drop Zone</strong>
         <div id="gatherSubLbl" style="font-size:11px;color:var(--muted)">Scans this device for folders containing Videos or Pics (skips empty/non-media folders)</div>
       </div>
-      <div style="display:flex;gap:6px;align-items:center">
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <button class="pill-btn primary" id="gatherModeWizardBtn" onclick="setGatherMode('wizard')">Step-by-Step Wizard</button>
         <button class="pill-btn" id="gatherModeChecklistBtn" onclick="setGatherMode('checklist')">Folder Checklist</button>
+        <button class="pill-btn" id="gatherFullViewBtn" onclick="toggleGatherFullView()" title="Toggle Full View vs Compact Dialog">🗗 Compact</button>
         <button class="pill-btn" onclick="closeDialog('gatherModal')">Close</button>
       </div>
     </div>
-    <div class="dialog-body">
+    <div class="dialog-body" id="gatherDialogBody" style="flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <select class="input" id="gatherScopeSelect" onchange="scanGatherMediaFolders()" style="padding:5px 9px;font-size:12px">
           <option value="all">Scan All Drives on This Device</option>
           <option value="current">Scan Current Folder Only</option>
         </select>
         <button class="pill-btn" onclick="scanGatherMediaFolders()">↻ Rescan</button>
-        <button class="mini-btn" id="gatherSelAllBtn" onclick="selectAllGather(true)">Select All</button>
-        <button class="mini-btn" id="gatherDeselAllBtn" onclick="selectAllGather(false)">Deselect All</button>
+        <button class="mini-btn" id="gatherSelAllBtn" onclick="selectAllGather(true)">Select All in Folder</button>
+        <button class="mini-btn" id="gatherDeselAllBtn" onclick="selectAllGather(false)">Clear Folder</button>
+        <div id="gatherCardSizeWrap" style="display:flex;align-items:center;gap:6px;padding:3px 9px;background:var(--card);border:1px solid var(--border);border-radius:999px">
+          <span style="font-size:11px;color:var(--muted)">Card Size</span>
+          <input type="range" id="gatherCardSizeRange" min="140" max="420" step="10" value="240" oninput="setGatherCardSize(this.value)" style="width:110px;accent-color:var(--primary);cursor:pointer"/>
+          <span id="gatherCardSizeLbl" style="font-size:11px;font-weight:700;min-width:38px;text-align:right">240px</span>
+        </div>
         <span style="flex:1"></span>
         <span id="gatherCountLbl" style="font-size:12px;color:var(--primary);font-weight:700"></span>
       </div>
-      <div id="gatherBody" style="max-height:430px;overflow-y:auto;display:flex;flex-direction:column;gap:8px"></div>
+      <div id="gatherBody" style="flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:8px;border-top:1px solid var(--border)">
         <span style="font-size:12px;color:var(--muted)">Destination Drop Zone:</span>
         <select class="input" id="gatherDestSelect" style="flex:1;min-width:180px;padding:5px 9px"></select>
@@ -3688,6 +3694,54 @@ state.gatherFolders = [];
 state.gatherMode = "wizard";
 state.gatherIdx = 0;
 state.gatherSelectedPaths = new Set();
+state.gatherFullView = localStorage.getItem("dv_gather_full") !== "0";
+state.gatherCardPx = Math.max(140, Math.min(420, Number(localStorage.getItem("dv_gather_card_px")) || 240));
+
+function applyGatherFullView(){
+  const modal = document.getElementById("gatherModal");
+  const dlg = document.getElementById("gatherDialog");
+  const dBody = document.getElementById("gatherDialogBody");
+  const gBody = document.getElementById("gatherBody");
+  const btn = document.getElementById("gatherFullViewBtn");
+  const full = !!state.gatherFullView;
+  if(modal) modal.style.padding = full ? "8px" : "18px";
+  if(dlg){
+    dlg.style.width = full ? "98vw" : "min(860px, 96vw)";
+    dlg.style.maxWidth = full ? "98vw" : "860px";
+    dlg.style.height = full ? "95vh" : "auto";
+    dlg.style.maxHeight = full ? "95vh" : "88vh";
+    dlg.style.borderRadius = full ? "16px" : "22px";
+  }
+  if(dBody){
+    dBody.style.flex = full ? "1" : "";
+    dBody.style.minHeight = full ? "0" : "";
+    dBody.style.overflow = full ? "hidden" : "auto";
+  }
+  if(gBody){
+    gBody.style.flex = full ? "1" : "";
+    gBody.style.maxHeight = full ? "none" : "430px";
+  }
+  if(btn){
+    btn.textContent = full ? "🗗 Compact" : "⛶ Full View";
+    btn.classList.toggle("primary", full);
+  }
+}
+function toggleGatherFullView(){
+  state.gatherFullView = !state.gatherFullView;
+  try{ localStorage.setItem("dv_gather_full", state.gatherFullView ? "1" : "0"); }catch{}
+  applyGatherFullView();
+}
+function setGatherCardSize(val){
+  const px = Math.max(140, Math.min(420, Number(val) || 240));
+  state.gatherCardPx = px;
+  try{ localStorage.setItem("dv_gather_card_px", String(px)); }catch{}
+  const rng = document.getElementById("gatherCardSizeRange");
+  const lbl = document.getElementById("gatherCardSizeLbl");
+  if(rng && Number(rng.value) !== px) rng.value = String(px);
+  if(lbl) lbl.textContent = `${px}px`;
+  const grid = document.getElementById("gatherWizardGrid");
+  if(grid) grid.style.gridTemplateColumns = `repeat(auto-fill, minmax(${px}px, 1fr))`;
+}
 
 async function openGatherModal(){
   if(!state.activeHostId){ showToast("Connect a device first"); return; }
@@ -3695,6 +3749,8 @@ async function openGatherModal(){
   const hName = h ? (h.label || h.name) : "This Device";
   document.getElementById("gatherSubLbl").textContent = `Device: ${hName} • Automatically skips folders with 0 videos & 0 pics`;
   refreshGatherDestSelect();
+  applyGatherFullView();
+  setGatherCardSize(state.gatherCardPx);
   setGatherMode(state.gatherMode || "wizard", true);
   document.getElementById("gatherModal").classList.add("open");
   await scanGatherMediaFolders();
@@ -3707,10 +3763,12 @@ function setGatherMode(mode, skipRender){
   const chkFoot = document.getElementById("gatherChecklistFooter");
   const selAllBtn = document.getElementById("gatherSelAllBtn");
   const deselAllBtn = document.getElementById("gatherDeselAllBtn");
+  const sizeWrap = document.getElementById("gatherCardSizeWrap");
   if(wizBtn) wizBtn.classList.toggle("primary", state.gatherMode === "wizard");
   if(chkBtn) chkBtn.classList.toggle("primary", state.gatherMode === "checklist");
   if(wizFoot) wizFoot.style.display = state.gatherMode === "wizard" ? "flex" : "none";
   if(chkFoot) chkFoot.style.display = state.gatherMode === "checklist" ? "flex" : "none";
+  if(sizeWrap) sizeWrap.style.display = state.gatherMode === "wizard" ? "flex" : "none";
   if(selAllBtn) selAllBtn.textContent = state.gatherMode === "wizard" ? "Select All in Folder" : "Select All";
   if(deselAllBtn) deselAllBtn.textContent = state.gatherMode === "wizard" ? "Clear Folder" : "Deselect All";
   if(!skipRender) renderGatherView();
@@ -3821,21 +3879,23 @@ function renderGatherWizard(){
   if(nextBtn) nextBtn.disabled = state.gatherIdx >= state.gatherFolders.length - 1;
   if(skipBtn) skipBtn.disabled = false;
 
+  const cardPx = state.gatherCardPx || 240;
+  const thumbW = Math.min(720, Math.max(360, cardPx * 2));
   const cardsHtml = items.map((it, idx)=>{
     const checked = state.gatherSelectedPaths.has(it.path);
     const thumbUrl = it.mediaType === "video"
-      ? hostMediaUrl(state.activeHostId, "/api/video/thumbnail", {path: it.path, w: 280})
-      : hostMediaUrl(state.activeHostId, "/api/image", {path: it.path, w: 280});
+      ? hostMediaUrl(state.activeHostId, "/api/video/thumbnail", {path: it.path, w: thumbW})
+      : hostMediaUrl(state.activeHostId, "/api/image", {path: it.path, w: thumbW});
     return `
-      <div id="gatherCard_${idx}" onclick="toggleGatherMediaItem(${idx})" style="position:relative;border-radius:10px;overflow:hidden;border:2px solid ${checked?"var(--primary)":"var(--border)"};background:var(--card);cursor:pointer;display:flex;flex-direction:column">
+      <div id="gatherCard_${idx}" onclick="toggleGatherMediaItem(${idx})" style="position:relative;border-radius:12px;overflow:hidden;border:2px solid ${checked?"var(--primary)":"var(--border)"};background:var(--card);cursor:pointer;display:flex;flex-direction:column">
         <div style="position:relative;aspect-ratio:16/10;background:#0a0a0c;overflow:hidden">
           <img src="${thumbUrl}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.opacity='0.2'"/>
-          <span style="position:absolute;top:6px;left:6px;background:rgba(0,0,0,0.72);color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:6px">${it.mediaType==="video"?"🎬 VID":"🖼 PIC"}</span>
-          <input type="checkbox" ${checked?"checked":""} onclick="event.stopPropagation();toggleGatherMediaItem(${idx})" style="position:absolute;top:6px;right:6px;width:16px;height:16px;accent-color:var(--primary);cursor:pointer"/>
+          <span style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,0.75);color:#fff;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px">${it.mediaType==="video"?"🎬 VID":"🖼 PIC"}</span>
+          <input type="checkbox" ${checked?"checked":""} onclick="event.stopPropagation();toggleGatherMediaItem(${idx})" style="position:absolute;top:8px;right:8px;width:20px;height:20px;accent-color:var(--primary);cursor:pointer"/>
         </div>
-        <div style="padding:6px 8px;display:flex;flex-direction:column;gap:2px">
-          <div style="font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
-          <div style="font-size:10px;color:var(--muted)">${it.sizeBytes?fmt(it.sizeBytes):""}</div>
+        <div style="padding:8px 10px;display:flex;flex-direction:column;gap:2px">
+          <div style="font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(it.name)}">${escHtml(it.name)}</div>
+          <div style="font-size:11px;color:var(--muted)">${it.sizeBytes?fmt(it.sizeBytes):""}</div>
         </div>
       </div>
     `;
@@ -3851,14 +3911,16 @@ function renderGatherWizard(){
         </div>
         <div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px" title="${escHtml(f.path)}">${escHtml(f.path)}</div>
       </div>
-      <div style="font-size:11px;font-weight:700;color:var(--primary)">${inFolderSel} / ${items.length} checked here</div>
+      <div style="font-size:12px;font-weight:700;color:var(--primary)">${inFolderSel} / ${items.length} checked here</div>
     </div>
     ${f.mediaCount > items.length ? `<div style="font-size:11px;color:var(--muted);padding:0 4px">Showing first ${items.length} of ${f.mediaCount} media files in this folder.</div>` : ""}
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px">${cardsHtml}</div>
+    <div id="gatherWizardGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(${cardPx}px,1fr));gap:12px">${cardsHtml}</div>
   `;
   updateGatherCountLbl();
 }
 function toggleGatherMediaItem(itemIdx){
+  const body = document.getElementById("gatherBody");
+  const prevScroll = body ? body.scrollTop : 0;
   const f = state.gatherFolders[state.gatherIdx];
   const items = _getFolderMediaItems(f);
   const it = items[itemIdx];
@@ -3866,6 +3928,7 @@ function toggleGatherMediaItem(itemIdx){
   if(state.gatherSelectedPaths.has(it.path)) state.gatherSelectedPaths.delete(it.path);
   else state.gatherSelectedPaths.add(it.path);
   renderGatherWizard();
+  if(body) body.scrollTop = prevScroll;
 }
 function gatherStep(delta){
   if(!state.gatherFolders.length) return;
