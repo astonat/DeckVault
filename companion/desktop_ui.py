@@ -3978,7 +3978,7 @@ function renderGatherWizard(){
     return `
       <div id="gatherCard_${idx}" onclick="toggleGatherMediaItem(${idx})" style="position:relative;border-radius:12px;overflow:hidden;border:2px solid ${checked?"var(--primary)":"var(--border)"};background:var(--card);cursor:pointer;display:flex;flex-direction:column">
         <div style="position:relative;aspect-ratio:16/10;background:#0a0a0c;overflow:hidden">
-          <img src="${thumbUrl}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.opacity='0.2'"/>
+          <img src="${thumbUrl}" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block" onerror="onGatherThumbError(this)"/>
           <span style="position:absolute;top:8px;left:8px;background:rgba(0,0,0,0.75);color:#fff;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px">${it.mediaType==="video"?"🎬 VID":"🖼 PIC"}</span>
           <input type="checkbox" ${checked?"checked":""} onclick="event.stopPropagation();toggleGatherMediaItem(${idx})" style="position:absolute;top:8px;right:8px;width:20px;height:20px;accent-color:var(--primary);cursor:pointer"/>
           <button class="mini-btn" onclick="event.stopPropagation();openGatherPreview(${idx})" title="Watch / preview without leaving the wizard" style="position:absolute;bottom:8px;right:8px;background:rgba(0,0,0,0.78);color:#fff;border:1px solid rgba(255,255,255,0.22);padding:3px 8px;font-size:11px">👁 Preview</button>
@@ -4151,10 +4151,26 @@ function openGatherPreview(itemIdx){
   if(nextBtn) nextBtn.disabled = state.gatherPreviewIdx >= items.length - 1;
   if(stage){
     if(it.mediaType === "video"){
-      const vidUrl = hostMediaUrl(state.activeHostId, "/api/stream/playable", {
+      const directUrl = hostMediaUrl(state.activeHostId, "/api/stream", {path: it.path, v: Date.now()});
+      const playableUrl = hostMediaUrl(state.activeHostId, "/api/stream/playable", {
         path: it.path, start: "0.00", forceTranscode: "0", loop: "0", v: Date.now()
       });
-      stage.innerHTML = `<video src="${vidUrl}" controls autoplay playsinline style="max-width:100%;max-height:66vh;width:100%;outline:none"></video>`;
+      stage.innerHTML = `<video id="gatherPrevVid" src="${directUrl}" controls autoplay playsinline style="max-width:100%;max-height:66vh;width:100%;outline:none"></video>`;
+      const v = document.getElementById("gatherPrevVid");
+      if(v){
+        let triedPlayable = false;
+        const hObj = state.hosts.find(x => x.hostId === state.activeHostId);
+        const isMobile = typeof isMobileHostObj === "function" ? isMobileHostObj(hObj) : false;
+        const fallbackToPlayable = () => {
+          if(triedPlayable || isMobile) return;
+          triedPlayable = true;
+          v.src = playableUrl;
+          v.play().catch(()=>{});
+        };
+        v.onerror = fallbackToPlayable;
+        v.onloadeddata = () => { if(!triedPlayable && v.videoWidth === 0) fallbackToPlayable(); };
+        v.play().catch(()=>{});
+      }
     }else{
       const imgUrl = hostMediaUrl(state.activeHostId, "/api/image", {path: it.path, v: Date.now()});
       stage.innerHTML = `<img src="${imgUrl}" style="max-width:100%;max-height:66vh;object-fit:contain;display:block"/>`;
@@ -4162,6 +4178,20 @@ function openGatherPreview(itemIdx){
   }
   syncGatherPreviewCheckBtn();
   document.getElementById("gatherPreviewModal")?.classList.add("open");
+}
+function onGatherThumbError(img){
+  const n = Number(img.dataset.retry || 0);
+  if(n < 3){
+    img.dataset.retry = String(n + 1);
+    const baseSrc = img.dataset.baseSrc || img.src;
+    img.dataset.baseSrc = baseSrc;
+    setTimeout(()=>{
+      if(!img.isConnected) return;
+      img.src = baseSrc + (baseSrc.includes("?") ? "&" : "?") + "_r=" + (n + 1) + "_" + Date.now();
+    }, 650 * (n + 1) + Math.floor(Math.random() * 400));
+  }else{
+    img.style.opacity = "0.15";
+  }
 }
 function syncGatherPreviewCheckBtn(){
   const f = state.gatherFolders[state.gatherIdx];
