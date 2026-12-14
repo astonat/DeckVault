@@ -2116,7 +2116,7 @@ class MediaService:
         end_ms: int,
         mode: str = "lossless",
         crf: int = 23,
-        recycle_original: bool = True,
+        recycle_original: bool = False,
         on_progress: Any = None,
         proc_holder: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -2229,7 +2229,7 @@ class MediaService:
         mode: str = "lossless",
         crf: int = 22,
         save_mode: str = "overwrite",
-        recycle_original: bool = True,
+        recycle_original: bool = False,
         brightness: float = 0.0,
         contrast: float = 1.0,
         saturation: float = 1.0,
@@ -2790,7 +2790,7 @@ class MediaService:
         audio_kbps: int = 128,
         target_mb: float = 0.0,
         save_mode: str = "copy",
-        recycle_original: bool = True,
+        recycle_original: bool = False,
         quality: int = 82,
         on_progress: Any = None,
         proc_holder: dict[str, Any] | None = None,
@@ -2897,7 +2897,7 @@ class MediaService:
         fps60: bool = False,
         crf: int = 19,
         save_mode: str = "copy",
-        recycle_original: bool = True,
+        recycle_original: bool = False,
         mode: str = "cas",
         denoise_mode: str = "off",
         deband: bool = False,
@@ -4318,7 +4318,7 @@ class CompanionRuntime:
                 quality=int(body.get("quality", 82) or 82),
             )
         save_mode = "copy" if force_copy else str(body.get("saveMode", "copy"))
-        recycle = bool(body.get("recycleOriginal", True))
+        recycle = bool(body.get("recycleOriginal", False))
 
         if route == "/api/media/image-edit":
             out_dir = os.path.join(os.path.dirname(path_str), "Edits") if bool(body.get("saveToEditsFolder", False)) else ""
@@ -5579,7 +5579,7 @@ def make_handler(rt: CompanionRuntime):
                     end_ms = int(body.get("endMs", 0))
                     mode = str(body.get("mode", "lossless"))
                     crf = int(body.get("crf", 23))
-                    recycle = bool(body.get("recycleOriginal", True))
+                    recycle = bool(body.get("recycleOriginal", False))
                     rt.log(f"Trimming ({mode}) {os.path.basename(safe)} [{start_ms}ms..{end_ms}ms]")
                     result = rt.media.trim_and_replace(safe, start_ms, end_ms, mode, crf, recycle)
                     rt.indexer.adjust_ancestors(safe, result["sizeDeltaBytes"], 0, 0)

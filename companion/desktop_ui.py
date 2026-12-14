@@ -1709,6 +1709,11 @@ let prefs = (() => {
       merged.surfaceStyle = merged.pureBlack ? "hybrid" : "tonal";
     }
     merged.palette = normalizePaletteKey(saved.palette ?? localStorage.getItem("dv_pal") ?? "cobalt");
+    if (!saved._recycleDefaultOffV172) {
+      merged.recycleDefault = false;
+      merged._recycleDefaultOffV172 = true;
+      localStorage.setItem("dv_prefs", JSON.stringify(merged));
+    }
     return merged;
   } catch { return Object.assign({}, DEFAULT_PREFS); }
 })();
