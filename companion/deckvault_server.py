@@ -2602,7 +2602,7 @@ class MediaService:
         new_size = os.path.getsize(tmp_path)
         parent = os.path.dirname(orig_path)
         stem = os.path.splitext(os.path.basename(orig_path))[0]
-        if output_dir or save_mode == "copy":
+        if save_mode == "copy":
             target_dir = output_dir or parent
             if output_dir:
                 os.makedirs(target_dir, exist_ok=True)
@@ -2617,6 +2617,38 @@ class MediaService:
                 "savedBytes": 0,
                 "sizeDeltaBytes": new_size,
                 "saveMode": "copy",
+            }
+        if output_dir:
+            os.makedirs(output_dir, exist_ok=True)
+            dest_path = _resolve_unique_dest(output_dir, f"{stem}{suffix}{out_ext}", "rename") or os.path.join(output_dir, f"{stem}{suffix}{out_ext}")
+            os.replace(tmp_path, dest_path)
+            if os.path.normcase(os.path.abspath(orig_path)) != os.path.normcase(os.path.abspath(dest_path)):
+                last_rm_err: Exception | None = None
+                for attempt in range(3):
+                    try:
+                        if os.path.exists(orig_path):
+                            if recycle_original:
+                                send_to_recycle_bin(orig_path)
+                            else:
+                                os.remove(orig_path)
+                        last_rm_err = None
+                        break
+                    except Exception as exc:
+                        last_rm_err = exc
+                        if attempt < 2:
+                            gc.collect()
+                            time.sleep(0.15)
+                if last_rm_err is not None:
+                    raise last_rm_err
+            return {
+                "ok": True,
+                "path": dest_path,
+                "name": os.path.basename(dest_path),
+                "oldSizeBytes": old_size,
+                "newSizeBytes": new_size,
+                "savedBytes": max(0, old_size - new_size),
+                "sizeDeltaBytes": new_size - old_size,
+                "saveMode": "overwrite",
             }
         last_err: Exception | None = None
         for attempt in range(3):

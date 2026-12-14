@@ -6495,7 +6495,7 @@ async function executeStudioEdit(queueOnly=false){
       saveToEditsFolder: !!document.getElementById("editToEditsFolder")?.checked || isEditsFolderEnabled(_parentDirOf(state.activeFile.path)),
       recycleOriginal: document.getElementById("editRecycle").checked
     };
-    const saveOverwrite = payload.saveMode === "overwrite" && !payload.saveToEditsFolder;
+    const saveOverwrite = payload.saveMode === "overwrite";
     if(!queueOnly && saveOverwrite){
       const v=document.getElementById("vidEl");
       if(v){ v.pause(); v.removeAttribute("src"); v.load(); }
