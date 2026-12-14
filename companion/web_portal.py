@@ -117,7 +117,25 @@ async function viewFile(f){
   const dl=document.getElementById("vDl");dl.href=url;dl.download=f.name;
   const b=document.getElementById("vBody");
   const ext=("."+(f.extension||f.ext||"")).replace(/^\.\./,".").toLowerCase();
-  if(f.mediaType==="video")b.innerHTML=`<video src="${url}" controls playsinline autoplay></video>`;
+  if(f.mediaType==="video"){
+    const needsTc=[".ts",".m2ts",".mts",".mkv",".avi",".wmv",".flv",".vob",".mpg",".mpeg"].includes(ext);
+    const makePlayUrl=(stSec=0)=>`/api/stream/playable?path=${encodeURIComponent(f.path)}&start=${Number(stSec||0).toFixed(2)}&token=${encodeURIComponent(token)}&v=${Date.now()}`;
+    b.innerHTML=`<div style="display:flex;flex-direction:column;gap:8px;width:min(960px,94vw)"><video id="wpVid" ${needsTc?"":"controls"} playsinline autoplay style="width:100%;max-height:76vh;background:#000;border-radius:10px"></video><div id="wpBar" style="display:${needsTc?"flex":"none"};align-items:center;gap:8px;padding:6px 10px;background:#161822;border-radius:9px"><button id="wpPlay" type="button">Pause</button><button id="wpMute" type="button">🔊</button><input id="wpSeek" type="range" min="0" max="1000" value="0" style="flex:1"/><span id="wpTime" style="font-size:12px;font-family:monospace">0:00 / ...</span><button id="wpFull" type="button">⛶</button></div></div>`;
+    const v=document.getElementById("wpVid"),bar=document.getElementById("wpBar"),pb=document.getElementById("wpPlay"),mb=document.getElementById("wpMute"),fb=document.getElementById("wpFull"),sk=document.getElementById("wpSeek"),tm=document.getElementById("wpTime");
+    v.src=needsTc?makePlayUrl(0):url;
+    let isTc=needsTc,offSec=0,durSec=(f.meta?.durationMs||0)/1000,drag=false;
+    const fmtT=(s)=>{s=Math.max(0,Math.floor(s||0));const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sc=s%60;return h>0?`${h}:${String(m).padStart(2,"0")}:${String(sc).padStart(2,"0")}`:`${m}:${String(sc).padStart(2,"0")}`;};
+    const sync=()=>{if(!isTc||drag)return;const c=offSec+(v.currentTime||0);if(durSec>0.2){sk.value=String(Math.min(1000,Math.round((c/durSec)*1000)));tm.textContent=`${fmtT(c)} / ${fmtT(durSec)}`;}else{tm.textContent=`${fmtT(c)} / ...`;}};
+    const seek=(t)=>{offSec=durSec>0?Math.max(0,Math.min(durSec,t)):Math.max(0,t);v.src=makePlayUrl(offSec);v.play().catch(()=>{});sync();};
+    pb.onclick=()=>{if(v.paused)v.play().catch(()=>{});else v.pause();};
+    mb.onclick=()=>{v.muted=!v.muted;mb.textContent=v.muted?"🔇":"🔊";};
+    fb.onclick=()=>{if(v.requestFullscreen)v.requestFullscreen().catch(()=>{});else if(v.webkitEnterFullscreen)try{v.webkitEnterFullscreen();}catch{}};
+    v.onplay=()=>{pb.textContent="Pause";};v.onpause=()=>{pb.textContent="Play";};v.ontimeupdate=sync;
+    v.onerror=()=>{if(!isTc){isTc=true;v.controls=false;bar.style.display="flex";offSec=0;v.src=makePlayUrl(0);v.play().catch(()=>{});}};
+    sk.oninput=()=>{drag=true;if(durSec>0)tm.textContent=`${fmtT((Number(sk.value)/1000)*durSec)} / ${fmtT(durSec)}`;};
+    sk.onchange=()=>{drag=false;if(durSec>0)seek((Number(sk.value)/1000)*durSec);};
+    if(durSec<=0.2){fetch("/api/video/probe?path="+encodeURIComponent(f.path),{headers:{"X-DeckVault-Token":token}}).then(r=>r.json()).then(d=>{if(d?.meta?.durationMs>0){durSec=d.meta.durationMs/1000;sync();}}).catch(()=>{});}else{sync();}
+  }
   else if(f.mediaType==="image")b.innerHTML=`<img class="full" src="/api/image?path=${encodeURIComponent(f.path)}&token=${encodeURIComponent(token)}"/>`;
   else if(f.mediaType==="audio")b.innerHTML=`<audio src="${url}" controls autoplay></audio>`;
   else if(ext===".pdf")b.innerHTML=`<iframe src="${url}" style="width:100%;height:80vh;border:0"></iframe>`;
@@ -129,7 +147,7 @@ async function viewFile(f){
   }
   document.getElementById("viewer").classList.add("open");
 }
-function closeViewer(){document.getElementById("vBody").innerHTML="";document.getElementById("viewer").classList.remove("open")}
+function closeViewer(){const v=document.getElementById("wpVid");if(v){try{v.pause();v.removeAttribute("src");v.load();}catch{}}document.getElementById("vBody").innerHTML="";document.getElementById("viewer").classList.remove("open")}
 if(token)loadRoots();else renderLogin();
 </script>
 </body>

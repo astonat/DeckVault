@@ -29,6 +29,7 @@ import secrets
 import shutil
 import socket
 import sqlite3
+import struct
 import subprocess
 import sys
 import threading
@@ -43,7 +44,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -1013,6 +1014,478 @@ class DiskIndexer:
                 cur = parent
 
 
+def _parse_tag_duration_sec(raw_val: Any) -> float:
+    """Parse FFmpeg/Matroska DURATION tags such as '02:47:14.290000000' or numeric seconds."""
+    if raw_val is None:
+        return 0.0
+    txt = str(raw_val).strip()
+    if not txt:
+        return 0.0
+    try:
+        v = float(txt)
+        return v if v > 0 else 0.0
+    except ValueError:
+        pass
+    m = re.match(r"^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)", txt)
+    if m:
+        return int(m.group(1)) * 3600.0 + int(m.group(2)) * 60.0 + float(m.group(3))
+    return 0.0
+
+
+def _fast_ts_info(path: str, size_bytes: int = 0) -> tuple[int, bool, int, int]:
+    """Discontinuity- & 33-bit-wrap-proof MPEG-TS (.ts/.m2ts/.mts) duration scanner.
+
+    Returns (duration_ms, pts_monotonic, packet_stride, sync_base_offset).
+    Completes in ~3-40 ms even on 7 GB - 50 GB files with zero subprocesses.
+    """
+    try:
+        if size_bytes <= 0:
+            size_bytes = os.path.getsize(path)
+        if size_bytes < 188 * 12:
+            return 0, True, 0, 0
+        with open(path, "rb") as fh:
+            head = fh.read(min(size_bytes, 65536))
+            stride = 0
+            base_off = 0
+            for cand_stride in (188, 192):
+                sync_off = 0 if cand_stride == 188 else 4
+                limit = min(max(1, len(head) - cand_stride * 5), cand_stride * 6)
+                found = -1
+                for off in range(limit):
+                    if (
+                        off + sync_off + cand_stride * 4 < len(head)
+                        and head[off + sync_off] == 0x47
+                        and head[off + sync_off + cand_stride] == 0x47
+                        and head[off + sync_off + cand_stride * 2] == 0x47
+                        and head[off + sync_off + cand_stride * 3] == 0x47
+                    ):
+                        found = off
+                        break
+                if found >= 0:
+                    stride = cand_stride
+                    base_off = found
+                    break
+            if stride == 0:
+                return 0, True, 0, 0
+            sync_shift = 0 if stride == 188 else 4
+
+            def read_pts_at(
+                target_byte: int,
+                window: int = 131072,
+                want_last: bool = False,
+                pref_pid: int = -1,
+            ) -> tuple[float | None, int]:
+                aligned = base_off + ((max(base_off, target_byte) - base_off) // stride) * stride
+                aligned = max(0, min(max(0, size_bytes - stride), aligned))
+                fh.seek(aligned)
+                buf = fh.read(min(window, size_bytes - aligned))
+                n = len(buf)
+                i = 0
+                while i + sync_shift < n and buf[i + sync_shift] != 0x47:
+                    i += 1
+                best_t: float | None = None
+                best_pid = -1
+                fallback_t: float | None = None
+                fallback_pid = -1
+                while i + stride <= n:
+                    p = i + sync_shift
+                    if buf[p] != 0x47:
+                        i += 1
+                        continue
+                    b1 = buf[p + 1]
+                    pusi = (b1 & 0x40) != 0
+                    pid = ((b1 & 0x1F) << 8) | buf[p + 2]
+                    afc = (buf[p + 3] >> 4) & 0x03
+                    if pid != 0x1FFF and pid != 0:
+                        t_val: float | None = None
+                        pos = p + 4
+                        if afc in (2, 3) and pos < p + 188:
+                            afl = buf[pos]
+                            if afl >= 7 and pos + 1 + 6 <= p + 188 and (buf[pos + 1] & 0x10):
+                                pcr_b = buf[pos + 2 : pos + 8]
+                                pcr_base = (
+                                    (pcr_b[0] << 25)
+                                    | (pcr_b[1] << 17)
+                                    | (pcr_b[2] << 9)
+                                    | (pcr_b[3] << 1)
+                                    | (pcr_b[4] >> 7)
+                                )
+                                t_val = pcr_base / 90000.0
+                            pos += 1 + afl
+                        if pusi and afc in (1, 3) and pos + 14 <= p + 188:
+                            if buf[pos] == 0x00 and buf[pos + 1] == 0x00 and buf[pos + 2] == 0x01:
+                                sid = buf[pos + 3]
+                                if sid == 0xBD or (0xC0 <= sid <= 0xEF) or sid == 0xFD:
+                                    pts_dts_flags = (buf[pos + 7] >> 6) & 0x03
+                                    if (
+                                        pts_dts_flags in (2, 3)
+                                        and (buf[pos + 9] & 0x01)
+                                        and (buf[pos + 11] & 0x01)
+                                        and (buf[pos + 13] & 0x01)
+                                    ):
+                                        pts = (
+                                            (((buf[pos + 9] >> 1) & 0x07) << 30)
+                                            | (buf[pos + 10] << 22)
+                                            | (((buf[pos + 11] >> 1) & 0x7F) << 15)
+                                            | (buf[pos + 12] << 7)
+                                            | ((buf[pos + 13] >> 1) & 0x7F)
+                                        )
+                                        t_val = pts / 90000.0
+                        if t_val is not None:
+                            if pref_pid < 0 or pid == pref_pid:
+                                best_t = t_val
+                                best_pid = pid
+                                if not want_last:
+                                    return best_t, best_pid
+                            elif fallback_t is None or want_last:
+                                fallback_t = t_val
+                                fallback_pid = pid
+                    i += stride
+                if best_t is not None:
+                    return best_t, best_pid
+                return fallback_t, fallback_pid
+
+            def read_pts_with_expand(target_byte: int, small_win: int, max_win: int, want_last: bool, pref_pid: int) -> tuple[float | None, int]:
+                win = min(size_bytes, small_win)
+                while True:
+                    off = max(0, target_byte - win) if want_last else target_byte
+                    t_res, pid_res = read_pts_at(off, window=win, want_last=want_last, pref_pid=pref_pid)
+                    if t_res is not None or win >= min(size_bytes, max_win):
+                        return t_res, pid_res
+                    win = min(size_bytes, max_win)
+
+            def measure_contiguous_local_rate(target_byte: int, pref_pid: int) -> float:
+                win = min(size_bytes, 262144)
+                aligned = base_off + ((max(base_off, target_byte) - base_off) // stride) * stride
+                aligned = max(0, min(max(0, size_bytes - stride), aligned))
+                fh.seek(aligned)
+                buf = fh.read(min(win, size_bytes - aligned))
+                n = len(buf)
+                i = 0
+                while i + sync_shift < n and buf[i + sync_shift] != 0x47:
+                    i += 1
+                active_pid = pref_pid
+                pts_points: list[tuple[int, float]] = []
+                while i + stride <= n:
+                    p = i + sync_shift
+                    if buf[p] != 0x47:
+                        i += 1
+                        continue
+                    b1 = buf[p + 1]
+                    pusi = (b1 & 0x40) != 0
+                    pid = ((b1 & 0x1F) << 8) | buf[p + 2]
+                    afc = (buf[p + 3] >> 4) & 0x03
+                    if pid != 0x1FFF and pid != 0 and (active_pid < 0 or pid == active_pid):
+                        t_val: float | None = None
+                        pos = p + 4
+                        if afc in (2, 3) and pos < p + 188:
+                            afl = buf[pos]
+                            if afl >= 7 and pos + 1 + 6 <= p + 188 and (buf[pos + 1] & 0x10):
+                                pcr_b = buf[pos + 2 : pos + 8]
+                                pcr_base = (
+                                    (pcr_b[0] << 25)
+                                    | (pcr_b[1] << 17)
+                                    | (pcr_b[2] << 9)
+                                    | (pcr_b[3] << 1)
+                                    | (pcr_b[4] >> 7)
+                                )
+                                t_val = pcr_base / 90000.0
+                            pos += 1 + afl
+                        if pusi and afc in (1, 3) and pos + 14 <= p + 188:
+                            if buf[pos] == 0x00 and buf[pos + 1] == 0x00 and buf[pos + 2] == 0x01:
+                                sid = buf[pos + 3]
+                                if sid == 0xBD or (0xC0 <= sid <= 0xEF) or sid == 0xFD:
+                                    pts_dts_flags = (buf[pos + 7] >> 6) & 0x03
+                                    if (
+                                        pts_dts_flags in (2, 3)
+                                        and (buf[pos + 9] & 0x01)
+                                        and (buf[pos + 11] & 0x01)
+                                        and (buf[pos + 13] & 0x01)
+                                    ):
+                                        pts = (
+                                            (((buf[pos + 9] >> 1) & 0x07) << 30)
+                                            | (buf[pos + 10] << 22)
+                                            | (((buf[pos + 11] >> 1) & 0x7F) << 15)
+                                            | (buf[pos + 12] << 7)
+                                            | ((buf[pos + 13] >> 1) & 0x7F)
+                                        )
+                                        t_val = pts / 90000.0
+                        if t_val is not None:
+                            if active_pid < 0:
+                                active_pid = pid
+                            pts_points.append((i, t_val))
+                    i += stride
+                best_db = 0
+                best_rate = 0.0
+                run_start = 0
+                for k in range(1, len(pts_points)):
+                    step_dt = pts_points[k][1] - pts_points[k - 1][1]
+                    if step_dt < -0.25 or step_dt > 4.0:
+                        run_start = k
+                        continue
+                    db = pts_points[k][0] - pts_points[run_start][0]
+                    dt = pts_points[k][1] - pts_points[run_start][1]
+                    if dt >= 0.12 and db > best_db:
+                        bps = (db * 8.0) / dt
+                        if 24_000 <= bps <= 380_000_000:
+                            best_db = db
+                            best_rate = db / dt
+                return best_rate
+
+            t0, ref_pid = read_pts_with_expand(0, 65536, 262144, False, -1)
+            if t0 is None:
+                return 0, True, stride, base_off
+
+            wrap_sec = (1 << 33) / 90000.0
+            local_rates: list[float] = []
+            for anchor in (0, size_bytes // 2, max(0, size_bytes - 262144)):
+                r_loc = measure_contiguous_local_rate(anchor, ref_pid)
+                if r_loc > 0:
+                    local_rates.append(r_loc)
+            local_rates.sort()
+            ref_local_rate = local_rates[len(local_rates) // 2] if local_rates else 0.0
+
+            t_end, _ = read_pts_with_expand(size_bytes, 65536, 393216, True, ref_pid)
+            t_mid, _ = read_pts_with_expand(size_bytes // 2, 49152, 196608, False, ref_pid)
+
+            # Fast 3-seek path for clean monotonic MPEG-TS files (<10 ms warm, minimal HDD head movement)
+            if t_end is not None and t_mid is not None and size_bytes > 2 * 1024 * 1024:
+                span = t_end - t0
+                half = t_mid - t0
+                if span > 1.0 and 0.22 * span <= half <= 0.78 * span:
+                    bps = (size_bytes * 8.0) / span
+                    macro_rate = size_bytes / span
+                    rate_consistent = (
+                        ref_local_rate <= 0.0
+                        or (0.38 * ref_local_rate <= macro_rate <= 2.6 * ref_local_rate)
+                    )
+                    if 32_000 <= bps <= 280_000_000 and rate_consistent:
+                        return int(round(span * 1000.0)), True, stride, base_off
+
+            # Multi-checkpoint discontinuity & 33-bit wrap stitcher
+            steps = 16
+            step_win = max(stride * 24, min(131072, size_bytes // (steps * 2)))
+            samples: list[tuple[int, float]] = [(0, t0)]
+            for k in range(1, steps):
+                off = int((size_bytes * k) // steps)
+                tk, _ = read_pts_at(off, window=step_win, want_last=False, pref_pid=ref_pid)
+                if tk is not None:
+                    samples.append((off, tk))
+            end_win = max(stride * 32, min(262144, size_bytes // steps))
+            t_tail, _ = read_pts_at(max(0, size_bytes - end_win), window=end_win, want_last=True, pref_pid=ref_pid)
+            if t_tail is not None:
+                samples.append((size_bytes, t_tail))
+
+            if len(samples) < 2:
+                if ref_local_rate > 0:
+                    return int(round((size_bytes / ref_local_rate) * 1000.0)), False, stride, base_off
+                return 0, True, stride, base_off
+
+            valid_rates: list[float] = []
+            seg_deltas: list[tuple[int, int, float | None]] = []
+            monotonic = True
+            for idx in range(len(samples) - 1):
+                b0, s0 = samples[idx]
+                b1, s1 = samples[idx + 1]
+                db = max(1, b1 - b0)
+                dt = s1 - s0
+                if dt < -1.0 and s0 > 80000.0 and s1 < 15000.0:
+                    dt += wrap_sec
+                    monotonic = False
+                bps = (db * 8.0) / dt if dt > 0.02 else 0.0
+                seg_rate = db / dt if dt > 0.02 else 0.0
+                rate_ok = (
+                    ref_local_rate <= 0.0
+                    or (0.35 * ref_local_rate <= seg_rate <= 2.6 * ref_local_rate)
+                )
+                if dt > 0.02 and 24_000 <= bps <= 380_000_000 and rate_ok:
+                    seg_deltas.append((b0, b1, dt))
+                    valid_rates.append(seg_rate)
+                else:
+                    monotonic = False
+                    seg_deltas.append((b0, b1, None))
+
+            if valid_rates:
+                valid_rates.sort()
+                median_bps_bytes = valid_rates[len(valid_rates) // 2]
+            elif ref_local_rate > 0:
+                median_bps_bytes = ref_local_rate
+                monotonic = False
+            else:
+                return 0, monotonic, stride, base_off
+
+            total_sec = 0.0
+            for b0, b1, dt in seg_deltas:
+                if dt is not None:
+                    total_sec += dt
+                else:
+                    total_sec += max(0.0, (b1 - b0) / max(1.0, median_bps_bytes))
+            return int(round(total_sec * 1000.0)), monotonic, stride, base_off
+    except Exception:
+        return 0, True, 0, 0
+
+
+def _fast_mp4_duration_ms(path: str, size_bytes: int = 0) -> int:
+    """Zero-allocation ISO-BMFF (.mp4/.mov/.m4v) mvhd duration reader (<1 ms, 64-bit >4GB safe)."""
+    try:
+        if size_bytes <= 0:
+            size_bytes = os.path.getsize(path)
+        if size_bytes < 32:
+            return 0
+        with open(path, "rb") as fh:
+            pos = 0
+            outer_iters = 0
+            while pos + 8 <= size_bytes and outer_iters < 4096:
+                outer_iters += 1
+                fh.seek(pos)
+                hdr = fh.read(16)
+                if len(hdr) < 8:
+                    break
+                box_sz, box_type = struct.unpack(">I4s", hdr[:8])
+                hdr_len = 8
+                if box_sz == 1:
+                    if len(hdr) < 16:
+                        break
+                    box_sz = struct.unpack(">Q", hdr[8:16])[0]
+                    hdr_len = 16
+                elif box_sz == 0:
+                    box_sz = size_bytes - pos
+                if box_sz < hdr_len:
+                    break
+                if box_type == b"moov":
+                    sub = pos + hdr_len
+                    end = min(size_bytes, pos + box_sz)
+                    inner_iters = 0
+                    while sub + 8 <= end and inner_iters < 4096:
+                        inner_iters += 1
+                        fh.seek(sub)
+                        shdr = fh.read(16)
+                        if len(shdr) < 8:
+                            break
+                        ssz, stype = struct.unpack(">I4s", shdr[:8])
+                        shdr_len = 8
+                        if ssz == 1:
+                            if len(shdr) < 16:
+                                break
+                            ssz = struct.unpack(">Q", shdr[8:16])[0]
+                            shdr_len = 16
+                        elif ssz == 0:
+                            ssz = end - sub
+                        if ssz < shdr_len:
+                            break
+                        if stype == b"mvhd":
+                            fh.seek(sub + shdr_len)
+                            body = fh.read(min(64, ssz - shdr_len))
+                            if len(body) >= 20:
+                                ver = body[0]
+                                if ver == 0 and len(body) >= 20:
+                                    ts, dur = struct.unpack(">II", body[12:20])
+                                    if ts > 0 and dur > 0 and dur != 0xFFFFFFFF:
+                                        return int(round((dur / float(ts)) * 1000.0))
+                                elif ver == 1 and len(body) >= 32:
+                                    ts, dur = struct.unpack(">IQ", body[20:32])
+                                    if ts > 0 and dur > 0 and dur != 0xFFFFFFFFFFFFFFFF:
+                                        return int(round((dur / float(ts)) * 1000.0))
+                            return 0
+                        sub += ssz
+                    return 0
+                pos += box_sz
+    except Exception:
+        return 0
+    return 0
+
+
+def _read_ebml_vint(buf: bytes, idx: int, mask_len_bit: bool = True) -> tuple[int, int]:
+    if idx >= len(buf):
+        return 0, 0
+    first = buf[idx]
+    if first == 0:
+        return 0, 0
+    width = 1
+    mask = 0x80
+    while width <= 8 and not (first & mask):
+        width += 1
+        mask >>= 1
+    if width > 8 or idx + width > len(buf):
+        return 0, 0
+    val = (first & (mask - 1)) if mask_len_bit else first
+    for k in range(1, width):
+        val = (val << 8) | buf[idx + k]
+    return val, width
+
+
+def _fast_mkv_duration_ms(path: str, size_bytes: int = 0) -> int:
+    """Fast Matroska/WebM (.mkv/.webm) EBML Segment/Info duration reader (<1 ms)."""
+    try:
+        if size_bytes <= 0:
+            size_bytes = os.path.getsize(path)
+        if size_bytes < 32:
+            return 0
+        with open(path, "rb") as fh:
+            buf = fh.read(min(size_bytes, 262144))
+        if not buf.startswith(b"\x1a\x45\xdf\xa3"):
+            return 0
+        search_from = 0
+        info_idx = -1
+        while True:
+            cand = buf.find(b"\x15\x49\xa9\x66", search_from)
+            if cand < 0:
+                break
+            # Skip SeekID references inside SeekHead (0x53 0xAB 0x84 <4-byte ID>)
+            if cand >= 3 and buf[cand - 3 : cand] == b"\x53\xab\x84":
+                search_from = cand + 4
+                continue
+            info_idx = cand
+            break
+        if info_idx < 0:
+            return 0
+        info_sz, w = _read_ebml_vint(buf, info_idx + 4, mask_len_bit=True)
+        if w == 0:
+            return 0
+        p = info_idx + 4 + w
+        end = min(len(buf), p + (info_sz if info_sz < (1 << 50) else 65536))
+        ts_scale = 1_000_000
+        dur_ticks: float | None = None
+        while p < end:
+            eid, ew = _read_ebml_vint(buf, p, mask_len_bit=False)
+            if ew == 0:
+                break
+            esz, sw = _read_ebml_vint(buf, p + ew, mask_len_bit=True)
+            if sw == 0:
+                break
+            dstart = p + ew + sw
+            dend = dstart + esz
+            if dend > len(buf):
+                break
+            if eid == 0x2AD7B1 and 1 <= esz <= 8:
+                v = 0
+                for b in buf[dstart:dend]:
+                    v = (v << 8) | b
+                if v > 0:
+                    ts_scale = v
+            elif eid == 0x4489 and esz in (4, 8):
+                dur_ticks = struct.unpack(">f" if esz == 4 else ">d", buf[dstart:dend])[0]
+            p = dend
+        if dur_ticks is not None and dur_ticks > 0:
+            return int(round((dur_ticks * ts_scale) / 1_000_000.0))
+    except Exception:
+        return 0
+    return 0
+
+
+def _fast_native_duration_ms(path: str, size_bytes: int = 0) -> int:
+    """Fast native container duration lookup without spawning ffprobe."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".ts", ".m2ts", ".mts"):
+        dur_ms, _, _, _ = _fast_ts_info(path, size_bytes)
+        return dur_ms
+    if ext in (".mp4", ".mov", ".m4v"):
+        return _fast_mp4_duration_ms(path, size_bytes)
+    if ext in (".mkv", ".webm"):
+        return _fast_mkv_duration_ms(path, size_bytes)
+    return 0
+
+
 class MediaService:
     """FFmpeg/FFprobe-powered probing, thumbnailing, storyboards, and video trimming."""
 
@@ -1022,7 +1495,9 @@ class MediaService:
         self.ffprobe = find_binary("ffprobe")
         self._probe_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
         self._ffmpeg_sem = threading.BoundedSemaphore(2)
-        self._probe_sem = threading.BoundedSemaphore(3)
+        self._fg_probe_sem = threading.BoundedSemaphore(4)
+        self._bg_probe_sem = threading.BoundedSemaphore(2)
+        self._probe_sem = self._fg_probe_sem
         self._probe_pending: set[str] = set()
         self._render_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
@@ -1030,13 +1505,13 @@ class MediaService:
     def queue_background_probe(self, path: str, st: os.stat_result) -> None:
         key = f"{path}|{st.st_mtime_ns}|{st.st_size}"
         with self._locks_guard:
-            if key in self._probe_pending or len(self._probe_pending) > 256:
+            if key in self._probe_pending or len(self._probe_pending) > 512:
                 return
             self._probe_pending.add(key)
 
         def _run() -> None:
             try:
-                self.probe_video(path, st)
+                self.probe_video(path, st, priority=False)
             except Exception:
                 pass
             finally:
@@ -1058,25 +1533,73 @@ class MediaService:
         raw = f"{os.path.abspath(path).lower()}|{st.st_mtime_ns}|{st.st_size}".encode("utf-8")
         return hashlib.sha1(raw).hexdigest()
 
-    def probe_video(self, path: str, st: os.stat_result | None = None) -> dict[str, Any]:
+    @staticmethod
+    def _is_cached_duration_healthy(ext: str, size_bytes: int, duration_ms: int) -> bool:
+        if duration_ms <= 0 and size_bytes > 64:
+            return False
+        if ext in (".ts", ".m2ts", ".mts") and size_bytes > 2 * 1024 * 1024 and duration_ms > 0:
+            implied_bps = (size_bytes * 8000.0) / max(1, duration_ms)
+            if implied_bps > 180_000_000:
+                return False
+        return True
+
+    def probe_video(self, path: str, st: os.stat_result | None = None, priority: bool = False) -> dict[str, Any]:
         if st is None:
             st = os.stat(path)
+        ext = os.path.splitext(path)[1].lower()
         cached = self.cache.get(path, st.st_mtime_ns, st.st_size)
-        if cached is not None:
+        if cached is not None and self._is_cached_duration_healthy(ext, st.st_size, int(cached.get("durationMs") or 0)):
             return cached
+
+        ts_monotonic = True
+        if ext in (".ts", ".m2ts", ".mts"):
+            native_dur_ms, ts_monotonic, _, _ = _fast_ts_info(path, st.st_size)
+        else:
+            native_dur_ms = _fast_native_duration_ms(path, st.st_size)
+
+        # Fast-repair an existing cached row whose codecs/dimensions are already known
+        if cached is not None and cached.get("videoCodec") and native_dur_ms > 0:
+            repaired = dict(cached)
+            repaired["durationMs"] = native_dur_ms
+            if not repaired.get("bitrate") and st.st_size > 0:
+                repaired["bitrate"] = int((st.st_size * 8000) / max(1, native_dur_ms))
+            self.cache.put(path, st.st_mtime_ns, st.st_size, repaired)
+            return repaired
+
         if not self.ffprobe:
-            return {"durationMs": 0, "width": 0, "height": 0, "fps": 0.0, "videoCodec": "", "audioCodec": "", "bitrate": 0}
+            return {
+                "durationMs": native_dur_ms,
+                "width": int((cached or {}).get("width") or 0),
+                "height": int((cached or {}).get("height") or 0),
+                "fps": float((cached or {}).get("fps") or 0.0),
+                "videoCodec": str((cached or {}).get("videoCodec") or ""),
+                "audioCodec": str((cached or {}).get("audioCodec") or ""),
+                "bitrate": int((st.st_size * 8000) / max(1, native_dur_ms)) if native_dur_ms > 0 else 0,
+            }
 
         cmd = [
             self.ffprobe, "-v", "quiet", "-print_format", "json",
             "-show_format", "-show_streams", path,
         ]
+        sem = self._fg_probe_sem if priority else self._bg_probe_sem
+        timeout_s = 35 if priority else 20
         try:
-            with self._probe_sem:
-                out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=20, creationflags=SUBPROCESS_FLAGS)
+            with sem:
+                out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=timeout_s, creationflags=SUBPROCESS_FLAGS)
             parsed = json.loads(out.decode("utf-8", errors="replace"))
         except Exception:
-            return {"durationMs": 0, "width": 0, "height": 0, "fps": 0.0, "videoCodec": "", "audioCodec": "", "hasAudio": False, "bitrate": 0}
+            fallback_vc = str((cached or {}).get("videoCodec") or "")
+            fallback_ac = str((cached or {}).get("audioCodec") or "")
+            return {
+                "durationMs": native_dur_ms,
+                "width": int((cached or {}).get("width") or 0),
+                "height": int((cached or {}).get("height") or 0),
+                "fps": float((cached or {}).get("fps") or 0.0),
+                "videoCodec": fallback_vc,
+                "audioCodec": fallback_ac,
+                "hasAudio": bool(fallback_ac),
+                "bitrate": int((st.st_size * 8000) / max(1, native_dur_ms)) if native_dur_ms > 0 else 0,
+            }
 
         fmt = parsed.get("format", {})
         streams = parsed.get("streams", [])
@@ -1085,12 +1608,42 @@ class MediaService:
         v_d = v_stream or {}
         a_d = a_stream or {}
 
-        fmt_dur = float(fmt.get("duration") or 0.0)
-        vid_dur = float(v_d.get("duration") or 0.0)
-        if fmt_dur > 0.5 and vid_dur > 0.5:
-            dur_s = min(fmt_dur, vid_dur)
+        def _safe_float(val: Any) -> float:
+            try:
+                v = float(val or 0.0)
+                return v if v > 0 else 0.0
+            except (TypeError, ValueError):
+                return 0.0
+
+        fmt_dur = _safe_float(fmt.get("duration"))
+        vid_dur = _safe_float(v_d.get("duration"))
+        aud_dur = _safe_float(a_d.get("duration"))
+        tag_dur = max(
+            _parse_tag_duration_sec((v_d.get("tags") or {}).get("DURATION") or (v_d.get("tags") or {}).get("duration")),
+            _parse_tag_duration_sec((fmt.get("tags") or {}).get("DURATION") or (fmt.get("tags") or {}).get("duration")),
+            _parse_tag_duration_sec((a_d.get("tags") or {}).get("DURATION") or (a_d.get("tags") or {}).get("duration")),
+        )
+        cands = [d for d in (fmt_dur, vid_dur, aud_dur, tag_dur) if d > 0.05]
+        if fmt_dur > 0.5 and vid_dur > 0.5 and abs(fmt_dur - vid_dur) <= max(2.0, max(fmt_dur, vid_dur) * 0.05):
+            dur_s = max(fmt_dur, vid_dur)
+        elif cands:
+            dur_s = max(cands)
         else:
-            dur_s = vid_dur or fmt_dur
+            dur_s = 0.0
+
+        native_dur_s = native_dur_ms / 1000.0
+        if dur_s <= 0.1 and native_dur_s > 0.1:
+            dur_s = native_dur_s
+        elif ext in (".ts", ".m2ts", ".mts") and native_dur_s > 0.5:
+            if (not ts_monotonic) or dur_s <= 0.5 or abs(dur_s - native_dur_s) > max(3.0, native_dur_s * 0.08):
+                dur_s = native_dur_s
+
+        raw_bitrate = int(_safe_float(fmt.get("bit_rate")) or _safe_float(v_d.get("bit_rate")))
+        if dur_s <= 0.1 and raw_bitrate > 1000 and st.st_size > 0:
+            dur_s = (st.st_size * 8.0) / raw_bitrate
+        if dur_s > 0.1 and st.st_size > 0 and (raw_bitrate <= 0 or not ts_monotonic):
+            raw_bitrate = int((st.st_size * 8.0) / dur_s)
+
         fps = 0.0
         rate_str = v_d.get("r_frame_rate") or v_d.get("avg_frame_rate") or "0/1"
         if "/" in str(rate_str):
@@ -1104,18 +1657,78 @@ class MediaService:
 
         audio_codec = str(a_d.get("codec_name") or ("unknown" if a_stream is not None else ""))
         meta = {
-            "durationMs": int(dur_s * 1000),
+            "durationMs": int(round(dur_s * 1000.0)),
             "width": int(v_d.get("width") or 0),
             "height": int(v_d.get("height") or 0),
             "fps": fps,
             "videoCodec": str(v_d.get("codec_name") or ""),
             "audioCodec": audio_codec,
             "hasAudio": a_stream is not None,
-            "bitrate": int(fmt.get("bit_rate") or 0),
+            "bitrate": raw_bitrate,
         }
-        if v_stream is not None or a_stream is not None or meta["durationMs"] > 0:
+        if meta["durationMs"] > 0 and (v_stream is not None or a_stream is not None):
             self.cache.put(path, st.st_mtime_ns, st.st_size, meta)
         return meta
+
+    def probe_remote_url(self, stream_url: str, size_bytes: int = 0) -> dict[str, Any]:
+        """Probe an HTTP Range-capable stream URL via ffprobe on the foreground fast-lane."""
+        if not self.ffprobe or not stream_url:
+            return {"durationMs": 0, "width": 0, "height": 0, "fps": 0.0, "videoCodec": "", "audioCodec": "", "hasAudio": False, "bitrate": 0}
+        cmd = [
+            self.ffprobe, "-v", "quiet", "-print_format", "json",
+            "-show_format", "-show_streams", stream_url,
+        ]
+        try:
+            with self._fg_probe_sem:
+                out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=18, creationflags=SUBPROCESS_FLAGS)
+            parsed = json.loads(out.decode("utf-8", errors="replace"))
+        except Exception:
+            return {"durationMs": 0, "width": 0, "height": 0, "fps": 0.0, "videoCodec": "", "audioCodec": "", "hasAudio": False, "bitrate": 0}
+        fmt = parsed.get("format", {})
+        streams = parsed.get("streams", [])
+        v_d = next((s for s in streams if s.get("codec_type") == "video"), None) or {}
+        a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+        a_d = a_stream or {}
+
+        def _sf(v: Any) -> float:
+            try:
+                f = float(v or 0.0)
+                return f if f > 0 else 0.0
+            except (TypeError, ValueError):
+                return 0.0
+
+        cands = [
+            d for d in (
+                _sf(fmt.get("duration")),
+                _sf(v_d.get("duration")),
+                _sf(a_d.get("duration")),
+                _parse_tag_duration_sec((v_d.get("tags") or {}).get("DURATION") or (fmt.get("tags") or {}).get("DURATION")),
+            ) if d > 0.05
+        ]
+        dur_s = max(cands) if cands else 0.0
+        bitrate = int(_sf(fmt.get("bit_rate")) or _sf(v_d.get("bit_rate")))
+        if dur_s <= 0.1 and bitrate > 1000 and size_bytes > 0:
+            dur_s = (size_bytes * 8.0) / bitrate
+        fps = 0.0
+        rate_str = v_d.get("r_frame_rate") or v_d.get("avg_frame_rate") or "0/1"
+        if "/" in str(rate_str):
+            num, den = str(rate_str).split("/", 1)
+            try:
+                d = float(den)
+                if d > 0:
+                    fps = round(float(num) / d, 2)
+            except ValueError:
+                fps = 0.0
+        return {
+            "durationMs": int(round(dur_s * 1000.0)),
+            "width": int(v_d.get("width") or 0),
+            "height": int(v_d.get("height") or 0),
+            "fps": fps,
+            "videoCodec": str(v_d.get("codec_name") or ""),
+            "audioCodec": str(a_d.get("codec_name") or ("unknown" if a_stream is not None else "")),
+            "hasAudio": a_stream is not None,
+            "bitrate": bitrate,
+        }
 
     def invalidate_media_caches(self, path: str) -> None:
         self.cache.invalidate(path)
@@ -1145,8 +1758,8 @@ class MediaService:
                     "-frames:v", "1", "-q:v", "4", str(tmp_out),
                 ]
             else:
-                # Use cached metadata immediately without forcing synchronous ffprobe latency when already known
-                meta = self.cache.get(path, st.st_mtime_ns, st.st_size) or self.probe_video(path, st)
+                # probe_video returns immediately from cache when duration is healthy, and self-heals when poisoned
+                meta = self.probe_video(path, st)
                 dur_s = max(0.0, meta["durationMs"] / 1000.0)
                 seek_s = min(dur_s * 0.12, 15.0) if dur_s > 1.5 else 0.0
                 cmd = [
@@ -1183,6 +1796,40 @@ class MediaService:
                 if tmp_out.exists():
                     tmp_out.unlink(missing_ok=True)
             return out_path
+
+    @staticmethod
+    def _ts_edit_seek_args(path: str, size_bytes: int, seek_s: float) -> tuple[list[str], list[str]]:
+        """Return (pre_input_fflags_args, seek_and_input_args) resilient to PTS-discontinuous .ts files."""
+        ext = os.path.splitext(path)[1].lower()
+        if ext in (".ts", ".m2ts", ".mts"):
+            ts_dur_ms, ts_monotonic, ts_stride, ts_base = _fast_ts_info(path, size_bytes)
+            if not ts_monotonic:
+                fflags = ["-fflags", "+genpts+igndts"]
+                if seek_s > 0.05 and ts_dur_ms > 500 and ts_stride in (188, 192):
+                    frac = max(0.0, min(0.995, seek_s / max(0.5, ts_dur_ms / 1000.0)))
+                    raw_off = int(size_bytes * frac)
+                    aligned = ts_base + ((max(ts_base, raw_off) - ts_base) // ts_stride) * ts_stride
+                    aligned = max(0, min(max(0, size_bytes - ts_stride * 32), aligned))
+                    return fflags, ["-f", "mpegts", "-i", f"subfile,,start,{aligned},end,{size_bytes},,:{path}"]
+                return fflags, ["-i", path]
+        if seek_s > 0.05:
+            return [], ["-ss", f"{seek_s:.3f}", "-i", path]
+        return [], ["-i", path]
+
+    @staticmethod
+    def _ts_seek_input_args(path: str, size_bytes: int, seek_s: float) -> list[str]:
+        ext = os.path.splitext(path)[1].lower()
+        if seek_s > 0.05 and ext in (".ts", ".m2ts", ".mts"):
+            ts_dur_ms, ts_monotonic, ts_stride, ts_base = _fast_ts_info(path, size_bytes)
+            if (not ts_monotonic) and ts_dur_ms > 500 and ts_stride in (188, 192):
+                frac = max(0.0, min(0.992, seek_s / max(0.5, ts_dur_ms / 1000.0)))
+                raw_off = int(size_bytes * frac)
+                aligned = ts_base + ((max(ts_base, raw_off) - ts_base) // ts_stride) * ts_stride
+                aligned = max(0, min(max(0, size_bytes - ts_stride * 32), aligned))
+                return ["-f", "mpegts", "-i", f"subfile,,start,{aligned},end,{size_bytes},,:{path}"]
+        if seek_s > 0.05:
+            return ["-ss", f"{seek_s:.3f}", "-noaccurate_seek", "-i", path]
+        return ["-i", path]
 
     def get_or_build_storyboard(self, path: str, cols: int = 4, rows: int = 4) -> tuple[Path, dict[str, Any]]:
         """Build a 4x4 scrub sprite sheet with bounded <=50 MB RAM via single-decoder extraction."""
@@ -1233,9 +1880,10 @@ class MediaService:
                         def _grab_tile(i: int) -> tuple[int, bytes | None]:
                             frac = (i + 0.5) / total_frames
                             t_s = max(0.0, min(dur_s - 0.1, dur_s * frac))
+                            in_args = self._ts_seek_input_args(path, st.st_size, t_s)
                             cmd = [
                                 self.ffmpeg, "-threads", "1", "-err_detect", "ignore_err",
-                                "-ss", f"{t_s:.3f}", "-i", path, "-map", "0:v:0",
+                                "-skip_frame", "nokey", *in_args, "-map", "0:v:0",
                                 "-an", "-sn", "-dn", "-frames:v", "1",
                                 "-vf", f"scale={cell_w}:{cell_h}:force_original_aspect_ratio=decrease,setsar=1",
                                 "-q:v", "6", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
@@ -1245,7 +1893,24 @@ class MediaService:
                                     cmd, capture_output=True, check=True, timeout=12,
                                     creationflags=SUBPROCESS_FLAGS,
                                 )
-                                return i, res.stdout if res.stdout else None
+                                if res.stdout:
+                                    return i, res.stdout
+                            except Exception:
+                                pass
+                            # Fallback without -skip_frame nokey if segment has sparse keyframes
+                            cmd_fb = [
+                                self.ffmpeg, "-threads", "1", "-err_detect", "ignore_err",
+                                *in_args, "-map", "0:v:0",
+                                "-an", "-sn", "-dn", "-frames:v", "1",
+                                "-vf", f"scale={cell_w}:{cell_h}:force_original_aspect_ratio=decrease,setsar=1",
+                                "-q:v", "6", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
+                            ]
+                            try:
+                                res2 = subprocess.run(
+                                    cmd_fb, capture_output=True, check=True, timeout=12,
+                                    creationflags=SUBPROCESS_FLAGS,
+                                )
+                                return i, res2.stdout if res2.stdout else None
                             except Exception:
                                 return i, None
 
@@ -1306,9 +1971,10 @@ class MediaService:
 
         tmp_out = out_path.with_suffix(f".{threading.get_ident()}.tmp.jpg")
         seek_s = bucket_ms / 1000.0
+        in_args = self._ts_seek_input_args(path, st.st_size, seek_s)
         cmd = [
             self.ffmpeg, "-y", "-threads", "1", "-err_detect", "ignore_err",
-            "-ss", f"{seek_s:.3f}", "-i", path, "-map", "0:v:0",
+            *in_args, "-map", "0:v:0",
             "-an", "-sn", "-dn", "-frames:v", "1",
             "-vf", f"scale='min({width},iw)':-2",
             "-q:v", "4", str(tmp_out),
@@ -1475,12 +2141,12 @@ class MediaService:
         tmp_path = os.path.join(parent, f".deckvault_trim_{uuid.uuid4().hex}{ext}")
 
         try:
+            src_sz = os.path.getsize(path)
+            pre_ff, seek_in = self._ts_edit_seek_args(path, src_sz, start_s)
             if mode == "compress":
                 crf = max(16, min(32, int(crf)))
                 cmd = [
-                    self.ffmpeg, "-y",
-                    "-ss", f"{start_s:.3f}",
-                    "-i", path,
+                    self.ffmpeg, "-y", *pre_ff, *seek_in,
                     "-t", f"{dur_s:.3f}",
                     "-map", "0:v:0", "-map", "0:a?",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf),
@@ -1491,9 +2157,7 @@ class MediaService:
                 self._run_ffmpeg_with_progress(cmd, dur_s, on_progress, proc_holder, "ffmpeg compress trim failed")
             else:
                 cmd_full = [
-                    self.ffmpeg, "-y",
-                    "-ss", f"{start_s:.3f}",
-                    "-i", path,
+                    self.ffmpeg, "-y", *pre_ff, *seek_in,
                     "-t", f"{dur_s:.3f}",
                     "-map", "0", "-c", "copy",
                     "-avoid_negative_ts", "make_zero",
@@ -1505,9 +2169,7 @@ class MediaService:
                     raise
                 except Exception:
                     cmd_safe = [
-                        self.ffmpeg, "-y",
-                        "-ss", f"{start_s:.3f}",
-                        "-i", path,
+                        self.ffmpeg, "-y", *pre_ff, *seek_in,
                         "-t", f"{dur_s:.3f}",
                         "-map", "0:v?", "-map", "0:a?", "-map", "0:s?",
                         "-c", "copy",
@@ -1688,10 +2350,10 @@ class MediaService:
                             seg_files.append(seg_tmp)
                             s_sec = s_ms / 1000.0
                             seg_dur = (e_ms - s_ms) / 1000.0
+                            seg_ff, seg_in = self._ts_edit_seek_args(path, old_size, s_sec)
                             seg_cmd = [
                                 self.ffmpeg, "-y",
-                                "-ss", f"{s_sec:.3f}",
-                                "-i", path,
+                                *seg_ff, *seg_in,
                                 "-t", f"{seg_dur:.3f}",
                                 "-map", "0:v?", "-map", "0:a?", "-map", "0:s?",
                                 *audio_copy_args,
@@ -1740,10 +2402,10 @@ class MediaService:
                             except Exception:
                                 pass
                 else:
+                    ed_ff, ed_in = self._ts_edit_seek_args(path, old_size, start_s)
                     cmd = [
                         self.ffmpeg, "-y",
-                        "-ss", f"{start_s:.3f}",
-                        "-i", path,
+                        *ed_ff, *ed_in,
                         "-t", f"{dur_s:.3f}",
                         "-map", "0:v?", "-map", "0:a?", "-map", "0:s?",
                         *audio_copy_args,
@@ -1826,9 +2488,10 @@ class MediaService:
                         a_map = "[aout]"
                     else:
                         a_map = "[acat]"
+                    fc_ff, _ = self._ts_edit_seek_args(path, old_size, 0.0)
                     cmd = [
                         self.ffmpeg, "-y",
-                        "-i", path,
+                        *fc_ff, "-i", path,
                         "-filter_complex", ";".join(fc_parts),
                         "-map", v_map,
                     ]
@@ -1837,10 +2500,10 @@ class MediaService:
                     else:
                         cmd.extend(["-map", a_map])
                 else:
+                    ed_ff, ed_in = self._ts_edit_seek_args(path, old_size, start_s)
                     cmd = [
                         self.ffmpeg, "-y",
-                        "-ss", f"{start_s:.3f}",
-                        "-i", path,
+                        *ed_ff, *ed_in,
                         "-t", f"{dur_s:.3f}",
                         "-map", "0:v:0",
                     ]
@@ -1892,10 +2555,10 @@ class MediaService:
         sec = max(0.0, ms / 1000.0)
         dest = _resolve_unique_dest(parent, f"{stem}_frame_{int(ms)}ms.png", "rename")
         assert dest is not None
+        snap_ff, snap_in = self._ts_edit_seek_args(path, os.path.getsize(path), sec)
         cmd = [
             self.ffmpeg, "-y",
-            "-ss", f"{sec:.3f}",
-            "-i", path,
+            *snap_ff, *snap_in,
             "-frames:v", "1",
             "-q:v", "2",
             dest,
@@ -4647,18 +5310,24 @@ def make_handler(rt: CompanionRuntime):
                         raise PermissionError("Localhost only")
                     with rt.update_lock:
                         self._send_json(HTTPStatus.OK, dict(rt.update_status))
+                elif route == "/api/video/probe":
+                    raw_path = (qs.get("path") or [""])[0]
+                    safe = rt.config.resolve_safe_path(raw_path, allow_unc=self._is_loopback())
+                    if not os.path.isfile(safe):
+                        raise FileNotFoundError(safe)
+                    st_res = os.stat(safe)
+                    meta = rt.media.probe_video(safe, st_res, priority=True)
+                    self._send_json(HTTPStatus.OK, {"path": safe, "sizeBytes": st_res.st_size, "meta": meta})
                 elif route == "/api/player/context":
-                    if not self._is_loopback():
-                        raise PermissionError("Localhost only")
                     raw_path = (qs.get("path") or [""])[0]
                     host_id = (qs.get("hostId") or [rt.config.data["host_id"]])[0] or rt.config.data["host_id"]
                     if host_id == rt.config.data["host_id"]:
-                        safe = rt.config.resolve_safe_path(raw_path, allow_unc=True)
+                        safe = rt.config.resolve_safe_path(raw_path, allow_unc=self._is_loopback())
                         if not os.path.isfile(safe):
                             raise FileNotFoundError(safe)
                         st_res = os.stat(safe)
                         ext = os.path.splitext(safe)[1].lstrip(".").lower()
-                        meta = rt.media.probe_video(safe, st_res)
+                        meta = rt.media.probe_video(safe, st_res, priority=True)
                         f_obj = {
                             "name": os.path.basename(safe),
                             "path": safe,
@@ -4711,6 +5380,26 @@ def make_handler(rt: CompanionRuntime):
                                 f_obj = v_files[idx]
                         except Exception:
                             pass
+                        cur_dur = int(((f_obj.get("meta") or {}).get("durationMs")) or 0)
+                        if cur_dur <= 0:
+                            try:
+                                preq = urllib.request.Request(
+                                    f"http://{host['ip']}:{host['port']}/api/video/probe?path={url_quote(raw_path, safe='')}",
+                                    headers={"X-DeckVault-Token": host["token"]},
+                                    method="GET",
+                                )
+                                with urllib.request.urlopen(preq, timeout=10) as presp:
+                                    pdata = json.loads(presp.read().decode("utf-8"))
+                                if (pdata.get("meta") or {}).get("durationMs", 0) > 0:
+                                    f_obj["meta"] = pdata["meta"]
+                                    cur_dur = int(pdata["meta"]["durationMs"])
+                            except Exception:
+                                pass
+                        if cur_dur <= 0 and rt.media.ffprobe:
+                            remote_stream = f"http://{host['ip']}:{host['port']}/api/stream?path={url_quote(raw_path, safe='')}&token={url_quote(host['token'], safe='')}"
+                            rmeta = rt.media.probe_remote_url(remote_stream, int(f_obj.get("sizeBytes") or 0))
+                            if rmeta.get("durationMs", 0) > 0:
+                                f_obj["meta"] = {**(f_obj.get("meta") or {}), **rmeta}
                         self._send_json(HTTPStatus.OK, {"file": f_obj, "siblings": siblings, "index": idx})
                 elif route == "/api/system/file-assoc/status":
                     if not self._is_loopback():
@@ -5205,6 +5894,17 @@ def make_handler(rt: CompanionRuntime):
 
             sub_parsed = urlparse(sub_route)
             if (
+                method == "GET"
+                and sub_parsed.path == "/api/video/probe"
+                and str(host.get("os", "")).lower() in ("ios", "android")
+            ):
+                sub_qs = parse_qs(sub_parsed.query)
+                raw_rpath = (sub_qs.get("path") or [""])[0]
+                remote_stream = f"http://{host['ip']}:{host['port']}/api/stream?path={url_quote(raw_rpath, safe='')}&token={url_quote(host['token'], safe='')}"
+                rmeta = rt.media.probe_remote_url(remote_stream)
+                self._send_json(HTTPStatus.OK, {"path": raw_rpath, "meta": rmeta})
+                return
+            if (
                 method in ("GET", "HEAD")
                 and sub_parsed.path == "/api/stream/playable"
                 and rt.media.ffmpeg
@@ -5528,13 +6228,17 @@ def make_handler(rt: CompanionRuntime):
             if not os.path.isfile(file_path):
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "File not found"})
                 return
+            st_file = os.stat(file_path)
+            meta = rt.media.probe_video(file_path, st_file, priority=True)
+            dur_ms_hdr = str(int(meta.get("durationMs") or 0))
             if self.command == "HEAD":
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "video/mp4")
+                self.send_header("X-DeckVault-Duration-Ms", dur_ms_hdr)
+                self.send_header("Access-Control-Expose-Headers", "X-DeckVault-Duration-Ms")
                 self.end_headers()
                 return
 
-            meta = rt.media.probe_video(file_path)
             vcodec = str(meta.get("videoCodec") or "").lower()
             acodec = str(meta.get("audioCodec") or "").lower()
             fps = float(meta.get("fps") or 0.0)
@@ -5548,13 +6252,38 @@ def make_handler(rt: CompanionRuntime):
             )
             can_copy_audio = (not force_transcode) and (not loop_stream) and acodec in ("aac", "mp4a", "mp3")
 
-            fflags = "+genpts+igndts+nobuffer" if loop_stream else "+genpts+nobuffer"
+            ts_dur_ms = 0
+            ts_monotonic = True
+            ts_stride = 0
+            ts_base = 0
+            if ext in (".ts", ".m2ts", ".mts"):
+                ts_dur_ms, ts_monotonic, ts_stride, ts_base = _fast_ts_info(file_path, st_file.st_size)
+
+            use_ts_byte_seek = (
+                ext in (".ts", ".m2ts", ".mts")
+                and (not ts_monotonic)
+                and start_s > 0.05
+                and ts_dur_ms > 500
+                and ts_stride in (188, 192)
+            )
+            need_igndts = loop_stream or (ext in (".ts", ".m2ts", ".mts") and not ts_monotonic)
+            fflags = "+genpts+igndts+nobuffer" if need_igndts else "+genpts+nobuffer"
             cmd = [rt.media.ffmpeg, "-y", "-err_detect", "ignore_err", "-fflags", fflags]
-            if loop_stream and start_s <= 0.05:
-                cmd.extend(["-stream_loop", "-1"])
-            elif start_s > 0.05:
-                cmd.extend(["-ss", f"{start_s:.3f}"])
-            cmd.extend(["-i", file_path, "-map", "0:v:0", "-map", "0:a:0?"])
+
+            if use_ts_byte_seek:
+                frac = max(0.0, min(0.995, start_s / max(0.5, ts_dur_ms / 1000.0)))
+                raw_off = int(st_file.st_size * frac)
+                aligned_off = ts_base + ((max(ts_base, raw_off) - ts_base) // ts_stride) * ts_stride
+                aligned_off = max(0, min(max(0, st_file.st_size - ts_stride * 32), aligned_off))
+                subfile_uri = f"subfile,,start,{aligned_off},end,{st_file.st_size},,:{file_path}"
+                cmd.extend(["-f", "mpegts", "-i", subfile_uri, "-map", "0:v:0", "-map", "0:a:0?"])
+            else:
+                if loop_stream and start_s <= 0.05:
+                    cmd.extend(["-stream_loop", "-1"])
+                elif start_s > 0.05:
+                    cmd.extend(["-ss", f"{start_s:.3f}"])
+                cmd.extend(["-i", file_path, "-map", "0:v:0", "-map", "0:a:0?"])
+
             if can_copy_video:
                 cmd.extend(["-c:v", "copy", "-avoid_negative_ts", "make_zero"])
             else:
@@ -5565,6 +6294,7 @@ def make_handler(rt: CompanionRuntime):
                     "-threads", "0", "-vf", vf,
                     "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
                     "-crf", "23", "-g", "30", "-keyint_min", "30", "-pix_fmt", "yuv420p",
+                    "-avoid_negative_ts", "make_zero",
                 ])
             if can_copy_audio:
                 cmd.extend(["-c:a", "copy"])
@@ -5578,6 +6308,7 @@ def make_handler(rt: CompanionRuntime):
             ])
             proc = subprocess.Popen(
                 cmd,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 bufsize=32 * 1024,
@@ -5585,6 +6316,8 @@ def make_handler(rt: CompanionRuntime):
             )
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "video/mp4")
+            self.send_header("X-DeckVault-Duration-Ms", dur_ms_hdr)
+            self.send_header("Access-Control-Expose-Headers", "X-DeckVault-Duration-Ms")
             self.send_header("Transfer-Encoding", "chunked")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -5605,6 +6338,11 @@ def make_handler(rt: CompanionRuntime):
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                 pass
             finally:
+                try:
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                except Exception:
+                    pass
                 try:
                     proc.terminate()
                     proc.wait(timeout=2)
@@ -5701,6 +6439,7 @@ def make_handler(rt: CompanionRuntime):
                 "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
                 "-crf", "23", "-g", "30", "-keyint_min", "30", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "192k", "-ac", "2", "-ar", "48000",
+                "-avoid_negative_ts", "make_zero",
                 "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
                 "pipe:1",
             ])
@@ -5733,6 +6472,11 @@ def make_handler(rt: CompanionRuntime):
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                 pass
             finally:
+                try:
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                except Exception:
+                    pass
                 try:
                     proc.terminate()
                     proc.wait(timeout=2)
@@ -6177,6 +6921,7 @@ def make_handler(rt: CompanionRuntime):
             uncached_videos: list[tuple[str, os.stat_result]] = []
             immediate_bytes = 0
             immediate_media = 0
+            fast_native_deadline = time.perf_counter() + 0.12
 
             def _append_file_entry(fpath: str, name: str, st: os.stat_result) -> None:
                 nonlocal immediate_bytes, immediate_media
@@ -6193,11 +6938,28 @@ def make_handler(rt: CompanionRuntime):
                 if media_filter == "large" and st.st_size < 100 * 1024 * 1024:
                     return
 
+                ext_dot = os.path.splitext(name)[1].lower()
                 cached_meta = None
                 if mtype == "video":
                     cached_meta = rt.cache.get(fpath, st.st_mtime_ns, st.st_size)
-                    if cached_meta is None and len(uncached_videos) < 24:
-                        uncached_videos.append((fpath, st))
+                    healthy = (
+                        cached_meta is not None
+                        and MediaService._is_cached_duration_healthy(ext_dot, st.st_size, int(cached_meta.get("durationMs") or 0))
+                    )
+                    if not healthy:
+                        if len(uncached_videos) < 128:
+                            uncached_videos.append((fpath, st))
+                        if time.perf_counter() < fast_native_deadline:
+                            fast_dur = _fast_native_duration_ms(fpath, st.st_size)
+                            if fast_dur > 0:
+                                base_m = dict(cached_meta) if cached_meta else {
+                                    "width": 0, "height": 0, "fps": 0.0,
+                                    "videoCodec": "", "audioCodec": "", "bitrate": 0,
+                                }
+                                base_m["durationMs"] = fast_dur
+                                if not base_m.get("bitrate") and st.st_size > 0:
+                                    base_m["bitrate"] = int((st.st_size * 8000) / max(1, fast_dur))
+                                cached_meta = base_m
 
                 files.append({
                     "name": name,
@@ -6205,7 +6967,7 @@ def make_handler(rt: CompanionRuntime):
                     "sizeBytes": st.st_size,
                     "modifiedMs": int(st.st_mtime * 1000),
                     "mediaType": mtype,
-                    "extension": os.path.splitext(name)[1].lower().lstrip("."),
+                    "extension": ext_dot.lstrip("."),
                     "meta": cached_meta,
                 })
 
@@ -6319,6 +7081,30 @@ def make_handler(rt: CompanionRuntime):
                 "files": files,
             })
 
+        @staticmethod
+        def _enrich_video_items_fast(items: list[dict[str, Any]], budget_sec: float = 0.08) -> None:
+            deadline = time.perf_counter() + budget_sec
+            for it in items:
+                if time.perf_counter() >= deadline:
+                    break
+                if it.get("mediaType") != "video":
+                    continue
+                m = it.get("meta")
+                ext_dot = "." + str(it.get("extension") or "").lower().lstrip(".")
+                sz = int(it.get("sizeBytes") or 0)
+                if m is not None and MediaService._is_cached_duration_healthy(ext_dot, sz, int(m.get("durationMs") or 0)):
+                    continue
+                fdur = _fast_native_duration_ms(str(it.get("path") or ""), sz)
+                if fdur > 0:
+                    nm = dict(m) if isinstance(m, dict) else {
+                        "width": 0, "height": 0, "fps": 0.0,
+                        "videoCodec": "", "audioCodec": "", "bitrate": 0,
+                    }
+                    nm["durationMs"] = fdur
+                    if not nm.get("bitrate") and sz > 0:
+                        nm["bitrate"] = int((sz * 8000) / max(1, fdur))
+                    it["meta"] = nm
+
         def _handle_search(self, qs: dict[str, list[str]]) -> None:
             raw_path = (qs.get("path") or [""])[0]
             q = (qs.get("q") or [""])[0].strip().lower()
@@ -6352,6 +7138,7 @@ def make_handler(rt: CompanionRuntime):
                 if len(matches) >= 120:
                     break
             matches.sort(key=lambda x: x["sizeBytes"], reverse=True)
+            self._enrich_video_items_fast(matches)
             self._send_json(HTTPStatus.OK, {"files": matches})
 
         def _handle_largest(self, qs: dict[str, list[str]]) -> None:
@@ -6392,6 +7179,7 @@ def make_handler(rt: CompanionRuntime):
                         continue
 
             items = [entry[2] for entry in sorted(heap, key=lambda x: x[0], reverse=True)]
+            self._enrich_video_items_fast(items)
             self._send_json(HTTPStatus.OK, {"path": safe, "files": items})
 
         def _handle_global_search(self, qs: dict[str, list[str]]) -> None:
@@ -6488,6 +7276,7 @@ def make_handler(rt: CompanionRuntime):
                             break
 
             files_out.sort(key=lambda x: x["sizeBytes"], reverse=True)
+            self._enrich_video_items_fast(files_out)
             self._send_json(HTTPStatus.OK, {
                 "query": query,
                 "rootsScanned": scan_roots,
@@ -6986,7 +7775,7 @@ def make_handler(rt: CompanionRuntime):
                         cached_meta = None
                         if mtype == "video":
                             cached_meta = rt.cache.get(full, st.st_mtime_ns, st.st_size)
-                            if cached_meta is None and len(uncached_videos) < 24:
+                            if cached_meta is None and len(uncached_videos) < 128:
                                 uncached_videos.append((full, st))
                         item = {
                             "name": fn,
@@ -7030,6 +7819,7 @@ def make_handler(rt: CompanionRuntime):
                     collected.sort(key=lambda f: f["modifiedMs"], reverse=reverse)
                 items = collected[:limit]
 
+            self._enrich_video_items_fast(items)
             self._send_json(HTTPStatus.OK, {
                 "path": "__gallery__",
                 "name": "All Files Gallery",

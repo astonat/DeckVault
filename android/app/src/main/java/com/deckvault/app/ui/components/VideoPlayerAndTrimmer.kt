@@ -428,8 +428,19 @@ fun VideoPlayerAndTrimmerOverlay(
         if (usedCompatibilityFallback) (liveTranscodeBaseMs + engineCurrentRawPosMs()) else engineCurrentRawPosMs()
 
     fun engineDurationMs(): Long = when (activeEngine) {
-        VideoEngineMode.VLC -> vlcSession?.second?.length?.takeIf { it > 0L } ?: durationMs
-        VideoEngineMode.EXO -> exoPlayer?.duration?.takeIf { it > 0L && it != C.TIME_UNSET } ?: durationMs
+        VideoEngineMode.VLC -> {
+            val rawLen = vlcSession?.second?.length?.takeIf { it > 0L } ?: 0L
+            val isTsContainer = lowerExt in setOf("ts", "mts", "m2ts")
+            val suspiciousShrink = isTsContainer && durationMs > 5_000L && rawLen in 1L until ((durationMs * 3L) / 4L)
+            if (rawLen > 0L && !suspiciousShrink) rawLen else durationMs
+        }
+        VideoEngineMode.EXO -> {
+            if (usedCompatibilityFallback) {
+                durationMs
+            } else {
+                exoPlayer?.duration?.takeIf { it > 0L && it != C.TIME_UNSET } ?: durationMs
+            }
+        }
     }
 
     fun engineIsPlaying(): Boolean = when (activeEngine) {
@@ -459,7 +470,8 @@ fun VideoPlayerAndTrimmerOverlay(
             VideoEngineMode.VLC -> runCatching {
                 val vp = vlcSession?.second ?: return@runCatching
                 val len = vp.length
-                if (len > 0L) {
+                val lenReliable = len > 0L && (durationMs <= 0L || kotlin.math.abs(len - durationMs) <= (durationMs * 0.12).toLong().coerceAtLeast(5_000L))
+                if (lenReliable) {
                     vp.setTime(safe, false)
                 } else if (durationMs > 0L && vp.isSeekable) {
                     val frac = (safe.toFloat() / durationMs.toFloat()).coerceIn(0f, 0.999f)
@@ -539,7 +551,11 @@ fun VideoPlayerAndTrimmerOverlay(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
-                    val dur = player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: durationMs
+                    val dur = if (!usedCompatibilityFallback) {
+                        player.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: durationMs
+                    } else {
+                        durationMs
+                    }
                     if (dur > 0) {
                         durationMs = dur
                         if (studioEndMs <= 0L) studioEndMs = dur
@@ -676,11 +692,11 @@ fun VideoPlayerAndTrimmerOverlay(
                             vlcPlayer.pause()
                             isPlaying = false
                         } else if (!resumeApplied && pendingEngineResumeMs > 2000L) {
-                            val dur = vlcPlayer.length
+                            val dur = engineDurationMs()
                             if (dur <= 0L || dur > pendingEngineResumeMs + 3000L) {
                                 resumeApplied = true
                                 if (vlcPlayer.isSeekable) {
-                                    vlcPlayer.setTime(pendingEngineResumeMs, false)
+                                    engineSeekRaw(pendingEngineResumeMs)
                                     gestureHudTitle = "Resumed"
                                     gestureHudSub = Formatters.formatDuration(pendingEngineResumeMs)
                                     gestureHudFraction = -1f
@@ -696,7 +712,9 @@ fun VideoPlayerAndTrimmerOverlay(
                         isBuffering = false
                     }
                     VlcMediaPlayer.Event.LengthChanged -> {
-                        if (evLen > 0L) {
+                        val isTsContainer = lowerExt in setOf("ts", "mts", "m2ts")
+                        val suspiciousShrink = isTsContainer && durationMs > 5_000L && evLen < (durationMs * 3L) / 4L
+                        if (evLen > 0L && !suspiciousShrink) {
                             durationMs = evLen
                             if (studioEndMs <= 0L) studioEndMs = evLen
                         }
@@ -704,14 +722,18 @@ fun VideoPlayerAndTrimmerOverlay(
                     VlcMediaPlayer.Event.PositionChanged -> {
                         if (!isSliderDragging && evPos in 0f..1f) {
                             vlcPositionFrac = evPos
-                            if (durationMs > 0L && (vlcPlayer.length <= 0L || vlcPlayer.time <= 0L)) {
+                            val vlcLen = vlcPlayer.length
+                            val lenBroken = vlcLen <= 0L || (durationMs > 5_000L && vlcLen < (durationMs * 3L) / 4L)
+                            if (durationMs > 0L && (lenBroken || vlcPlayer.time <= 0L)) {
                                 currentPosMs = (evPos * durationMs).toLong()
                             }
                         }
                     }
                     VlcMediaPlayer.Event.TimeChanged -> {
                         if (!isSliderDragging && evTime >= 0L) {
-                            if (durationMs <= 0L || evTime <= durationMs + 3000L) {
+                            val vlcLen = vlcPlayer.length
+                            val lenBroken = durationMs > 5_000L && (vlcLen <= 0L || vlcLen < (durationMs * 3L) / 4L)
+                            if (!lenBroken && (durationMs <= 0L || evTime <= durationMs + 3000L)) {
                                 currentPosMs = evTime
                             }
                             val p = runCatching { vlcPlayer.position }.getOrDefault(0f)
@@ -878,9 +900,11 @@ fun VideoPlayerAndTrimmerOverlay(
     // Sync metadata when background FFprobe/MediaExtractor resolves missing duration/resolution (e.g. .ts)
     LaunchedEffect(file.path, file.meta?.durationMs, file.meta?.width, file.meta?.height) {
         val mDur = file.meta?.durationMs ?: 0L
-        if (mDur > 0L && durationMs <= 0L) {
+        val isTsContainer = lowerExt in setOf("ts", "mts", "m2ts")
+        if (mDur > 0L && (durationMs <= 0L || (isTsContainer && mDur > (durationMs * 4L) / 3L))) {
+            val prevDur = durationMs
             durationMs = mDur
-            if (studioEndMs <= 0L) studioEndMs = mDur
+            if (studioEndMs <= 0L || studioEndMs == prevDur) studioEndMs = mDur
         }
         val mw = file.meta?.width ?: 0
         val mh = file.meta?.height ?: 0
@@ -900,6 +924,7 @@ fun VideoPlayerAndTrimmerOverlay(
                 if (activeEngine == VideoEngineMode.VLC) {
                     val vp = vlcSession?.second
                     val rawLen = runCatching { vp?.length ?: 0L }.getOrDefault(0L)
+                    val lenBroken = durationMs > 5_000L && (rawLen <= 0L || rawLen < (durationMs * 3L) / 4L)
                     val posFrac = runCatching { vp?.position ?: 0f }.getOrDefault(0f).coerceIn(0f, 1f)
                     if (posFrac > 0f || !isPlaying) vlcPositionFrac = posFrac
                     val rawTime = runCatching { vp?.time ?: -1L }.getOrDefault(-1L)
@@ -909,9 +934,9 @@ fun VideoPlayerAndTrimmerOverlay(
                         if (studioEndMs <= 0L) studioEndMs = est
                     }
                     currentPosMs = when {
-                        durationMs > 0L && rawLen > 0L && rawTime in 0L..(durationMs + 3000L) -> rawTime
+                        !lenBroken && durationMs > 0L && rawLen > 0L && rawTime in 0L..(durationMs + 3000L) -> rawTime
                         durationMs > 0L && posFrac > 0f -> (posFrac * durationMs).toLong()
-                        rawTime in 0L..43_200_000L && (durationMs <= 0L || rawTime <= durationMs + 3000L) -> rawTime
+                        !lenBroken && rawTime in 0L..43_200_000L && (durationMs <= 0L || rawTime <= durationMs + 3000L) -> rawTime
                         else -> currentPosMs
                     }
                 } else {

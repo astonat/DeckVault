@@ -322,10 +322,19 @@ function fmtRes(w, h){
   return m + "p";
 }
 
+function hostApiUrl(hostId, route){
+  if(!hostId || hostId === st.localHostId) return route;
+  return `/api/fleet/proxy?hostId=${encodeURIComponent(hostId)}&route=${encodeURIComponent(route)}`;
+}
 function hostMediaUrl(hostId, route, qsObj){
   const q = new URLSearchParams(Object.assign({}, qsObj, {token: st.token})).toString();
   if(!hostId || hostId === st.localHostId) return `${route}?${q}`;
   return `/api/fleet/proxy?hostId=${encodeURIComponent(hostId)}&route=${encodeURIComponent(route + "?" + q)}&token=${encodeURIComponent(st.token)}`;
+}
+function reliableVidDur(v){
+  if(!v || st.isTranscode) return 0;
+  const fd = v.duration;
+  return (Number.isFinite(fd) && fd > 0.1) ? fd : 0;
 }
 async function apiFetch(url, opts={}){
   const headers = Object.assign({}, opts.headers || {});
@@ -394,12 +403,13 @@ function startTranscodeStream(startSec=0, force=false){
 }
 
 function seekTo(sec){
-  const d = Math.max(0.1, st.durationSec || 1);
-  const clamped = Math.max(0, Math.min(d, sec));
+  const v = document.getElementById("vidEl");
+  const knownDur = st.durationSec > 0.1 ? st.durationSec : reliableVidDur(v);
+  const clamped = knownDur > 0.1 ? Math.max(0, Math.min(knownDur, sec)) : Math.max(0, sec);
   if(st.isTranscode){
     startTranscodeStream(clamped, st.forceTranscode);
   }else{
-    document.getElementById("vidEl").currentTime = clamped;
+    v.currentTime = clamped;
   }
   updateHud();
 }
@@ -456,16 +466,21 @@ window.addEventListener("resize", layoutVideo);
 
 function updateHud(){
   const v = document.getElementById("vidEl");
-  const d = Math.max(0.01, st.durationSec || v.duration || 1);
+  const knownDur = st.durationSec > 0.1 ? st.durationSec : reliableVidDur(v);
   const cur = currentAbsSec();
   if(!st.draggingSeek){
-    document.getElementById("tlFill").style.width = Math.max(0, Math.min(100, (cur / d) * 100)).toFixed(2) + "%";
-    const rightTxt = st.showRemaining ? ("-" + fmtTime(Math.max(0, d - cur))) : fmtTime(d);
-    document.getElementById("timeLbl").textContent = `${fmtTime(cur)} / ${rightTxt}`;
+    if(knownDur > 0.1){
+      document.getElementById("tlFill").style.width = Math.max(0, Math.min(100, (cur / knownDur) * 100)).toFixed(2) + "%";
+      const rightTxt = st.showRemaining ? ("-" + fmtTime(Math.max(0, knownDur - cur))) : fmtTime(knownDur);
+      document.getElementById("timeLbl").textContent = `${fmtTime(cur)} / ${rightTxt}`;
+    }else{
+      document.getElementById("tlFill").style.width = "0%";
+      document.getElementById("timeLbl").textContent = `${fmtTime(cur)} / ...`;
+    }
   }
   const bufEl = document.getElementById("tlBuf");
   if(bufEl){
-    if(st.isTranscode || v.buffered.length === 0){
+    if(st.isTranscode || knownDur <= 0.1 || v.buffered.length === 0){
       bufEl.style.width = "0%";
     }else{
       let bend = 0;
@@ -475,14 +490,14 @@ function updateHud(){
           break;
         }
       }
-      bufEl.style.width = Math.max(0, Math.min(100, (bend / d) * 100)).toFixed(1) + "%";
+      bufEl.style.width = Math.max(0, Math.min(100, (bend / knownDur) * 100)).toFixed(1) + "%";
     }
   }
   const abEl = document.getElementById("tlAb");
-  if(st.abA !== null && st.abB !== null && st.abB > st.abA + 0.1){
+  if(knownDur > 0.1 && st.abA !== null && st.abB !== null && st.abB > st.abA + 0.1){
     abEl.style.display = "block";
-    abEl.style.left = ((st.abA / d) * 100).toFixed(2) + "%";
-    abEl.style.width = (((st.abB - st.abA) / d) * 100).toFixed(2) + "%";
+    abEl.style.left = ((st.abA / knownDur) * 100).toFixed(2) + "%";
+    abEl.style.width = (((st.abB - st.abA) / knownDur) * 100).toFixed(2) + "%";
     if(!v.seeking && (cur >= st.abB || cur < st.abA - 0.35)) seekTo(st.abA);
   }else{
     abEl.style.display = "none";
@@ -680,6 +695,8 @@ async function loadVideo(path, hostId=""){
   st.rotate = 0; st.flipH = false; st.flipV = false;
   renderOptionChips();
 
+  st.loadSeq = (st.loadSeq || 0) + 1;
+  const loadSeq = st.loadSeq;
   let ctx = null;
   try{
     ctx = await apiFetch("/api/player/context?" + new URLSearchParams({path, hostId: st.hostId}).toString());
@@ -690,7 +707,34 @@ async function loadVideo(path, hostId=""){
   st.durationSec = (st.file.meta?.durationMs || 0) / 1000.0;
   document.getElementById("tlFill").style.width = "0%";
   document.getElementById("tlBuf").style.width = "0%";
-  document.getElementById("timeLbl").textContent = `0:00 / ${fmtTime(st.durationSec || 0)}`;
+  document.getElementById("timeLbl").textContent = st.durationSec > 0.1
+    ? `0:00 / ${fmtTime(st.durationSec)}`
+    : "0:00 / ...";
+  if(st.durationSec <= 0.1){
+    const retryProbe = (idx) => {
+      const delays = [0, 1200, 3000, 6000];
+      if(idx >= delays.length || st.loadSeq !== loadSeq || st.path !== path || st.durationSec > 0.1) return;
+      apiFetch(hostApiUrl(st.hostId, "/api/video/probe?" + new URLSearchParams({path}).toString()))
+        .then(pr => {
+          if(st.loadSeq !== loadSeq || st.path !== path) return;
+          const dm = pr?.meta?.durationMs || 0;
+          if(dm > 0){
+            st.file.meta = Object.assign({}, st.file.meta || {}, pr.meta);
+            st.durationSec = dm / 1000.0;
+            updateHud();
+            layoutVideo();
+          }else if(idx + 1 < delays.length){
+            setTimeout(() => retryProbe(idx + 1), delays[idx + 1]);
+          }
+        })
+        .catch(() => {
+          if(idx + 1 < delays.length && st.loadSeq === loadSeq){
+            setTimeout(() => retryProbe(idx + 1), delays[idx + 1]);
+          }
+        });
+    };
+    retryProbe(0);
+  }
 
   document.title = st.file.name + " — DeckVault Player";
   document.getElementById("vidTitle").textContent = st.file.name;
@@ -789,8 +833,10 @@ function initInteractions(){
   v.onseeked = updateHud;
   v.onprogress = updateHud;
   v.onloadedmetadata = ()=>{
-    const d = Math.max(0.1, st.isTranscode ? (st.durationSec || v.duration || 1) : (v.duration || st.durationSec || 1));
-    st.durationSec = d;
+    const fd = reliableVidDur(v);
+    if(!st.isTranscode && fd > 0.1){
+      st.durationSec = st.durationSec > 0.5 ? Math.max(st.durationSec, fd) : fd;
+    }
     updateHud(); layoutVideo();
   };
   v.onloadeddata = ()=>{
@@ -818,7 +864,7 @@ function initInteractions(){
     document.getElementById("timeLbl").textContent = `${fmtTime(targetSec)} / ${rightTxt}`;
   };
   tl.onmousemove = (e) => {
-    const d = st.durationSec || v.duration || 0; if(!d || !st.path) return;
+    const d = st.durationSec > 0.1 ? st.durationSec : reliableVidDur(v); if(!d || !st.path) return;
     const r = tl.getBoundingClientRect(), frac = fracFromEv(e);
     const idx = Math.floor(frac * 16), col = idx % 4, row = Math.floor(idx / 4);
     tip.style.display = "flex";
@@ -850,7 +896,7 @@ function initInteractions(){
   tl.onmouseleave = ()=>{ if(!st.draggingSeek) tip.style.display = "none"; };
   tl.onmousedown = (e)=>{
     if(e.button !== 0) return;
-    const d = st.durationSec || v.duration || 0; if(!d) return;
+    const d = st.durationSec > 0.1 ? st.durationSec : reliableVidDur(v); if(!d) return;
     const frac = fracFromEv(e);
     st.draggingSeek = true;
     previewDragAt(frac, d);
@@ -861,7 +907,7 @@ function initInteractions(){
   };
   window.addEventListener("mousemove", (e)=>{
     if(!st.draggingSeek) return;
-    const d = st.durationSec || v.duration || 0; if(!d) return;
+    const d = st.durationSec > 0.1 ? st.durationSec : reliableVidDur(v); if(!d) return;
     const frac = fracFromEv(e);
     previewDragAt(frac, d);
     if(!st.isTranscode && !st.seekRaf){
