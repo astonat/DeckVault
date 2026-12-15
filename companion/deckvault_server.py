@@ -1480,7 +1480,21 @@ def _fast_native_duration_ms(path: str, size_bytes: int = 0) -> int:
         dur_ms, _, _, _ = _fast_ts_info(path, size_bytes)
         return dur_ms
     if ext in (".mp4", ".mov", ".m4v"):
-        return _fast_mp4_duration_ms(path, size_bytes)
+        dur = _fast_mp4_duration_ms(path, size_bytes)
+        if dur > 0:
+            return dur
+        # Sniff actual container header in case a WebM/MKV or TS file was saved with a .mp4 extension
+        try:
+            with open(path, "rb") as fh:
+                hdr = fh.read(16)
+            if hdr.startswith(b"\x1a\x45\xdf\xa3"):
+                return _fast_mkv_duration_ms(path, size_bytes)
+            if len(hdr) >= 1 and hdr[0] == 0x47:
+                ts_dur, _, _, _ = _fast_ts_info(path, size_bytes)
+                return ts_dur
+        except OSError:
+            pass
+        return 0
     if ext in (".mkv", ".webm"):
         return _fast_mkv_duration_ms(path, size_bytes)
     return 0
@@ -1495,6 +1509,9 @@ class MediaService:
         self.ffprobe = find_binary("ffprobe")
         self._probe_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
         self._ffmpeg_sem = threading.BoundedSemaphore(2)
+        self._scrub_sem = threading.BoundedSemaphore(4)
+        self._scrub_cache: dict[str, bytes] = {}
+        self._scrub_cache_lock = threading.Lock()
         self._fg_probe_sem = threading.BoundedSemaphore(4)
         self._bg_probe_sem = threading.BoundedSemaphore(2)
         self._probe_sem = self._fg_probe_sem
@@ -1638,12 +1655,6 @@ class MediaService:
             if (not ts_monotonic) or dur_s <= 0.5 or abs(dur_s - native_dur_s) > max(3.0, native_dur_s * 0.08):
                 dur_s = native_dur_s
 
-        raw_bitrate = int(_safe_float(fmt.get("bit_rate")) or _safe_float(v_d.get("bit_rate")))
-        if dur_s <= 0.1 and raw_bitrate > 1000 and st.st_size > 0:
-            dur_s = (st.st_size * 8.0) / raw_bitrate
-        if dur_s > 0.1 and st.st_size > 0 and (raw_bitrate <= 0 or not ts_monotonic):
-            raw_bitrate = int((st.st_size * 8.0) / dur_s)
-
         fps = 0.0
         rate_str = v_d.get("r_frame_rate") or v_d.get("avg_frame_rate") or "0/1"
         if "/" in str(rate_str):
@@ -1654,6 +1665,24 @@ class MediaService:
                     fps = round(float(num) / d, 2)
             except ValueError:
                 fps = 0.0
+
+        # Fallback 1: nb_frames / fps when container omits Duration header
+        if dur_s <= 0.1 and fps > 0.5:
+            nb_frames = _safe_float(v_d.get("nb_frames") or v_d.get("nb_read_frames"))
+            if nb_frames > 1:
+                dur_s = nb_frames / fps
+
+        # Fallback 2: Fast zero-decode stream-copy demux for headerless WebM/MKV/fMP4/ComfyUI files
+        if dur_s <= 0.1 and self.ffmpeg and (v_stream is not None or a_stream is not None):
+            demux_s = self._demux_duration_sec(path, timeout_s=12 if priority else 8)
+            if demux_s > 0.05:
+                dur_s = demux_s
+
+        raw_bitrate = int(_safe_float(fmt.get("bit_rate")) or _safe_float(v_d.get("bit_rate")))
+        if dur_s <= 0.1 and raw_bitrate > 1000 and st.st_size > 0:
+            dur_s = (st.st_size * 8.0) / raw_bitrate
+        if dur_s > 0.1 and st.st_size > 0 and (raw_bitrate <= 0 or not ts_monotonic):
+            raw_bitrate = int((st.st_size * 8.0) / dur_s)
 
         audio_codec = str(a_d.get("codec_name") or ("unknown" if a_stream is not None else ""))
         meta = {
@@ -1670,17 +1699,51 @@ class MediaService:
             self.cache.put(path, st.st_mtime_ns, st.st_size, meta)
         return meta
 
+    def _demux_duration_sec(self, path: str, timeout_s: int = 12) -> float:
+        """Zero-decode packet demux to recover exact duration for headerless WebM/MKV/fMP4 files."""
+        if not self.ffmpeg:
+            return 0.0
+        cmd = [
+            self.ffmpeg, "-v", "info", "-err_detect", "ignore_err",
+            "-i", path, "-c", "copy", "-f", "null", "-",
+        ]
+        try:
+            with self._fg_probe_sem:
+                res = subprocess.run(
+                    cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE, timeout=timeout_s, creationflags=SUBPROCESS_FLAGS,
+                )
+            txt = res.stderr.decode("utf-8", errors="replace")
+            matches = re.findall(r"time=(\d{1,3}):(\d{2}):(\d{2}(?:\.\d+)?)", txt)
+            if matches:
+                hh, mm, ss = matches[-1]
+                sec = int(hh) * 3600 + int(mm) * 60 + float(ss)
+                if sec > 0.05:
+                    return sec
+        except Exception:
+            return 0.0
+        return 0.0
+
     def probe_remote_url(self, stream_url: str, size_bytes: int = 0) -> dict[str, Any]:
         """Probe an HTTP Range-capable stream URL via ffprobe on the foreground fast-lane."""
         if not self.ffprobe or not stream_url:
             return {"durationMs": 0, "width": 0, "height": 0, "fps": 0.0, "videoCodec": "", "audioCodec": "", "hasAudio": False, "bitrate": 0}
+        if size_bytes <= 0:
+            try:
+                hreq = urllib.request.Request(stream_url, method="HEAD")
+                with urllib.request.urlopen(hreq, timeout=4) as hresp:
+                    cl = int(hresp.headers.get("Content-Length") or 0)
+                    if cl > 0:
+                        size_bytes = cl
+            except Exception:
+                pass
         cmd = [
             self.ffprobe, "-v", "quiet", "-print_format", "json",
             "-show_format", "-show_streams", stream_url,
         ]
         try:
             with self._fg_probe_sem:
-                out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=18, creationflags=SUBPROCESS_FLAGS)
+                out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=25, creationflags=SUBPROCESS_FLAGS)
             parsed = json.loads(out.decode("utf-8", errors="replace"))
         except Exception:
             return {"durationMs": 0, "width": 0, "height": 0, "fps": 0.0, "videoCodec": "", "audioCodec": "", "hasAudio": False, "bitrate": 0}
@@ -1706,9 +1769,6 @@ class MediaService:
             ) if d > 0.05
         ]
         dur_s = max(cands) if cands else 0.0
-        bitrate = int(_sf(fmt.get("bit_rate")) or _sf(v_d.get("bit_rate")))
-        if dur_s <= 0.1 and bitrate > 1000 and size_bytes > 0:
-            dur_s = (size_bytes * 8.0) / bitrate
         fps = 0.0
         rate_str = v_d.get("r_frame_rate") or v_d.get("avg_frame_rate") or "0/1"
         if "/" in str(rate_str):
@@ -1719,6 +1779,17 @@ class MediaService:
                     fps = round(float(num) / d, 2)
             except ValueError:
                 fps = 0.0
+        if dur_s <= 0.1 and fps > 0.5:
+            nb_frames = _sf(v_d.get("nb_frames") or v_d.get("nb_read_frames"))
+            if nb_frames > 1:
+                dur_s = nb_frames / fps
+        bitrate = int(_sf(fmt.get("bit_rate")) or _sf(v_d.get("bit_rate")))
+        if dur_s <= 0.1 and bitrate > 1000 and size_bytes > 0:
+            dur_s = (size_bytes * 8.0) / bitrate
+        if dur_s <= 0.1 and self.ffmpeg and (v_d or a_stream is not None) and 0 < size_bytes <= 80 * 1024 * 1024:
+            demux_s = self._demux_duration_sec(stream_url, timeout_s=12)
+            if demux_s > 0.05:
+                dur_s = demux_s
         return {
             "durationMs": int(round(dur_s * 1000.0)),
             "width": int(v_d.get("width") or 0),
@@ -1957,6 +2028,59 @@ class MediaService:
                 if tmp_out.exists():
                     tmp_out.unlink(missing_ok=True)
             return out_path, info
+
+    def extract_scrub_frame_bytes(self, path: str, ms: int, width: int = 854) -> bytes:
+        """Ultra-fast (~70ms even on 4GB .ts) keyframe JPEG extraction into RAM for live timeline scrubbing."""
+        st = os.stat(path)
+        sig = self._file_sig(path, st)
+        bucket_ms = max(0, (ms // 200) * 200)
+        width = max(240, min(1280, width))
+        cache_key = f"{sig}:{bucket_ms}:{width}"
+        with self._scrub_cache_lock:
+            hit = self._scrub_cache.get(cache_key)
+            if hit:
+                return hit
+        if not self.ffmpeg:
+            raise RuntimeError("ffmpeg not installed")
+
+        seek_s = bucket_ms / 1000.0
+        in_args = self._ts_seek_input_args(path, st.st_size, seek_s)
+        base_cmd = [
+            self.ffmpeg, "-v", "error", "-threads", "2", "-err_detect", "ignore_err",
+            "-probesize", "1000000", "-analyzeduration", "500000",
+        ]
+        cmd_fast = [
+            *base_cmd, "-skip_frame", "nokey", *in_args,
+            "-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1",
+            "-vf", f"scale='min({width},iw)':-2", "-q:v", "6",
+            "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
+        ]
+        raw = b""
+        with self._scrub_sem:
+            try:
+                res = subprocess.run(cmd_fast, capture_output=True, timeout=6, creationflags=SUBPROCESS_FLAGS)
+                if res.returncode == 0 and res.stdout:
+                    raw = res.stdout
+            except Exception:
+                raw = b""
+            if not raw:
+                cmd_fb = [
+                    *base_cmd, *in_args,
+                    "-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1",
+                    "-vf", f"scale='min({width},iw)':-2", "-q:v", "6",
+                    "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
+                ]
+                res2 = subprocess.run(cmd_fb, capture_output=True, check=True, timeout=10, creationflags=SUBPROCESS_FLAGS)
+                raw = res2.stdout
+        if not raw:
+            raise RuntimeError("No scrub frame extracted")
+        with self._scrub_cache_lock:
+            if len(self._scrub_cache) >= 160:
+                # Evict oldest quarter
+                for old_k in list(self._scrub_cache.keys())[:40]:
+                    self._scrub_cache.pop(old_k, None)
+            self._scrub_cache[cache_key] = raw
+        return raw
 
     def extract_frame(self, path: str, ms: int, width: int = 640) -> Path:
         st = os.stat(path)
@@ -5288,9 +5412,20 @@ def make_handler(rt: CompanionRuntime):
                     raw_path = (qs.get("path") or [""])[0]
                     ms = int((qs.get("ms") or ["0"])[0])
                     width = int((qs.get("w") or ["640"])[0])
+                    fast_scrub = (qs.get("fast") or ["0"])[0] == "1"
                     safe = rt.config.resolve_safe_path(raw_path, allow_unc=self._is_loopback())
-                    frame = rt.media.extract_frame(safe, ms, width)
-                    self._send_file(frame, "image/jpeg", cache_seconds=3600)
+                    if fast_scrub:
+                        raw_jpg = rt.media.extract_scrub_frame_bytes(safe, ms, width)
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "image/jpeg")
+                        self.send_header("Content-Length", str(len(raw_jpg)))
+                        self.send_header("Cache-Control", "public, max-age=300")
+                        self.end_headers()
+                        if self.command != "HEAD":
+                            self.wfile.write(raw_jpg)
+                    else:
+                        frame = rt.media.extract_frame(safe, ms, width)
+                        self._send_file(frame, "image/jpeg", cache_seconds=3600)
                 elif route == "/api/image":
                     raw_path = (qs.get("path") or [""])[0]
                     width = int((qs.get("w") or ["0"])[0])
@@ -6308,12 +6443,16 @@ def make_handler(rt: CompanionRuntime):
                 aligned_off = ts_base + ((max(ts_base, raw_off) - ts_base) // ts_stride) * ts_stride
                 aligned_off = max(0, min(max(0, st_file.st_size - ts_stride * 32), aligned_off))
                 subfile_uri = f"subfile,,start,{aligned_off},end,{st_file.st_size},,:{file_path}"
-                cmd.extend(["-f", "mpegts", "-i", subfile_uri, "-map", "0:v:0", "-map", "0:a:0?"])
+                cmd.extend(["-probesize", "2000000", "-analyzeduration", "1000000", "-f", "mpegts", "-i", subfile_uri, "-map", "0:v:0", "-map", "0:a:0?"])
             else:
                 if loop_stream and start_s <= 0.05:
                     cmd.extend(["-stream_loop", "-1"])
                 elif start_s > 0.05:
                     cmd.extend(["-ss", f"{start_s:.3f}"])
+                    if can_copy_video and ext in (".ts", ".m2ts", ".mts"):
+                        cmd.append("-noaccurate_seek")
+                if can_copy_video and ext in (".ts", ".m2ts", ".mts"):
+                    cmd.extend(["-probesize", "2000000", "-analyzeduration", "1000000"])
                 cmd.extend(["-i", file_path, "-map", "0:v:0", "-map", "0:a:0?"])
 
             if can_copy_video:

@@ -34,6 +34,8 @@ POPOUT_PLAYER_HTML = r"""<!doctype html>
   .video-box{position:relative;overflow:hidden;flex-shrink:0;background:#000}
   .video-stage{position:absolute;left:0;top:0}
   .video-stage video{position:absolute;left:50%;top:50%;display:block;max-width:none;max-height:none;object-fit:fill}
+  .video-stage .vid-scrub-preview{position:absolute;left:50%;top:50%;display:none;max-width:none;max-height:none;object-fit:fill;pointer-events:none;z-index:2;background:#000}
+  .video-stage .vid-scrub-preview.show{display:block}
 
   /* Center/Corner OSD Feedback (MPC-HC style) */
   .osd-pill{position:fixed;top:46px;left:14px;background:rgba(8,9,13,.84);border:1px solid var(--border);border-radius:9px;padding:5px 10px;font-size:12px;font-weight:700;color:var(--text);pointer-events:none;opacity:0;transform:translateY(-4px);transition:opacity .16s,transform .16s;z-index:160;backdrop-filter:blur(8px)}
@@ -128,6 +130,7 @@ POPOUT_PLAYER_HTML = r"""<!doctype html>
   <div class="video-box" id="videoBox">
     <div class="video-stage" id="videoStage">
       <video id="vidEl" playsinline preload="metadata" crossorigin="anonymous"></video>
+      <img id="vidScrubPreview" class="vid-scrub-preview" alt=""/>
     </div>
   </div>
 </div>
@@ -402,14 +405,36 @@ function startTranscodeStream(startSec=0, force=false){
   v.play().catch(()=>{ showChrome(true); showOsd("Click anywhere to play"); });
 }
 
-function seekTo(sec){
+function isNativeSeekable(v){
+  if(!v || st.isTranscode) return false;
+  if(!Number.isFinite(v.duration) || v.duration <= 0.1) return false;
+  try{
+    return !!(v.seekable && v.seekable.length > 0 && v.seekable.end(v.seekable.length - 1) > 0.2);
+  }catch{
+    return false;
+  }
+}
+
+function hideScrubPreview(){
+  if(st._scrubHideTimer){ clearTimeout(st._scrubHideTimer); st._scrubHideTimer = null; }
+  const img = document.getElementById("vidScrubPreview");
+  if(img) img.classList.remove("show");
+}
+
+function seekTo(sec, keepPreview=false){
   const v = document.getElementById("vidEl");
   const knownDur = st.durationSec > 0.1 ? st.durationSec : reliableVidDur(v);
   const clamped = knownDur > 0.1 ? Math.max(0, Math.min(knownDur, sec)) : Math.max(0, sec);
-  if(st.isTranscode){
+  if(st.isTranscode || !isNativeSeekable(v)){
+    if(!keepPreview) hideScrubPreview();
+    else{
+      if(st._scrubHideTimer) clearTimeout(st._scrubHideTimer);
+      st._scrubHideTimer = setTimeout(hideScrubPreview, 1600);
+    }
     startTranscodeStream(clamped, st.forceTranscode);
   }else{
     v.currentTime = clamped;
+    hideScrubPreview();
   }
   updateHud();
 }
@@ -459,8 +484,11 @@ function layoutVideo(){
   stage.style.width = stageW + "px"; stage.style.height = stageH + "px";
   stage.style.left = stageL + "px"; stage.style.top = stageT + "px";
   const vidW = oddRot ? stageH : stageW, vidH = oddRot ? stageW : stageH;
+  const xform = `translate(-50%,-50%) scale(${st.flipH?-1:1},${st.flipV?-1:1}) rotate(${st.rotate}deg)`;
   v.style.width = vidW + "px"; v.style.height = vidH + "px";
-  v.style.transform = `translate(-50%,-50%) scale(${st.flipH?-1:1},${st.flipV?-1:1}) rotate(${st.rotate}deg)`;
+  v.style.transform = xform;
+  const sp = document.getElementById("vidScrubPreview");
+  if(sp){ sp.style.width = vidW + "px"; sp.style.height = vidH + "px"; sp.style.transform = xform; }
 }
 window.addEventListener("resize", layoutVideo);
 
@@ -468,7 +496,7 @@ function updateHud(){
   const v = document.getElementById("vidEl");
   const knownDur = st.durationSec > 0.1 ? st.durationSec : reliableVidDur(v);
   const cur = currentAbsSec();
-  if(!st.draggingSeek){
+  if(!st.draggingSeek && !st._wheelScrubbing){
     if(knownDur > 0.1){
       document.getElementById("tlFill").style.width = Math.max(0, Math.min(100, (cur / knownDur) * 100)).toFixed(2) + "%";
       const rightTxt = st.showRemaining ? ("-" + fmtTime(Math.max(0, knownDur - cur))) : fmtTime(knownDur);
@@ -830,7 +858,14 @@ function initInteractions(){
   v.onpause = ()=>{ document.getElementById("playBtn").textContent = "▶"; showChrome(true); };
   v.ontimeupdate = updateHud;
   v.onseeking = updateHud;
-  v.onseeked = updateHud;
+  v.onseeked = ()=>{
+    updateHud();
+    if(st._pendingNativeSeekSec !== null && st._pendingNativeSeekSec !== undefined && !st.isTranscode && isNativeSeekable(v)){
+      const next = st._pendingNativeSeekSec;
+      st._pendingNativeSeekSec = null;
+      if(Math.abs((v.currentTime || 0) - next) > 0.04) v.currentTime = next;
+    }
+  };
   v.onprogress = updateHud;
   v.onloadedmetadata = ()=>{
     const fd = reliableVidDur(v);
@@ -841,6 +876,7 @@ function initInteractions(){
   };
   v.onloadeddata = ()=>{
     if(!st.isTranscode && v.videoWidth === 0){ startTranscodeStream(0, false); }
+    else if(!st.draggingSeek && !st._wheelScrubbing){ hideScrubPreview(); }
     layoutVideo();
   };
   v.onerror = ()=>{
@@ -850,18 +886,51 @@ function initInteractions(){
     else if(st.path){ showChrome(true); showOsd("Unable to load video stream"); }
   };
 
-  // Timeline hover storyboard & click/drag seek
+  // Timeline hover storyboard & live fast-forward scrub (including .ts files)
   const tl = document.getElementById("tlWrap"), tip = document.getElementById("tlTip"), img = document.getElementById("tlTipImg"), txt = document.getElementById("tlTipTxt");
+  const stageImg = document.getElementById("vidScrubPreview");
+  let scrubInFlight = false, scrubPendingSec = null, scrubReqSeq = 0, lastNativePumpMs = 0, wheelTimer = null;
   const fracFromEv = (e) => {
     const r = tl.getBoundingClientRect();
     return Math.max(0, Math.min(0.999, (e.clientX - r.left) / Math.max(1, r.width)));
   };
-  const previewDragAt = (frac, d) => {
-    const targetSec = frac * d;
+  const previewDragAt = (targetSec, d) => {
     st.dragTargetSec = targetSec;
-    document.getElementById("tlFill").style.width = Math.min(100, frac * 100).toFixed(2) + "%";
+    document.getElementById("tlFill").style.width = Math.max(0, Math.min(100, (targetSec / Math.max(0.1, d)) * 100)).toFixed(2) + "%";
     const rightTxt = st.showRemaining ? ("-" + fmtTime(Math.max(0, d - targetSec))) : fmtTime(d);
     document.getElementById("timeLbl").textContent = `${fmtTime(targetSec)} / ${rightTxt}`;
+  };
+  const pumpRemoteFrame = () => {
+    if(scrubInFlight || scrubPendingSec === null || !st.path) return;
+    const sec = scrubPendingSec; scrubPendingSec = null;
+    const fPath = st.path;
+    const mySeq = ++scrubReqSeq;
+    scrubInFlight = true;
+    const url = hostMediaUrl(st.hostId, "/api/video/frame", {path: fPath, ms: Math.max(0, Math.round(sec * 1000)), w: 854, fast: 1});
+    const loader = new Image();
+    loader.onload = () => {
+      scrubInFlight = false;
+      if(st.path === fPath && mySeq === scrubReqSeq && stageImg){
+        stageImg.src = url; stageImg.classList.add("show"); layoutVideo();
+      }
+      if(scrubPendingSec !== null) pumpRemoteFrame();
+    };
+    loader.onerror = () => { scrubInFlight = false; if(scrubPendingSec !== null) pumpRemoteFrame(); };
+    loader.src = url;
+  };
+  const liveScrubTo = (targetSec, d) => {
+    previewDragAt(targetSec, d);
+    if(!st.isTranscode && isNativeSeekable(v)){
+      const now = performance.now();
+      if(!v.seeking && (now - lastNativePumpMs >= 32)){
+        lastNativePumpMs = now; st._pendingNativeSeekSec = null; v.currentTime = targetSec;
+      }else{
+        st._pendingNativeSeekSec = targetSec;
+      }
+    }else{
+      scrubPendingSec = targetSec;
+      pumpRemoteFrame();
+    }
   };
   tl.onmousemove = (e) => {
     const d = st.durationSec > 0.1 ? st.durationSec : reliableVidDur(v); if(!d || !st.path) return;
@@ -880,7 +949,7 @@ function initInteractions(){
       clearTimeout(st.frameTimer);
       st.frameTimer = setTimeout(()=>{
         if(st.sbReady || st.sbSeq !== seq || !st.path) return;
-        const fUrl = hostMediaUrl(st.hostId, "/api/video/frame", {path: st.path, ms, w: 320});
+        const fUrl = hostMediaUrl(st.hostId, "/api/video/frame", {path: st.path, ms, w: 320, fast: 1});
         const fi = new Image();
         fi.onload = ()=>{
           if(st.sbReady || st.sbSeq !== seq) return;
@@ -890,7 +959,7 @@ function initInteractions(){
           img.style.backgroundPosition = "center";
         };
         fi.src = fUrl;
-      }, 120);
+      }, 95);
     }
   };
   tl.onmouseleave = ()=>{ if(!st.draggingSeek) tip.style.display = "none"; };
@@ -899,34 +968,40 @@ function initInteractions(){
     const d = st.durationSec > 0.1 ? st.durationSec : reliableVidDur(v); if(!d) return;
     const frac = fracFromEv(e);
     st.draggingSeek = true;
-    previewDragAt(frac, d);
-    if(!st.isTranscode){
-      if(v.fastSeek) v.fastSeek(st.dragTargetSec);
-      else v.currentTime = st.dragTargetSec;
-    }
+    liveScrubTo(frac * d, d);
   };
   window.addEventListener("mousemove", (e)=>{
     if(!st.draggingSeek) return;
     const d = st.durationSec > 0.1 ? st.durationSec : reliableVidDur(v); if(!d) return;
     const frac = fracFromEv(e);
-    previewDragAt(frac, d);
-    if(!st.isTranscode && !st.seekRaf){
-      st.seekRaf = requestAnimationFrame(()=>{
-        st.seekRaf = 0;
-        if(st.draggingSeek){
-          if(v.fastSeek) v.fastSeek(st.dragTargetSec);
-          else v.currentTime = st.dragTargetSec;
-        }
-      });
-    }
+    liveScrubTo(frac * d, d);
   });
   window.addEventListener("mouseup", ()=>{
     if(st.draggingSeek){
       st.draggingSeek = false;
       tip.style.display = "none";
-      seekTo(st.dragTargetSec);
+      scrubPendingSec = null;
+      seekTo(st.dragTargetSec, !!stageImg?.classList.contains("show"));
     }
   });
+  tl.addEventListener("wheel", (e)=>{
+    const d = st.durationSec > 0.1 ? st.durationSec : reliableVidDur(v); if(!d || !st.path) return;
+    e.preventDefault(); e.stopPropagation();
+    const dir = e.deltaY < 0 ? 1 : -1;
+    const step = e.ctrlKey ? 1 : (e.shiftKey ? Math.max(10, Math.min(90, d * 0.035)) : (d > 1800 ? Math.max(5, Math.min(30, d * 0.008)) : 5));
+    const baseSec = st._wheelScrubbing ? st.dragTargetSec : currentAbsSec();
+    const nextSec = Math.max(0, Math.min(Math.max(0, d - 0.1), baseSec + dir * step));
+    st._wheelScrubbing = true;
+    liveScrubTo(nextSec, d);
+    showOsd(fmtTime(nextSec));
+    clearTimeout(wheelTimer);
+    const nativeOk = !st.isTranscode && isNativeSeekable(v);
+    wheelTimer = setTimeout(()=>{
+      st._wheelScrubbing = false;
+      if(!nativeOk) seekTo(st.dragTargetSec, !!stageImg?.classList.contains("show"));
+      else { v.currentTime = st.dragTargetSec; updateHud(); }
+    }, nativeOk ? 140 : 240);
+  }, {passive:false});
 
   // Stage click, double-click fullscreen, drag-to-move, right-click menu, mouse wheel volume
   const wrap = document.getElementById("stageWrap");

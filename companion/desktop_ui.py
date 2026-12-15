@@ -243,6 +243,12 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .overlay{position:fixed;inset:38px 0 0 0;background:#000;display:none;flex-direction:column;z-index:60}
   .overlay.fullscreen-all{inset:0}
   .overlay.open{display:flex}
+  .overlay.fullscreen-all:not(.studio-open) .hud-bottom{position:absolute;left:0;right:0;bottom:0;z-index:9;background:linear-gradient(0deg,rgba(0,0,0,.92) 0%,rgba(0,0,0,.72) 78%,transparent 100%);border-top:0}
+  .overlay.fullscreen-all .hud-top,.overlay.fullscreen-all .hud-bottom{transition:opacity .22s ease,transform .22s ease}
+  .overlay.fullscreen-all.hud-idle:not(.studio-open) .hud-top{opacity:0;transform:translateY(-100%);pointer-events:none}
+  .overlay.fullscreen-all.hud-idle:not(.studio-open) .hud-bottom{opacity:0;transform:translateY(100%);pointer-events:none}
+  .overlay.fullscreen-all.hud-idle:not(.studio-open) #vidBufferBar{opacity:0;pointer-events:none}
+  .overlay.fullscreen-all.hud-idle:not(.studio-open) #cinemaWrap{cursor:none}
   .dialog-bg{position:fixed;inset:0;background:rgba(0,0,0,.78);display:none;align-items:center;justify-content:center;z-index:90;padding:18px}
   .dialog-bg.open{display:flex}
   .dialog{width:min(780px,96vw);max-height:88vh;background:var(--panel);border:1px solid var(--border);border-radius:22px;display:flex;flex-direction:column;overflow:hidden}
@@ -258,6 +264,11 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .video-box{position:relative;overflow:hidden;flex-shrink:0;background:#000}
   .video-stage{position:absolute;left:0;top:0}
   .video-stage video{position:absolute;left:50%;top:50%;display:block;max-width:none;max-height:none;object-fit:fill}
+  .video-stage .vid-scrub-preview{position:absolute;left:50%;top:50%;display:none;max-width:none;max-height:none;object-fit:fill;pointer-events:none;z-index:2;background:#000}
+  .video-stage .vid-scrub-preview.show{display:block}
+  .vid-scrub-hud{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);background:rgba(8,10,16,.90);border:1px solid var(--primary);color:var(--text);padding:5px 14px;border-radius:999px;font-size:13px;font-weight:700;font-family:Consolas,monospace;pointer-events:none;z-index:15;display:none;align-items:center;gap:8px;box-shadow:0 8px 24px rgba(0,0,0,.85);backdrop-filter:blur(8px)}
+  .vid-scrub-hud.show{display:flex}
+  .overlay.fullscreen-all .vid-scrub-hud{bottom:96px}
 
   /* Interactive Visual Crop Box Overlay */
   .crop-layer{position:absolute;inset:0;display:none;cursor:crosshair;z-index:3}
@@ -280,8 +291,9 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   /* Cinema Transport HUD */
   .hud-top{position:absolute;top:0;left:0;right:0;background:linear-gradient(180deg,rgba(0,0,0,.85),transparent);padding:12px 18px;display:flex;align-items:center;gap:10px;transition:opacity .25s;z-index:8}
   .hud-bottom{background:var(--panel);border-top:1px solid var(--border);padding:10px 16px;display:flex;flex-direction:column;gap:8px;flex-shrink:0}
-  .timeline-wrap{position:relative;height:20px;display:flex;align-items:center;cursor:pointer}
-  .timeline-track{width:100%;height:6px;background:var(--high);border-radius:99px;position:relative;overflow:visible}
+  .timeline-wrap{position:relative;height:22px;display:flex;align-items:center;cursor:pointer}
+  .timeline-track{width:100%;height:6px;background:var(--high);border-radius:99px;position:relative;overflow:visible;transition:height .12s ease}
+  .timeline-wrap:hover .timeline-track,.timeline-wrap.scrubbing .timeline-track{height:9px}
   .timeline-buf{position:absolute;top:0;bottom:0;left:0;background:rgba(255,255,255,.10);border-radius:99px}
   .timeline-fill{position:absolute;top:0;bottom:0;left:0;background:var(--primary);border-radius:99px}
   .timeline-fill::after{content:"";position:absolute;right:-5px;top:50%;transform:translateY(-50%);width:10px;height:10px;border-radius:50%;background:var(--primary);box-shadow:0 0 0 2px rgba(0,0,0,.55)}
@@ -505,6 +517,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
         </div>
         <label style="display:flex;justify-content:space-between;font-size:12px"><span>Compact List Density</span><input type="checkbox" id="popCompactChk" onchange="setPref('compactList', this.checked)"/></label>
         <label style="display:flex;justify-content:space-between;font-size:12px"><span>Hover Video Storyboard Scrub</span><input type="checkbox" id="popHoverSbChk" onchange="setPref('hoverStoryboard', this.checked)"/></label>
+        <label style="display:flex;justify-content:space-between;font-size:12px"><span>Start at Scrubbed Part on Click</span><input type="checkbox" id="popClickScrubJumpChk" onchange="setPref('clickScrubJump', this.checked)"/></label>
       </div>
 
       <!-- Multi-Select Action Bar -->
@@ -649,10 +662,12 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <span style="text-decoration:underline">Edit Handles</span>
     </div>
     <div class="win-progress" id="vidBufferBar" style="position:absolute;top:48px;left:0;right:0;z-index:12"><div class="win-progress-fill" id="vidBufferFill"></div></div>
+    <div class="vid-scrub-hud" id="vidScrubHud">0:00.0</div>
 
     <div class="video-box" id="videoBox">
       <div class="video-stage" id="videoStage">
         <video id="vidEl" playsinline crossorigin="anonymous"></video>
+        <img id="vidScrubPreview" class="vid-scrub-preview" alt=""/>
       </div>
       <!-- Interactive Visual Crop Box Directly On Oriented Video -->
       <div class="crop-layer" id="cropLayer">
@@ -673,7 +688,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   </div>
 
   <!-- Custom VLC-Grade Transport HUD -->
-  <div class="hud-bottom">
+  <div class="hud-bottom" id="vidHudBottom">
     <div class="timeline-wrap" id="vidTimeline">
       <div class="timeline-thumb-tip" id="vidTip">
         <div class="sb-tip-img" id="vidTipImg"></div>
@@ -1666,7 +1681,7 @@ const DEFAULT_PREFS = {
   ambientSpeed: 100,
   ambientOpacity: 65,
   ambientTint: false,
-  ambientPauseOnVideo: true,
+  ambientPauseOnVideo: false,
   viewMode: localStorage.getItem("dv_view") || "gallery",
   sort: localStorage.getItem("dv_sort") || "size:desc",
   gridCols: 0, // 0 = auto responsive
@@ -1712,6 +1727,11 @@ let prefs = (() => {
     if (!saved._recycleDefaultOffV172) {
       merged.recycleDefault = false;
       merged._recycleDefaultOffV172 = true;
+      localStorage.setItem("dv_prefs", JSON.stringify(merged));
+    }
+    if (!saved._ambientPlayerBarsV173) {
+      merged.ambientPauseOnVideo = false;
+      merged._ambientPlayerBarsV173 = true;
       localStorage.setItem("dv_prefs", JSON.stringify(merged));
     }
     return merged;
@@ -1943,12 +1963,61 @@ const AmbientEngine = (() => {
   function step(ts){
     rafId = requestAnimationFrame(step);
     if(document.hidden) { lastTs = ts; return; }
-    if(prefs?.ambientPauseOnVideo && document.getElementById("videoOverlay")?.classList.contains("open")){ lastTs = ts; return; }
     const c = getCanvas(); if(!c) return;
     const ctx = c.getContext("2d"); if(!ctx) return;
     const dt = Math.min(0.05, Math.max(0.001, (ts - (lastTs || ts)) / 1000));
     lastTs = ts;
     const w = window.innerWidth || 1280, h = window.innerHeight || 720;
+    ctx.clearRect(0, 0, w, h);
+
+    const vidOv = document.getElementById("videoOverlay");
+    const vidOpen = !!vidOv?.classList.contains("open");
+    const imgOv = document.getElementById("imageOverlay");
+    const imgOpen = !!imgOv?.classList.contains("open");
+    const hasOpenModal = !!document.querySelector(".dialog-bg.open");
+    let clippedChrome = false;
+
+    if((vidOpen || imgOpen) && !hasOpenModal){
+      if(prefs?.ambientPauseOnVideo) return;
+      const chromeEls = [];
+      if(vidOpen){
+        const isFs = vidOv.classList.contains("fullscreen-all");
+        const isIdle = isFs && vidOv.classList.contains("hud-idle") && !vidOv.classList.contains("studio-open");
+        if(!isFs){
+          const tb = document.querySelector(".titlebar");
+          if(tb) chromeEls.push(tb);
+        }
+        if(!isIdle){
+          const ht = document.getElementById("vidHudTop");
+          const hb = document.getElementById("vidHudBottom");
+          if(ht) chromeEls.push(ht);
+          if(hb) chromeEls.push(hb);
+        }
+        const sd = document.getElementById("studioDrawer");
+        if(sd && sd.classList.contains("open")) chromeEls.push(sd);
+      }else if(imgOpen){
+        const tb = document.querySelector(".titlebar");
+        if(tb) chromeEls.push(tb);
+        const iht = imgOv.querySelector(".hud-top");
+        const ihb = imgOv.querySelector(".hud-bottom");
+        const isd = document.getElementById("imgStudioDrawer");
+        if(iht) chromeEls.push(iht);
+        if(ihb) chromeEls.push(ihb);
+        if(isd && isd.classList.contains("open")) chromeEls.push(isd);
+      }
+      const rects = [];
+      for(const el of chromeEls){
+        const r = el.getBoundingClientRect();
+        if(r.width > 1 && r.height > 1) rects.push(r);
+      }
+      if(!rects.length) return;
+      ctx.save();
+      ctx.beginPath();
+      for(const r of rects) ctx.rect(r.left, r.top, r.width, r.height);
+      ctx.clip();
+      clippedChrome = true;
+    }
+
     const spd = Math.max(0.25, Math.min(2.5, Number(prefs?.ambientSpeed ?? 100) / 100));
     const op = Math.max(0.08, Math.min(1, Number(prefs?.ambientOpacity ?? 65) / 100));
     const tint = !!prefs?.ambientTint;
@@ -1959,7 +2028,6 @@ const AmbientEngine = (() => {
     while(particles.length < want) particles.push(makeParticle(activeEffect, w, h, true));
     if(particles.length > want) particles.length = want;
 
-    ctx.clearRect(0, 0, w, h);
     const tSec = ts / 1000;
 
     if(activeEffect === "snow"){
@@ -2057,6 +2125,7 @@ const AmbientEngine = (() => {
         if(matrixCols[i] > h + 24) matrixCols[i] = -Math.random() * 140;
       }
     }
+    if(clippedChrome) ctx.restore();
   }
   function sync(){
     const eff = prefs?.ambientEffect || "none";
@@ -2102,6 +2171,8 @@ function applyVisualPrefs(){
   document.getElementById("popMinWrap").style.display = prefs.gridCols === 0 ? "block" : "none";
   document.getElementById("popCompactChk").checked = prefs.compactList;
   document.getElementById("popHoverSbChk").checked = prefs.hoverStoryboard;
+  const popJump = document.getElementById("popClickScrubJumpChk");
+  if(popJump) popJump.checked = prefs.clickScrubJump !== false;
   document.getElementById("popAspectChips").innerHTML = "";
   const ac = document.getElementById("popAspectChips");
   ac.innerHTML = "";
@@ -5481,15 +5552,40 @@ function startTranscodeStream(startSec=0, force=false){
   v.play().catch(()=>{});
 }
 
-function seekVideoTo(sec){
+function isNativeVideoSeekable(v){
+  if(!v || state.isTranscode) return false;
+  if(!Number.isFinite(v.duration) || v.duration <= 0.1) return false;
+  try{
+    if(!v.seekable || v.seekable.length === 0) return false;
+    return v.seekable.end(v.seekable.length - 1) > 0.2;
+  }catch{
+    return false;
+  }
+}
+
+function hideScrubPreviewOverlay(){
+  if(state._scrubHideTimer){ clearTimeout(state._scrubHideTimer); state._scrubHideTimer = null; }
+  const img = document.getElementById("vidScrubPreview");
+  if(img) img.classList.remove("show");
+  const hud = document.getElementById("vidScrubHud");
+  if(hud && !state.draggingSeek && !state._wheelScrubbing) hud.classList.remove("show");
+}
+
+function seekVideoTo(sec, keepPreview=false){
   const v = document.getElementById("vidEl");
   const knownDur = state.vidDurationSec > 0.1 ? state.vidDurationSec : reliableElementDurationSec(v);
   const clamped = knownDur > 0.1 ? Math.max(0, Math.min(knownDur, sec)) : Math.max(0, sec);
-  if(state.isTranscode){
+  if(state.isTranscode || !isNativeVideoSeekable(v)){
+    if(!keepPreview) hideScrubPreviewOverlay();
+    else{
+      if(state._scrubHideTimer) clearTimeout(state._scrubHideTimer);
+      state._scrubHideTimer = setTimeout(hideScrubPreviewOverlay, 1600);
+    }
     startTranscodeStream(clamped, !!state.forceTranscode);
     updateCinemaTimeHUD();
   }else{
     v.currentTime = clamped;
+    hideScrubPreviewOverlay();
     updateCinemaTimeHUD();
   }
 }
@@ -5543,7 +5639,7 @@ function ensureAuthoritativeVideoDuration(f, fHost, openSeq){
       })
       .catch(() => {
         if(state._vidOpenSeq !== openSeq || state.activeFile?.path !== f.path) return;
-        hostApi(fHost, "/api/player/context?" + new URLSearchParams({path: f.path, hostId: fHost}).toString(), {silent:true})
+        sysFetch("/api/player/context?" + new URLSearchParams({path: f.path, hostId: fHost}).toString(), {silent:true})
           .then(ctx => {
             if(state._vidOpenSeq !== openSeq || state.activeFile?.path !== f.path) return;
             if(ctx?.file?.meta?.durationMs > 0){
@@ -5580,6 +5676,11 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
   state.draggingSeek = false;
   state.dragTargetSec = 0;
   state.seekRaf = 0;
+  state._wheelScrubbing = false;
+  state._pendingNativeSeekSec = null;
+  hideScrubPreviewOverlay();
+  const scrubImgInit = document.getElementById("vidScrubPreview");
+  if(scrubImgInit) scrubImgInit.removeAttribute("src");
   state.vidDurationSec = (f.meta?.durationMs || 0) / 1000.0;
   state.pendingStartSec = Math.max(0, Number(startSec) || 0);
   document.getElementById("vidFill").style.width = "0%";
@@ -5631,7 +5732,10 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
   v.onwaiting = () => setVidBuf(true);
   v.onstalled = () => setVidBuf(true);
   v.oncanplay = () => setVidBuf(false);
-  v.onplaying = () => setVidBuf(false);
+  v.onplaying = () => {
+    setVidBuf(false);
+    if(!state.draggingSeek && !state._wheelScrubbing) hideScrubPreviewOverlay();
+  };
   v.playbackRate=prefs.defaultSpeed;
   v.onerror = () => {
     setVidBuf(false);
@@ -5647,6 +5751,8 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
     if(!state.isTranscode && v.videoWidth === 0){
       showToast("Switching to Live H.264 Stream...");
       startTranscodeStream(0);
+    }else if(!state.draggingSeek && !state._wheelScrubbing){
+      hideScrubPreviewOverlay();
     }
     layoutCinemaVideo();
   };
@@ -5656,9 +5762,15 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
     if(!state.isTranscode && fd > 0.1){
       d = state.vidDurationSec > 0.5 ? Math.max(state.vidDurationSec, fd) : fd;
       state.vidDurationSec = d;
+    }else if(!state.isTranscode && (!Number.isFinite(v.duration) || v.duration <= 0.1) && state.vidDurationSec <= 0.1 && f.path){
+      ensureAuthoritativeVideoDuration(f, fHost, openSeq);
     }
     if(!state.isTranscode && d > 0.2 && state.pendingStartSec > 0.2 && state.pendingStartSec < d){
-      v.currentTime = state.pendingStartSec;
+      if(isNativeVideoSeekable(v)){
+        v.currentTime = state.pendingStartSec;
+      }else{
+        startTranscodeStream(state.pendingStartSec, false);
+      }
       state.pendingStartSec = 0;
     }
     if(d > 0.1){
@@ -5681,7 +5793,16 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
   };
   v.ontimeupdate=updateCinemaTimeHUD;
   v.onseeking=updateCinemaTimeHUD;
-  v.onseeked=updateCinemaTimeHUD;
+  v.onseeked=()=>{
+    updateCinemaTimeHUD();
+    if(state._pendingNativeSeekSec !== null && !state.isTranscode && isNativeVideoSeekable(v)){
+      const next = state._pendingNativeSeekSec;
+      state._pendingNativeSeekSec = null;
+      if(Math.abs((v.currentTime || 0) - next) > 0.04){
+        v.currentTime = next;
+      }
+    }
+  };
   v.onprogress=updateCinemaTimeHUD;
   v.onplay=()=>{document.getElementById("playPauseBtn").textContent="Pause";ensureAudioBoost(v, false);};
   v.onpause=()=>{document.getElementById("playPauseBtn").textContent="Play";};
@@ -5692,7 +5813,11 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
   document.getElementById("cropTopBtn").textContent="Crop Box (C)";
   document.getElementById("cropToggleBtn").textContent="Enable Crop Box";
   document.getElementById("studioDrawer").classList.toggle("open", !!openStudio);
-  document.getElementById("videoOverlay").classList.add("open");
+  const vidOvOpen = document.getElementById("videoOverlay");
+  vidOvOpen.classList.toggle("studio-open", !!openStudio);
+  vidOvOpen.classList.remove("hud-idle");
+  vidOvOpen.classList.add("open");
+  wakeCinemaHud();
   updateTransformButtons();
   const inElInit = document.getElementById("inRange"), outElInit = document.getElementById("outRange");
   if(state.vidDurationSec > 0.1){
@@ -5745,7 +5870,7 @@ function updateCinemaTimeHUD(){
   const fd=reliableElementDurationSec(v);
   const knownDur = state.vidDurationSec > 0.1 ? state.vidDurationSec : fd;
   const cur=currentAbsVideoSec();
-  if(!state.draggingSeek){
+  if(!state.draggingSeek && !state._wheelScrubbing){
     if(knownDur > 0.1){
       const pct=Math.max(0, Math.min(100, (cur/knownDur)*100)).toFixed(2)+"%";
       document.getElementById("vidFill").style.width=pct;
@@ -5883,11 +6008,83 @@ function cycleVidEndMode(){
   }
   syncVidEndModeBtn();
 })();
-function toggleCinemaFullscreen(){ document.getElementById("videoOverlay").classList.toggle("fullscreen-all"); requestAnimationFrame(layoutCinemaVideo); }
+function clearCinemaHudIdle(){
+  if(state._hudIdleTimer){ clearTimeout(state._hudIdleTimer); state._hudIdleTimer = null; }
+  const ov = document.getElementById("videoOverlay");
+  if(ov) ov.classList.remove("hud-idle");
+}
+function wakeCinemaHud(pinOpen=false){
+  const ov = document.getElementById("videoOverlay");
+  if(!ov) return;
+  ov.classList.remove("hud-idle");
+  if(state._hudIdleTimer){ clearTimeout(state._hudIdleTimer); state._hudIdleTimer = null; }
+  const studioOpen = !!document.getElementById("studioDrawer")?.classList.contains("open");
+  ov.classList.toggle("studio-open", studioOpen);
+  if(!ov.classList.contains("open") || !ov.classList.contains("fullscreen-all")) return;
+  if(pinOpen || studioOpen || state.draggingSeek || state._wheelScrubbing || state._hudHovering || state.edit?.cropActive) return;
+  state._hudIdleTimer = setTimeout(()=>{
+    const ovNow = document.getElementById("videoOverlay");
+    const stNow = !!document.getElementById("studioDrawer")?.classList.contains("open");
+    if(ovNow && ovNow.classList.contains("open") && ovNow.classList.contains("fullscreen-all")
+       && !stNow && !state.draggingSeek && !state._wheelScrubbing && !state._hudHovering && !state.edit?.cropActive){
+      ovNow.classList.add("hud-idle");
+    }
+  }, 2000);
+}
+function toggleCinemaFullscreen(forceVal=null){
+  const ov = document.getElementById("videoOverlay");
+  if(!ov) return;
+  const wantFs = forceVal === null ? !ov.classList.contains("fullscreen-all") : !!forceVal;
+  const wasFs = ov.classList.contains("fullscreen-all");
+  ov.classList.toggle("fullscreen-all", wantFs);
+  ov.classList.toggle("studio-open", !!document.getElementById("studioDrawer")?.classList.contains("open"));
+  if(wantFs !== wasFs){
+    if(window.pywebview?.api?.toggle_fullscreen){
+      if(wantFs && !state._winFullscreen){
+        state._winFullscreen = true;
+        window.pywebview.api.toggle_fullscreen();
+      }else if(!wantFs && state._winFullscreen){
+        state._winFullscreen = false;
+        window.pywebview.api.toggle_fullscreen();
+      }
+    }
+  }
+  if(wantFs) wakeCinemaHud();
+  else clearCinemaHudIdle();
+  requestAnimationFrame(layoutCinemaVideo);
+  setTimeout(layoutCinemaVideo, 180);
+}
 
-/* Hover Storyboard Preview & Click/Drag Seek on Main Timeline */
+/* Bind Fullscreen Mouse-Idle Auto-Hide Listeners */
+(()=>{
+  const ov = document.getElementById("videoOverlay");
+  const topBar = document.getElementById("vidHudTop");
+  const botBar = document.getElementById("vidHudBottom");
+  if(ov){
+    ov.addEventListener("mousemove", () => wakeCinemaHud());
+    ov.addEventListener("mousedown", () => wakeCinemaHud());
+    ov.addEventListener("touchstart", () => wakeCinemaHud(), {passive:true});
+  }
+  [topBar, botBar].forEach(bar => {
+    if(!bar) return;
+    bar.addEventListener("mouseenter", () => { state._hudHovering = true; wakeCinemaHud(true); });
+    bar.addEventListener("mouseleave", () => { state._hudHovering = false; wakeCinemaHud(false); });
+  });
+})();
+
+/* High-Frequency Live Scrub Preview, Drag & Wheel Fast-Forward (including .ts files) */
 (()=>{
   const tl=document.getElementById("vidTimeline"), tip=document.getElementById("vidTip"), img=document.getElementById("vidTipImg"), tm=document.getElementById("vidTipTime");
+  const stageImg=document.getElementById("vidScrubPreview"), scrubHud=document.getElementById("vidScrubHud");
+  const cinemaWrap=document.getElementById("cinemaWrap");
+  let scrubInFlight = false;
+  let scrubPendingSec = null;
+  let scrubReqSeq = 0;
+  let lastNativePumpMs = 0;
+  let tipFrameTimer = null;
+  let tipReqSeq = 0;
+  let wheelCommitTimer = null;
+
   const getDur = ()=>{
     const v=document.getElementById("vidEl");
     return state.vidDurationSec > 0.1 ? state.vidDurationSec : reliableElementDurationSec(v);
@@ -5896,19 +6093,67 @@ function toggleCinemaFullscreen(){ document.getElementById("videoOverlay").class
     const r=tl.getBoundingClientRect();
     return Math.max(0, Math.min(0.999, (e.clientX-r.left)/Math.max(1, r.width)));
   };
-  const previewDrag = (frac, d)=>{
-    const targetSec = frac * d;
+  const updateBarVisuals = (targetSec, d)=>{
     state.dragTargetSec = targetSec;
-    const pct = Math.min(100, frac * 100).toFixed(2) + "%";
+    const pct = Math.max(0, Math.min(100, (targetSec / Math.max(0.1, d)) * 100)).toFixed(2) + "%";
     document.getElementById("vidFill").style.width = pct;
     const ph=document.getElementById("trimPlayhead");
     if(ph) ph.style.left = pct;
     document.getElementById("vidTimeCode").textContent = `${fmtPrec(targetSec)} / ${fmtPrec(d)}`;
+    if(scrubHud){
+      scrubHud.textContent = `${fmtPrec(targetSec)} / ${fmtPrec(d)}`;
+      scrubHud.classList.add("show");
+    }
   };
+  const pumpRemoteScrubFrame = ()=>{
+    if(scrubInFlight || scrubPendingSec === null || !state.activeFile) return;
+    const sec = scrubPendingSec;
+    scrubPendingSec = null;
+    const fHost = state.activeFileHostId || state.activeHostId;
+    const fPath = state.activeFile.path;
+    const openSeq = state._vidOpenSeq;
+    const mySeq = ++scrubReqSeq;
+    scrubInFlight = true;
+    const url = hostMediaUrl(fHost, "/api/video/frame", {path: fPath, ms: Math.max(0, Math.round(sec * 1000)), w: 854, fast: 1});
+    const loader = new Image();
+    loader.onload = ()=>{
+      scrubInFlight = false;
+      if(state._vidOpenSeq === openSeq && state.activeFile?.path === fPath && mySeq === scrubReqSeq && stageImg){
+        stageImg.src = url;
+        stageImg.classList.add("show");
+        layoutCinemaVideo();
+      }
+      if(scrubPendingSec !== null) pumpRemoteScrubFrame();
+    };
+    loader.onerror = ()=>{
+      scrubInFlight = false;
+      if(scrubPendingSec !== null) pumpRemoteScrubFrame();
+    };
+    loader.src = url;
+  };
+  const liveScrubTo = (targetSec, d)=>{
+    updateBarVisuals(targetSec, d);
+    const v = document.getElementById("vidEl");
+    if(!state.isTranscode && isNativeVideoSeekable(v)){
+      const now = performance.now();
+      if(!v.seeking && (now - lastNativePumpMs >= 32)){
+        lastNativePumpMs = now;
+        state._pendingNativeSeekSec = null;
+        v.currentTime = targetSec;
+      }else{
+        state._pendingNativeSeekSec = targetSec;
+      }
+    }else{
+      scrubPendingSec = targetSec;
+      pumpRemoteScrubFrame();
+    }
+  };
+
   tl.onmousemove=(e)=>{
     const d=getDur(); if(!d||!state.activeFile)return;
     const fHost=state.activeFileHostId || state.activeHostId;
     const r=tl.getBoundingClientRect(), frac=fracFromEv(e);
+    const hoverSec = frac * d;
     const idx=Math.floor(frac*16), col=idx%4, row=Math.floor(idx/4);
     const sb=hostMediaUrl(fHost,"/api/video/storyboard",{path:state.activeFile.path, cols:4, rows:4});
     tip.style.display="flex"; tip.style.left=Math.max(76,Math.min(r.width-76, e.clientX-r.left))+"px";
@@ -5916,45 +6161,109 @@ function toggleCinemaFullscreen(){ document.getElementById("videoOverlay").class
       img.dataset.sbUrl = sb;
       img.style.backgroundImage=`url("${sb}")`; img.style.backgroundSize="400% 400%";
     }
-    img.style.backgroundPosition=`${col*(100/3)}% ${row*(100/3)}%`;
-    tm.textContent=fmtPrec(frac*d);
+    if(!img.dataset.liveFrameMode){
+      img.style.backgroundPosition=`${col*(100/3)}% ${row*(100/3)}%`;
+    }else{
+      img.style.backgroundImage=`url("${sb}")`; img.style.backgroundSize="400% 400%";
+      img.style.backgroundPosition=`${col*(100/3)}% ${row*(100/3)}%`;
+      delete img.dataset.liveFrameMode;
+    }
+    tm.textContent=fmtPrec(hoverSec);
+    if(!state.draggingSeek && d > 15){
+      if(tipFrameTimer) clearTimeout(tipFrameTimer);
+      const openSeq = state._vidOpenSeq;
+      const fPath = state.activeFile.path;
+      const tSeq = ++tipReqSeq;
+      tipFrameTimer = setTimeout(()=>{
+        if(state.draggingSeek || state._vidOpenSeq !== openSeq || state.activeFile?.path !== fPath) return;
+        const fUrl = hostMediaUrl(fHost, "/api/video/frame", {path: fPath, ms: Math.max(0, Math.round(hoverSec * 1000)), w: 320, fast: 1});
+        const ti = new Image();
+        ti.onload = ()=>{
+          if(tSeq !== tipReqSeq || state.draggingSeek || tip.style.display === "none") return;
+          img.style.backgroundImage = `url("${fUrl}")`;
+          img.style.backgroundSize = "cover";
+          img.style.backgroundPosition = "center";
+          img.dataset.liveFrameMode = "1";
+        };
+        ti.src = fUrl;
+      }, 95);
+    }
   };
-  tl.onmouseleave=()=>{ if(!state.draggingSeek) tip.style.display="none"; };
+  tl.onmouseleave=()=>{
+    if(tipFrameTimer){ clearTimeout(tipFrameTimer); tipFrameTimer = null; }
+    if(!state.draggingSeek) tip.style.display="none";
+  };
   tl.onmousedown=(e)=>{
     if(e.button !== 0) return;
     const d=getDur(); if(!d) return;
+    if(tipFrameTimer){ clearTimeout(tipFrameTimer); tipFrameTimer = null; }
     const frac=fracFromEv(e);
     state.draggingSeek = true;
-    previewDrag(frac, d);
-    if(!state.isTranscode){
-      const v=document.getElementById("vidEl");
-      if(v.fastSeek) v.fastSeek(state.dragTargetSec);
-      else v.currentTime = state.dragTargetSec;
-    }
+    tl.classList.add("scrubbing");
+    wakeCinemaHud(true);
+    liveScrubTo(frac * d, d);
   };
   window.addEventListener("mousemove", (e)=>{
     if(!state.draggingSeek) return;
     const d=getDur(); if(!d) return;
     const frac=fracFromEv(e);
-    previewDrag(frac, d);
-    if(!state.isTranscode && !state.seekRaf){
-      state.seekRaf = requestAnimationFrame(()=>{
-        state.seekRaf = 0;
-        if(state.draggingSeek){
-          const v=document.getElementById("vidEl");
-          if(v.fastSeek) v.fastSeek(state.dragTargetSec);
-          else v.currentTime = state.dragTargetSec;
-        }
-      });
-    }
+    liveScrubTo(frac * d, d);
   });
   window.addEventListener("mouseup", ()=>{
     if(state.draggingSeek){
       state.draggingSeek = false;
+      tl.classList.remove("scrubbing");
       tip.style.display = "none";
-      seekVideoTo(state.dragTargetSec);
+      if(scrubHud) scrubHud.classList.remove("show");
+      scrubPendingSec = null;
+      const hasPreview = !!stageImg?.classList.contains("show");
+      seekVideoTo(state.dragTargetSec, hasPreview);
+      wakeCinemaHud(false);
     }
   });
+
+  /* Mouse-Wheel Fast-Forward Scrubbing on Timeline (and Shift+Wheel on Video Stage) */
+  const handleWheelScrub = (e)=>{
+    const d = getDur();
+    if(!d || !state.activeFile) return;
+    e.preventDefault();
+    e.stopPropagation();
+    wakeCinemaHud();
+    const dir = e.deltaY < 0 ? 1 : -1;
+    let step;
+    if(e.ctrlKey){
+      step = 1;
+    }else if(e.shiftKey){
+      step = Math.max(10, Math.min(90, d * 0.035));
+    }else{
+      step = d > 1800 ? Math.max(5, Math.min(30, d * 0.008)) : Math.max(2, Math.min(15, Number(prefs.seekStep) || 5));
+    }
+    const baseSec = state._wheelScrubbing ? state.dragTargetSec : currentAbsVideoSec();
+    const nextSec = Math.max(0, Math.min(Math.max(0, d - 0.1), baseSec + dir * step));
+    state._wheelScrubbing = true;
+    liveScrubTo(nextSec, d);
+    if(wheelCommitTimer) clearTimeout(wheelCommitTimer);
+    const v = document.getElementById("vidEl");
+    const isNative = !state.isTranscode && isNativeVideoSeekable(v);
+    wheelCommitTimer = setTimeout(()=>{
+      state._wheelScrubbing = false;
+      if(scrubHud && !state.draggingSeek) scrubHud.classList.remove("show");
+      if(!isNative){
+        const hasPreview = !!stageImg?.classList.contains("show");
+        seekVideoTo(state.dragTargetSec, hasPreview);
+      }else{
+        v.currentTime = state.dragTargetSec;
+        updateCinemaTimeHUD();
+      }
+      wakeCinemaHud(false);
+    }, isNative ? 140 : 240);
+  };
+  tl.addEventListener("wheel", handleWheelScrub, {passive:false});
+  if(cinemaWrap){
+    cinemaWrap.addEventListener("wheel", (e)=>{
+      if(e.shiftKey || e.target.closest("#vidTimeline")) handleWheelScrub(e);
+    }, {passive:false});
+  }
 })();
 
 function loadStoryboardCells(path){
@@ -5973,7 +6282,9 @@ function seekFromStoryboard(e){
   if(d>0) seekVideoTo(((e.clientX-r.left)/r.width)*d);
 }
 function toggleStudioDrawer(){
-  document.getElementById("studioDrawer").classList.toggle("open");
+  const open = document.getElementById("studioDrawer").classList.toggle("open");
+  document.getElementById("videoOverlay")?.classList.toggle("studio-open", open);
+  wakeCinemaHud(open);
   requestAnimationFrame(layoutCinemaVideo);
 }
 function onTrimSlider(){
@@ -6207,8 +6518,14 @@ function layoutCinemaVideo(){
   stage.style.left=stageL+"px"; stage.style.top=stageT+"px";
 
   const vidW=oddRot ? stageH : stageW, vidH=oddRot ? stageW : stageH;
+  const xform=`translate(-50%,-50%) scale(${e.flipH?-1:1},${e.flipV?-1:1}) rotate(${e.rotate}deg)`;
   v.style.width=vidW+"px"; v.style.height=vidH+"px";
-  v.style.transform=`translate(-50%,-50%) scale(${e.flipH?-1:1},${e.flipV?-1:1}) rotate(${e.rotate}deg)`;
+  v.style.transform=xform;
+  const sp=document.getElementById("vidScrubPreview");
+  if(sp){
+    sp.style.width=vidW+"px"; sp.style.height=vidH+"px";
+    sp.style.transform=xform;
+  }
   updateCropBoxDOM();
 }
 function setCropPreview(on){
@@ -6526,7 +6843,26 @@ async function executeStudioEdit(queueOnly=false){
   }
 }
 
-function closeVideoOverlay(){if(state._sbLoadTimer){clearTimeout(state._sbLoadTimer);state._sbLoadTimer=null;}state._vidOpenSeq=(state._vidOpenSeq||0)+1;const sbRow=document.getElementById("sbCells");if(sbRow)sbRow.innerHTML="";const v=document.getElementById("vidEl");v.pause();v.removeAttribute("src");v.load();document.getElementById("vidFill").style.width="0%";document.getElementById("vidBuf").style.width="0%";document.getElementById("videoOverlay").classList.remove("fullscreen-all");closeOverlay("videoOverlay")}
+function closeVideoOverlay(){
+  if(state._sbLoadTimer){clearTimeout(state._sbLoadTimer);state._sbLoadTimer=null;}
+  clearCinemaHudIdle();
+  hideScrubPreviewOverlay();
+  state.draggingSeek = false;
+  state._wheelScrubbing = false;
+  state._hudHovering = false;
+  state._vidOpenSeq=(state._vidOpenSeq||0)+1;
+  if(state._winFullscreen && window.pywebview?.api?.toggle_fullscreen){
+    state._winFullscreen = false;
+    window.pywebview.api.toggle_fullscreen();
+  }
+  const sbRow=document.getElementById("sbCells");if(sbRow)sbRow.innerHTML="";
+  const v=document.getElementById("vidEl");v.pause();v.removeAttribute("src");v.load();
+  document.getElementById("vidFill").style.width="0%";
+  document.getElementById("vidBuf").style.width="0%";
+  const ov=document.getElementById("videoOverlay");
+  ov.classList.remove("fullscreen-all","hud-idle","studio-open");
+  closeOverlay("videoOverlay");
+}
 function stepVideo(delta){
   const fHost=state.activeFileHostId || state.activeHostId;
   const srcList=(state.split.open && fHost===state.split.hostId && state.split.files.some(x=>x.path===state.activeFile?.path)) ? state.split.files : state.files;
@@ -7732,7 +8068,7 @@ function openSettingsModal(){
         <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Opacity</span><b id="lblAmbO">${prefs.ambientOpacity??65}%</b></div><input type="range" min="15" max="100" step="5" value="${prefs.ambientOpacity??65}" oninput="liveThemePref('ambientOpacity',Number(this.value),'lblAmbO','%')" onchange="savePrefs()" style="width:100%"/></div>
       </div>
       <label style="display:flex;justify-content:space-between;font-size:12px"><span>Tint Particles with Theme Accent</span><input type="checkbox" ${prefs.ambientTint?"checked":""} onchange="setPref('ambientTint',this.checked)"/></label>
-      <label style="display:flex;justify-content:space-between;font-size:12px"><span>Pause Particles During Video Playback</span><input type="checkbox" ${prefs.ambientPauseOnVideo!==false?"checked":""} onchange="setPref('ambientPauseOnVideo',this.checked)"/></label>
+      <label style="display:flex;justify-content:space-between;font-size:12px"><span>Hide Particles Completely During Video (Off = Player Bars Only)</span><input type="checkbox" ${prefs.ambientPauseOnVideo?"checked":""} onchange="setPref('ambientPauseOnVideo',this.checked)"/></label>
     </div>
     <div class="section-card">
       <strong style="font-size:13px">Panels &amp; Folder Tree</strong>
@@ -7767,7 +8103,7 @@ function openSettingsModal(){
       <div><div style="display:flex;justify-content:space-between;font-size:12px"><span>Auto Card Width</span><b>${prefs.cardMinPx} px</b></div><input type="range" min="130" max="340" step="10" value="${prefs.cardMinPx}" oninput="setPref('cardMinPx',Number(this.value))" style="width:100%"/></div>
       <label style="display:flex;justify-content:space-between;font-size:12px"><span>Compact List Rows</span><input type="checkbox" ${prefs.compactList?"checked":""} onchange="setPref('compactList',this.checked)"/></label>
       <label style="display:flex;justify-content:space-between;font-size:12px"><span>Hover Storyboard Scrubbing on Video Cards</span><input type="checkbox" ${prefs.hoverStoryboard?"checked":""} onchange="setPref('hoverStoryboard',this.checked)"/></label>
-      <label style="display:flex;justify-content:space-between;font-size:12px"><span>Jump to Scrubbed Timestamp on Double-Click</span><input type="checkbox" ${prefs.clickScrubJump!==false?"checked":""} onchange="setPref('clickScrubJump',this.checked)"/></label>
+      <label style="display:flex;justify-content:space-between;font-size:12px"><span>Start Video at Scrubbed Timestamp When Clicking Card</span><input type="checkbox" ${prefs.clickScrubJump!==false?"checked":""} onchange="setPref('clickScrubJump',this.checked)"/></label>
       <label style="display:flex;justify-content:space-between;font-size:12px"><span>Show File Sizes</span><input type="checkbox" ${prefs.showSizes?"checked":""} onchange="setPref('showSizes',this.checked)"/></label>
       <label style="display:flex;justify-content:space-between;font-size:12px"><span>Show Duration Badges</span><input type="checkbox" ${prefs.showDuration?"checked":""} onchange="setPref('showDuration',this.checked)"/></label>
       <label style="display:flex;justify-content:space-between;font-size:12px"><span>Show Resolution Badges (4K/1080p)</span><input type="checkbox" ${prefs.showResolution?"checked":""} onchange="setPref('showResolution',this.checked)"/></label>
@@ -7777,6 +8113,7 @@ function openSettingsModal(){
     <div class="section-card">
       <strong style="font-size:13px">Video Player &amp; Space-Saver Studio Defaults</strong>
       <label style="display:flex;justify-content:space-between;font-size:12px"><span>Auto-Play Videos on Open</span><input type="checkbox" ${prefs.autoPlayVideos!==false?"checked":""} onchange="setPref('autoPlayVideos',this.checked)"/></label>
+      <label style="display:flex;justify-content:space-between;font-size:12px"><span>Play From Hover-Scrubbed Position When Opening Video</span><input type="checkbox" ${prefs.clickScrubJump!==false?"checked":""} onchange="setPref('clickScrubJump',this.checked)"/></label>
       <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:12px"><span>Default Playback Speed</span><div class="chip-row">${[0.5,1.0,1.25,1.5,2.0].map(sp=>`<button class="chip ${Math.abs((prefs.defaultSpeed||1)-sp)<0.05?"active":""}" onclick="setPref('defaultSpeed',${sp});openSettingsModal()">${sp}x</button>`).join("")}</div></div>
       <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:12px"><span>Skip / Seek Step</span><div class="chip-row">${[5,10,15,30].map(s=>`<button class="chip ${prefs.seekStep===s?"active":""}" onclick="setPref('seekStep',${s});openSettingsModal()">${s}s</button>`).join("")}</div></div>
       <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:12px"><span>Default Cut Mode</span><div class="chip-row">${[["lossless","Lossless Copy"],["compress","Cut + Compress"]].map(([k,lbl])=>`<button class="chip ${(prefs.defaultTrimMode||"lossless")===k?"active":""}" onclick="setPref('defaultTrimMode','${k}');openSettingsModal()">${lbl}</button>`).join("")}</div></div>
@@ -8112,7 +8449,12 @@ window.addEventListener("keydown",(e)=>{
     else if(e.key==="p"||e.key==="P"){e.preventDefault();toggleCropPreview();}
     else if(e.key==="m"||e.key==="M"){e.preventDefault();toggleMute();}
     else if(e.key==="f"||e.key==="F"){e.preventDefault();toggleCinemaFullscreen();}
-    else if(e.key==="Escape"){e.preventDefault();closeVideoOverlay();}
+    else if(e.key==="Escape"){
+      e.preventDefault();
+      if(document.getElementById("videoOverlay").classList.contains("fullscreen-all")) toggleCinemaFullscreen(false);
+      else closeVideoOverlay();
+    }
+    else { wakeCinemaHud(); }
     return;
   }
   if(!typing){
