@@ -1107,7 +1107,8 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <select class="input" id="gatherScopeSelect" onchange="onGatherScopeChange()" style="padding:5px 9px;font-size:12px">
           <option value="all">Scan Every Folder (All Drives &amp; Folders)</option>
-          <option value="mediastore" id="gatherScopeMediaStoreOpt">All Device Media (MediaStore — Excludes Drop Zones)</option>
+          <option value="mediastore_videos" id="gatherScopeMediaStoreVidOpt">All Device Videos (MediaStore — Excludes Drop Zones)</option>
+          <option value="mediastore" id="gatherScopeMediaStoreOpt">All Device Media (Videos + Photos — Excludes Drop Zones)</option>
           <option value="current">Scan Current Folder Only</option>
         </select>
         <button class="pill-btn" onclick="rescanCurrentGatherMode()">↻ Rescan</button>
@@ -1120,6 +1121,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
           <option value="name:desc">Sort: Name Z–A</option>
           <option value="date:desc">Sort: Newest</option>
           <option value="date:asc">Sort: Oldest</option>
+          <option value="duration:desc">Sort: Longest</option>
           <option value="type:vid">Sort: Videos First</option>
           <option value="type:pic">Sort: Pics First</option>
         </select>
@@ -3983,8 +3985,16 @@ async function openGatherModal(){
   refreshGatherDestSelect();
   applyGatherFullView();
   setGatherCardSize(state.gatherCardPx);
+  if(!localStorage.getItem("dv_gather_sort") && prefs.sort){
+    state.gatherSortBy = prefs.sort === "type:asc" ? "type:vid" : (prefs.sort === "type:desc" ? "type:pic" : prefs.sort);
+  }
   const sortEl = document.getElementById("gatherSortSelect");
   if(sortEl) sortEl.value = state.gatherSortBy;
+  const scopeSel = document.getElementById("gatherScopeSelect");
+  if(scopeSel){
+    if(state.currentPath === "mediastore://videos") scopeSel.value = "mediastore_videos";
+    else if(state.currentPath === "mediastore://all" || state.currentPath === "mediastore://images") scopeSel.value = "mediastore";
+  }
   const filEl = document.getElementById("gatherFileFilterInput");
   if(filEl) filEl.value = state.gatherFilterQuery || "";
   setGatherMode(state.gatherMode || "wizard", true);
@@ -4120,7 +4130,7 @@ function _isInsideDropZone(p, zoneKeys){
 function onGatherDestChange(){
   const zoneKeys = _getActiveDropZoneKeys();
   const scope = document.getElementById("gatherScopeSelect")?.value || "all";
-  if(scope === "mediastore"){
+  if(scope === "mediastore" || scope === "mediastore_videos"){
     scanGatherMediaFolders();
     return;
   }
@@ -4137,12 +4147,14 @@ async function scanGatherMediaFolders(){
   const scopeSel = document.getElementById("gatherScopeSelect");
   const hasMediaStore = (state.quickFolders || []).some(q => String(q.path || "").startsWith("mediastore://"));
   const msOpt = document.getElementById("gatherScopeMediaStoreOpt");
+  const msVidOpt = document.getElementById("gatherScopeMediaStoreVidOpt");
   if(msOpt) msOpt.style.display = hasMediaStore ? "" : "none";
-  if(scopeSel && scopeSel.value === "mediastore" && !hasMediaStore) scopeSel.value = "all";
+  if(msVidOpt) msVidOpt.style.display = hasMediaStore ? "" : "none";
+  if(scopeSel && (scopeSel.value === "mediastore" || scopeSel.value === "mediastore_videos") && !hasMediaStore) scopeSel.value = "all";
   const scope = scopeSel?.value || "all";
   const scanPath = scope === "current" ? (state.gatherCustomScanPath || state.currentPath || "") : "";
   const zoneKeys = _getActiveDropZoneKeys();
-  body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted)">${scope==="mediastore" ? "Loading MediaStore (excluding Drop Zones)..." : "Scanning every folder &amp; subfolder for videos &amp; pics (skipping Drop Zones &amp; non-media folders)..."}</div>`;
+  body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted)">${(scope==="mediastore"||scope==="mediastore_videos") ? "Loading MediaStore (excluding Drop Zones)..." : "Scanning every folder &amp; subfolder for videos &amp; pics (skipping Drop Zones &amp; non-media folders)..."}</div>`;
   state.gatherFolders = [];
   state.gatherIdx = 0;
   state.gatherPageLimit = 120;
@@ -4150,20 +4162,41 @@ async function scanGatherMediaFolders(){
   updateGatherCountLbl();
   try{
     let list = [];
-    if(scope === "mediastore"){
-      const d = await hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://all", sort:"size", order:"desc"}).toString(), {silent:true});
-      const media = (d.files||[]).filter(f => (f.mediaType==="video" || f.mediaType==="image") && !_isInsideDropZone(f.path, zoneKeys));
+    if(scope === "mediastore" || scope === "mediastore_videos"){
+      const [rawKey, rawOrd] = (state.gatherSortBy || prefs.sort || "date:desc").split(":");
+      const apiSort = rawKey === "type" ? "type" : (["size","name","date","duration"].includes(rawKey) ? rawKey : "date");
+      const apiOrder = rawOrd === "asc" ? "asc" : "desc";
+      let media = [];
+      if(scope === "mediastore_videos"){
+        const d = await hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://videos", sort:apiSort, order:apiOrder}).toString(), {silent:true});
+        media = (d.files||[]).filter(f => (f.mediaType==="video" || f.mediaType==="image") && !_isInsideDropZone(f.path, zoneKeys));
+      }else{
+        const [dv, di, da] = await Promise.all([
+          hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://videos", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]})),
+          hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://images", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]})),
+          hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://all", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]}))
+        ]);
+        const seenMs = new Set();
+        [...(dv.files||[]), ...(di.files||[]), ...(da.files||[])].forEach(f=>{
+          if(!(f.mediaType==="video" || f.mediaType==="image")) return;
+          if(_isInsideDropZone(f.path, zoneKeys)) return;
+          const k = _normSlashKey(f.path);
+          if(seenMs.has(k)) return;
+          seenMs.add(k);
+          media.push(f);
+        });
+      }
       if(media.length > 0){
         const vc = media.filter(f=>f.mediaType==="video").length;
         const ic = media.length - vc;
         const mb = media.reduce((a,f)=>a+(f.sizeBytes||0), 0);
         list.push({
-          name: "All Device Media (Excludes Drop Zones)",
-          path: "mediastore://all",
+          name: scope === "mediastore_videos" ? "All Device Videos (Excludes Drop Zones)" : "All Device Media (Excludes Drop Zones)",
+          path: scope === "mediastore_videos" ? "mediastore://videos" : "mediastore://all",
           videoCount: vc, imageCount: ic, mediaCount: media.length,
           mediaBytes: mb, samples: media.slice(0,3).map(f=>f.name),
           mediaPaths: media.map(f=>f.path),
-          mediaItems: media.map(f=>({name:f.name, path:f.path, sizeBytes:f.sizeBytes||0, mediaType:f.mediaType}))
+          mediaItems: media.map(f=>({name:f.name, path:f.path, sizeBytes:f.sizeBytes||0, modifiedMs:f.modifiedMs||0, durationMs:f.meta?.durationMs||0, mediaType:f.mediaType}))
         });
       }
     }else{
@@ -4212,7 +4245,7 @@ async function scanGatherMediaFolders(){
       }
     }
     state.gatherFolders = list
-      .filter(f => scope === "mediastore" || !_isInsideDropZone(f.path, zoneKeys))
+      .filter(f => (scope === "mediastore" || scope === "mediastore_videos") || !_isInsideDropZone(f.path, zoneKeys))
       .map(f => ({...f, checked: false}));
     renderGatherView();
   }catch(e){
@@ -4232,6 +4265,7 @@ function _getVisibleWizardItems(f){
       case "name:desc": return String(b.name || "").localeCompare(String(a.name || ""), undefined, {numeric:true, sensitivity:"base"});
       case "date:desc": return (b.modifiedMs || 0) - (a.modifiedMs || 0);
       case "date:asc": return (a.modifiedMs || 0) - (b.modifiedMs || 0);
+      case "duration:desc": return (b.durationMs || 0) - (a.durationMs || 0) || ((b.sizeBytes || 0) - (a.sizeBytes || 0));
       case "type:vid": {
         const dt = (a.mediaType === "video" ? 0 : 1) - (b.mediaType === "video" ? 0 : 1);
         return dt || ((b.sizeBytes || 0) - (a.sizeBytes || 0));
