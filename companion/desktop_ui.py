@@ -987,7 +987,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 </div>
 
 <!-- Render Job Details & Error Modal -->
-<div class="dialog-bg" id="jobDetailModal">
+<div class="dialog-bg" id="jobDetailModal" style="z-index:215" onclick="if(event.target===this)closeDialog('jobDetailModal')">
   <div class="dialog" style="max-width:620px">
     <div class="dialog-hdr">
       <div><strong id="jobDetailTitle">Render Job</strong><div id="jobDetailSub" style="font-size:11px;color:var(--muted)"></div></div>
@@ -2468,8 +2468,8 @@ function renderQueueDock(){
       </div>
       <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:1px">
         ${isActive?`<button class="mini-btn" data-cancel-job="${j.id}" style="color:var(--danger)" onclick="cancelJob('${j.id}')">✕ Cancel</button>`:""}
-        ${isErr?`<button class="mini-btn" style="border-color:var(--danger);color:var(--danger)" onclick="openJobDetailModal('${j.id}')">⚠ Inspect Error</button>`:""}
-        ${(isErr || j.status==="cancelled")?`<button class="mini-btn" style="border-color:var(--primary);color:var(--primary)" onclick="restartJobFromQueue('${j.id}')">↻ Restart</button>`:""}
+        ${isErr?`<button class="mini-btn" style="border-color:var(--danger);color:var(--danger)" onclick="event.stopPropagation();openJobDetailModal('${j.id}')">⚠ Inspect Error</button>`:""}
+        ${(isErr || j.status==="cancelled")?`<button class="mini-btn" style="border-color:var(--primary);color:var(--primary)" onclick="event.stopPropagation();restartJobFromQueue('${j.id}')">↻ Restart</button>`:""}
         ${isDone?`<button class="mini-btn" style="border-color:var(--primary);color:var(--primary)" onclick="openQueuedOutput('${j.id}',false)">▶ Play / Open</button>`:""}
         ${isDone && j.outputMediaType==="video"?`<button class="mini-btn" onclick="openQueuedOutput('${j.id}',true)">✂ Edit / Cut</button>`:""}
         ${isDone && isMedia?`<button class="mini-btn" onclick="optimizeQueuedOutput('${j.id}','compress')">🗜</button><button class="mini-btn" onclick="optimizeQueuedOutput('${j.id}','upscale')">✨</button>`:""}
@@ -7274,7 +7274,8 @@ function openDocOverlay(f,html,hostOverride=""){
 }
 function closeDocOverlay(){document.getElementById("docBody").innerHTML="";closeOverlay("docOverlay")}
 function closeOverlay(id){document.getElementById(id).classList.remove("open")}
-function closeDialog(id){document.getElementById(id).classList.remove("open")}
+function openDialog(id){const el=document.getElementById(id);if(el)el.classList.add("open")}
+function closeDialog(id){const el=document.getElementById(id);if(el)el.classList.remove("open")}
 
 function _openDvDialog({title="Confirm", message="", defaultValue=null, okText="OK", danger=false}){
   return new Promise(resolve=>{
