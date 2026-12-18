@@ -1106,9 +1106,9 @@ DESKTOP_APP_HTML = r"""<!doctype html>
     <div class="dialog-body" id="gatherDialogBody" style="flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <select class="input" id="gatherScopeSelect" onchange="onGatherScopeChange()" style="padding:5px 9px;font-size:12px">
-          <option value="all">Scan Every Folder (All Drives &amp; Folders)</option>
-          <option value="mediastore_videos" id="gatherScopeMediaStoreVidOpt">All Device Videos (MediaStore — Excludes Drop Zones)</option>
-          <option value="mediastore" id="gatherScopeMediaStoreOpt">All Device Media (Videos + Photos — Excludes Drop Zones)</option>
+          <option value="all">Scan Every Folder (Folder-by-Folder Wizard)</option>
+          <option value="mediastore_videos" id="gatherScopeMediaStoreVidOpt">All Device Videos (Full Device + MediaStore — Excludes Drop Zones)</option>
+          <option value="mediastore" id="gatherScopeMediaStoreOpt">All Device Media (Full Device + MediaStore — Excludes Drop Zones)</option>
           <option value="current">Scan Current Folder Only</option>
         </select>
         <button class="pill-btn" onclick="rescanCurrentGatherMode()">↻ Rescan</button>
@@ -4142,6 +4142,59 @@ function onGatherDestChange(){
     renderGatherView();
   }
 }
+async function _walkRealMediaFoldersViaList(hostId, scanPath, zoneKeys, onProgress){
+  const skipSegRe = /\/(\.thumbnails|\.deckvault_trash|Android\/data|Android\/obb)(\/|$)/i;
+  const rawRoots = scanPath
+    ? [scanPath]
+    : [
+        ...((state.drives || []).map(d=>d.path)),
+        ...((state.quickFolders || []).map(q=>q.path))
+      ];
+  const seen = new Set();
+  const q = [];
+  rawRoots.forEach(p=>{
+    const np = _normSlashKey(p);
+    if(!p || String(p).startsWith("mediastore://") || String(p).startsWith("photos://")) return;
+    if(skipSegRe.test(String(p).replace(/\\/g, "/")) || _isInsideDropZone(p, zoneKeys)) return;
+    if(!seen.has(np)){ seen.add(np); q.push(p); }
+  });
+  const out = [];
+  let totalItems = 0;
+  const workers = Array.from({length: 4}, async ()=>{
+    while(q.length){
+      const p = q.shift();
+      if(!p) continue;
+      try{
+        const d = await hostApi(hostId, "/api/list?"+new URLSearchParams({path:p, sort:"size", order:"desc"}).toString(), {silent:true});
+        const media = (d.files||[]).filter(f => (f.mediaType==="video" || f.mediaType==="image") && !_isInsideDropZone(f.path, zoneKeys));
+        if(media.length > 0){
+          const vc = media.filter(f=>f.mediaType==="video").length;
+          const ic = media.length - vc;
+          const mb = media.reduce((a,f)=>a+(f.sizeBytes||0), 0);
+          totalItems += media.length;
+          out.push({
+            name: d.name || p, path: d.path || p,
+            videoCount: vc, imageCount: ic, mediaCount: media.length,
+            mediaBytes: mb, samples: media.slice(0,3).map(f=>f.name),
+            mediaPaths: media.map(f=>f.path),
+            mediaItems: media.map(f=>({name:f.name, path:f.path, sizeBytes:f.sizeBytes||0, modifiedMs:f.modifiedMs||0, durationMs:f.meta?.durationMs||0, mediaType:f.mediaType}))
+          });
+          if(onProgress) onProgress(out.length, totalItems);
+        }
+        (d.folders||[]).forEach(sub=>{
+          const sp = sub.path;
+          if(!sp || String(sp).startsWith("mediastore://") || String(sp).startsWith("photos://")) return;
+          if(skipSegRe.test(String(sp).replace(/\\/g, "/")) || _isInsideDropZone(sp, zoneKeys)) return;
+          const sk = _normSlashKey(sp);
+          if(!seen.has(sk)){ seen.add(sk); q.push(sp); }
+        });
+      }catch{}
+    }
+  });
+  await Promise.all(workers);
+  out.sort((a,b)=>b.mediaBytes - a.mediaBytes);
+  return out;
+}
 async function scanGatherMediaFolders(){
   const body = document.getElementById("gatherBody");
   const scopeSel = document.getElementById("gatherScopeSelect");
@@ -4154,7 +4207,9 @@ async function scanGatherMediaFolders(){
   const scope = scopeSel?.value || "all";
   const scanPath = scope === "current" ? (state.gatherCustomScanPath || state.currentPath || "") : "";
   const zoneKeys = _getActiveDropZoneKeys();
-  body.innerHTML = `<div style="padding:24px;text-align:center;color:var(--muted)">${(scope==="mediastore"||scope==="mediastore_videos") ? "Loading MediaStore (excluding Drop Zones)..." : "Scanning every folder &amp; subfolder for videos &amp; pics (skipping Drop Zones &amp; non-media folders)..."}</div>`;
+  const statusHtml = (msg)=>`<div id="gatherScanProg" style="padding:24px;text-align:center;color:var(--muted)">${msg}</div>`;
+  body.innerHTML = statusHtml((scope==="mediastore"||scope==="mediastore_videos") ? "Scanning all device folders + MediaStore (excluding Drop Zones)..." : "Scanning every folder &amp; subfolder for videos &amp; pics (skipping Drop Zones &amp; non-media folders)...");
+  const setProg = (fc, ic)=>{ const el = document.getElementById("gatherScanProg"); if(el) el.textContent = `Scanning device... found ${fc} media folder(s) • ${ic} file(s) so far`; };
   state.gatherFolders = [];
   state.gatherIdx = 0;
   state.gatherPageLimit = 120;
@@ -4163,40 +4218,51 @@ async function scanGatherMediaFolders(){
   try{
     let list = [];
     if(scope === "mediastore" || scope === "mediastore_videos"){
+      const onlyVideos = scope === "mediastore_videos";
       const [rawKey, rawOrd] = (state.gatherSortBy || prefs.sort || "date:desc").split(":");
       const apiSort = rawKey === "type" ? "type" : (["size","name","date","duration"].includes(rawKey) ? rawKey : "date");
       const apiOrder = rawOrd === "asc" ? "asc" : "desc";
-      let media = [];
-      if(scope === "mediastore_videos"){
-        const d = await hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://videos", sort:apiSort, order:apiOrder}).toString(), {silent:true});
-        media = (d.files||[]).filter(f => (f.mediaType==="video" || f.mediaType==="image") && !_isInsideDropZone(f.path, zoneKeys));
-      }else{
-        const [dv, di, da] = await Promise.all([
-          hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://videos", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]})),
-          hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://images", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]})),
-          hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://all", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]}))
-        ]);
-        const seenMs = new Set();
-        [...(dv.files||[]), ...(di.files||[]), ...(da.files||[])].forEach(f=>{
-          if(!(f.mediaType==="video" || f.mediaType==="image")) return;
-          if(_isInsideDropZone(f.path, zoneKeys)) return;
-          const k = _normSlashKey(f.path);
-          if(seenMs.has(k)) return;
-          seenMs.add(k);
-          media.push(f);
+      const realFoldersP = _walkRealMediaFoldersViaList(state.activeHostId, "", zoneKeys, setProg);
+      const msPromises = onlyVideos
+        ? [hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://videos", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]}))]
+        : [
+            hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://videos", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]})),
+            hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://images", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]})),
+            hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://all", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]}))
+          ];
+      const [realFolders, ...msResults] = await Promise.all([realFoldersP, ...msPromises]);
+      const seenMs = new Set();
+      const media = [];
+      const pushFile = (f)=>{
+        const mt = f.mediaType;
+        if(onlyVideos ? (mt !== "video") : (mt !== "video" && mt !== "image")) return;
+        if(_isInsideDropZone(f.path, zoneKeys)) return;
+        const k = _normSlashKey(f.path);
+        if(!k || seenMs.has(k)) return;
+        seenMs.add(k);
+        media.push({
+          name: f.name,
+          path: f.path,
+          sizeBytes: f.sizeBytes || 0,
+          modifiedMs: f.modifiedMs || 0,
+          durationMs: f.durationMs || f.meta?.durationMs || 0,
+          mediaType: mt
         });
-      }
+      };
+      // Prefer real filesystem items first (full disk paths & complete folder coverage), then merge any MediaStore-only items
+      realFolders.forEach(rf => (rf.mediaItems || []).forEach(pushFile));
+      msResults.forEach(res => (res.files || []).forEach(pushFile));
       if(media.length > 0){
         const vc = media.filter(f=>f.mediaType==="video").length;
         const ic = media.length - vc;
         const mb = media.reduce((a,f)=>a+(f.sizeBytes||0), 0);
         list.push({
-          name: scope === "mediastore_videos" ? "All Device Videos (Excludes Drop Zones)" : "All Device Media (Excludes Drop Zones)",
-          path: scope === "mediastore_videos" ? "mediastore://videos" : "mediastore://all",
+          name: onlyVideos ? `All Device Videos — Full Scan (${vc} videos, Excludes Drop Zones)` : `All Device Media — Full Scan (${vc} vid, ${ic} pic, Excludes Drop Zones)`,
+          path: onlyVideos ? "mediastore://videos" : "mediastore://all",
           videoCount: vc, imageCount: ic, mediaCount: media.length,
           mediaBytes: mb, samples: media.slice(0,3).map(f=>f.name),
           mediaPaths: media.map(f=>f.path),
-          mediaItems: media.map(f=>({name:f.name, path:f.path, sizeBytes:f.sizeBytes||0, modifiedMs:f.modifiedMs||0, durationMs:f.meta?.durationMs||0, mediaType:f.mediaType}))
+          mediaItems: media
         });
       }
     }else{
@@ -4205,43 +4271,7 @@ async function scanGatherMediaFolders(){
         const res = await hostApi(state.activeHostId, "/api/scan/media-folders?"+qs.toString(), {silent:true});
         list = res.folders || [];
       }catch(_){
-        // Fallback for mobile peers (Android/iOS) or older servers: walk real folders via /api/list (skipping mediastore:// virtual roots)
-        const rawRoots = scanPath
-          ? [scanPath]
-          : [
-              ...((state.drives || []).map(d=>d.path)),
-              ...((state.quickFolders || []).map(q=>q.path))
-            ];
-        const roots = rawRoots.filter(p => p && !String(p).startsWith("mediastore://") && !String(p).startsWith("photos://") && !_isInsideDropZone(p, zoneKeys));
-        const seen = new Set();
-        const q = roots.slice();
-        while(q.length){
-          const p = q.shift();
-          if(!p || seen.has(p) || _isInsideDropZone(p, zoneKeys)) continue;
-          seen.add(p);
-          try{
-            const d = await hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:p, sort:"size", order:"desc"}).toString(), {silent:true});
-            const media = (d.files||[]).filter(f=>f.mediaType==="video"||f.mediaType==="image");
-            if(media.length > 0){
-              const vc = media.filter(f=>f.mediaType==="video").length;
-              const ic = media.length - vc;
-              const mb = media.reduce((a,f)=>a+(f.sizeBytes||0), 0);
-              list.push({
-                name: d.name || p, path: d.path || p,
-                videoCount: vc, imageCount: ic, mediaCount: media.length,
-                mediaBytes: mb, samples: media.slice(0,3).map(f=>f.name),
-                mediaPaths: media.map(f=>f.path),
-                mediaItems: media.map(f=>({name:f.name, path:f.path, sizeBytes:f.sizeBytes||0, modifiedMs:f.modifiedMs||0, mediaType:f.mediaType}))
-              });
-            }
-            (d.folders||[]).forEach(sub=>{
-              if(sub.path && !seen.has(sub.path) && !String(sub.path).startsWith("mediastore://") && !String(sub.path).startsWith("photos://") && !_isInsideDropZone(sub.path, zoneKeys)){
-                q.push(sub.path);
-              }
-            });
-          }catch{}
-        }
-        list.sort((a,b)=>b.mediaBytes - a.mediaBytes);
+        list = await _walkRealMediaFoldersViaList(state.activeHostId, scanPath, zoneKeys, setProg);
       }
     }
     state.gatherFolders = list
