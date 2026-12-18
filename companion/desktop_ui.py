@@ -5324,8 +5324,10 @@ function updateSelBar(){
   document.body.classList.toggle("has-selection", state.selected.size>0);
   if(state.selected.size>0){
     bar.classList.add("open");
-    document.getElementById("selCount").textContent=`${state.selected.size} selected`;
-    const vidCnt = getSelectedFiles().filter(f=>f.mediaType==="video").length;
+    const selFiles = getSelectedFiles();
+    const selBytes = selFiles.reduce((a,f)=>a+(f.sizeBytes||0), 0);
+    document.getElementById("selCount").textContent = `${state.selected.size} selected • ${fmt(selBytes)}`;
+    const vidCnt = selFiles.filter(f=>f.mediaType==="video").length;
     const mBtn = document.getElementById("mergeSelBtn");
     if(mBtn){
       mBtn.style.display = vidCnt >= 2 ? "inline-flex" : "none";
@@ -7160,9 +7162,14 @@ async function deletePaths(paths, permanent=false, refreshSplit=false, hostOverr
   const cleanPaths = Array.from(new Set((paths||[]).filter(Boolean)));
   if(!cleanPaths.length) return;
   const hid = hostOverride || state.activeHostId;
+  const knownFiles = [...(state.files||[]), ...((state.split&&state.split.files)||[]), ...(state.focusedFile?[state.focusedFile]:[])];
+  const sizeByPath = new Map(knownFiles.map(f=>[f.path, f.sizeBytes||0]));
+  const totalBytes = cleanPaths.reduce((a,p)=>a+(sizeByPath.get(p)||0), 0);
+  const sizeTxt = totalBytes > 0 ? ` (${fmt(totalBytes)})` : "";
+  const freeTxt = totalBytes > 0 ? `\n\n${fmt(totalBytes)} will be freed.` : "";
   const msg = permanent
-    ? `PERMANENTLY delete ${cleanPaths.length} item(s)?\n\nThis bypasses Recycle Bin and cannot be undone.`
-    : `Move ${cleanPaths.length} item(s) to Recycle Bin?`;
+    ? `PERMANENTLY delete ${cleanPaths.length} item(s)${sizeTxt}?${freeTxt}\n\nThis bypasses Recycle Bin and cannot be undone.`
+    : `Move ${cleanPaths.length} item(s)${sizeTxt} to Recycle Bin?${freeTxt}`;
   const confirmed = await dvConfirm(msg, {
     title: permanent ? "Permanent Delete" : "Move to Recycle Bin",
     okText: permanent ? "Delete Forever" : "Move to Recycle Bin",
@@ -8429,6 +8436,54 @@ async function backupPathsToGDrive(paths, hostOverride=""){
       prefs.inspectorWidthPx=Math.max(210,Math.min(440,window.innerWidth-e.clientX));
       ip.style.width=prefs.inspectorWidthPx+"px";
     }
+  });
+})();
+
+/* Marquee / Rubber-band Drag-to-Select in #browserArea */
+(function initMarqueeSelect(){
+  const box = document.createElement("div");
+  box.id = "marqueeBox";
+  box.style.cssText = "position:fixed;display:none;pointer-events:none;z-index:60;border:1.5px solid var(--primary);background:color-mix(in srgb,var(--primary) 16%,transparent);border-radius:6px;";
+  document.body.appendChild(box);
+  let active = false, started = false, sx = 0, sy = 0, baseSel = new Set();
+  const area = document.getElementById("browserArea");
+  if(!area) return;
+  area.addEventListener("mousedown", (e)=>{
+    if(e.button !== 0) return;
+    if(e.target.closest(".media-card, .list-row, .folder-chip, button, input, a, select")) return;
+    active = true; started = false;
+    sx = e.clientX; sy = e.clientY;
+    const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+    baseSel = additive ? new Set(state.selected) : new Set();
+  });
+  window.addEventListener("mousemove", (e)=>{
+    if(!active) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if(!started && Math.hypot(dx, dy) < 6) return;
+    started = true;
+    const l = Math.min(sx, e.clientX), t = Math.min(sy, e.clientY);
+    const r = Math.max(sx, e.clientX), b = Math.max(sy, e.clientY);
+    box.style.left = l + "px"; box.style.top = t + "px";
+    box.style.width = (r - l) + "px"; box.style.height = (b - t) + "px";
+    box.style.display = "block";
+    const nextSel = new Set(baseSel);
+    area.querySelectorAll(".media-card[data-path], .list-row[data-path]").forEach(el=>{
+      const cr = el.getBoundingClientRect();
+      const hit = !(cr.right < l || cr.left > r || cr.bottom < t || cr.top > b);
+      const p = el.dataset.path;
+      if(hit) nextSel.add(p);
+      el.classList.toggle("selected", nextSel.has(p));
+      const chk = el.querySelector(".sel-check");
+      if(chk) chk.textContent = nextSel.has(p) ? "✓" : "";
+    });
+    state.selected = nextSel;
+    updateSelBar();
+  });
+  window.addEventListener("mouseup", ()=>{
+    if(!active) return;
+    active = false;
+    box.style.display = "none";
+    if(started){ started = false; renderBrowser(); }
   });
 })();
 
