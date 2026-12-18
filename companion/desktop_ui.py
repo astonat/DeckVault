@@ -1180,6 +1180,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <div style="min-width:0;flex:1">
         <strong id="gatherPrevTitle" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Preview</strong>
         <div id="gatherPrevSub" style="font-size:11px;color:var(--muted)"></div>
+        <div id="gatherPrevPath" class="selectable" style="font-size:11px;color:var(--primary);font-family:Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px" title=""></div>
       </div>
       <button class="pill-btn" onclick="closeGatherPreview()">✕ Back to Wizard</button>
     </div>
@@ -1767,6 +1768,7 @@ const state = {
   spaceSaved: 0,
   folders: [],
   files: [],
+  browserRenderLimit: 180,
   selected: new Set(),
   selectMode: false,
   lastSelectedIdx: -1,
@@ -3129,7 +3131,7 @@ async function loadFolder(path, opts={}){
   const sig = _navAbort.signal;
   const reqGen = _hostSwitchGen;
   const reqHostId = state.activeHostId;
-  state.currentPath=path; state.spaceHogs=false; state.galleryMode=false; syncRailActive("browse"); clearSelection(); renderDriveAndQuickStrips();
+  state.currentPath=path; state.spaceHogs=false; state.galleryMode=false; state.browserRenderLimit=180; syncRailActive("browse"); clearSelection(); renderDriveAndQuickStrips();
   const [sortBy, order] = prefs.sort.split(":");
   const q = document.getElementById("searchBox").value.trim();
   const qs = new URLSearchParams({path, sort:sortBy, order, filter:state.filter});
@@ -3356,10 +3358,19 @@ function attachCardScrubber(tw, sbUrl, durationMs, frameUrlFn){
   };
 }
 
+function loadMoreBrowserItems(add=180){
+  const area = document.getElementById("browserArea");
+  const prevScroll = area ? area.scrollTop : 0;
+  state.browserRenderLimit = (state.browserRenderLimit || 180) + Number(add || 180);
+  renderBrowser();
+  if(area) area.scrollTop = prevScroll;
+}
+
 function renderBrowser(){
   const area=document.getElementById("browserArea");
   area.querySelectorAll("img").forEach(im=>{ try{ im.removeAttribute("src"); }catch{} });
   area.innerHTML="";
+  area.onscroll = null;
   document.body.classList.toggle("select-mode", !!state.selectMode);
   document.body.classList.toggle("has-selection", state.selected.size>0);
   if(state.activeHostOs === "ios"){
@@ -3408,7 +3419,9 @@ function renderBrowser(){
     wrap.className = prefs.compactList ? "list-col compact" : "list-col";
   }
 
-  state.files.forEach((f, idx)=>{
+  const pageLimit = Math.max(60, state.browserRenderLimit || 180);
+  const visibleFiles = state.files.slice(0, pageLimit);
+  visibleFiles.forEach((f, idx)=>{
     const sel = state.selected.has(f.path), foc = state.focusedFile?.path===f.path;
     const thumbUrl = f.mediaType==="video"
       ? hostMediaUrl(state.activeHostId, "/api/video/thumbnail", {path:f.path, w:480})
@@ -3468,6 +3481,19 @@ function renderBrowser(){
     wrap.appendChild(el);
   });
   area.appendChild(wrap);
+  if(state.files.length > visibleFiles.length){
+    const rem = state.files.length - visibleFiles.length;
+    const moreBar = document.createElement("div");
+    moreBar.style.cssText = "display:flex;align-items:center;justify-content:center;gap:10px;padding:16px 8px;flex-wrap:wrap";
+    moreBar.innerHTML = `<span style="font-size:12px;color:var(--muted)">Showing ${visibleFiles.length} of ${state.files.length} items</span><button class="pill-btn primary" onclick="loadMoreBrowserItems(180)">Show +${Math.min(180, rem)} More</button><button class="pill-btn" onclick="loadMoreBrowserItems(${state.files.length})">Show All (${state.files.length})</button>`;
+    area.appendChild(moreBar);
+    area.onscroll = () => {
+      if(area.scrollTop + area.clientHeight >= area.scrollHeight - 280){
+        area.onscroll = null;
+        loadMoreBrowserItems(180);
+      }
+    };
+  }
 }
 
 /* Marquee Rubber-Band Drag Selection on Empty Area */
@@ -5190,11 +5216,18 @@ function openGatherPreview(itemIdxOrOpts){
   _stopGatherPreviewMedia();
   const titleEl = document.getElementById("gatherPrevTitle");
   const subEl = document.getElementById("gatherPrevSub");
+  const pathEl = document.getElementById("gatherPrevPath");
   const stage = document.getElementById("gatherPrevStage");
   const prevBtn = document.getElementById("gatherPrevItemBtn");
   const nextBtn = document.getElementById("gatherNextItemBtn");
+  const rawPath = String(it.path || "");
+  const parentFolder = it.folder || _parentDirOf(rawPath) || folderName || "";
   if(titleEl) titleEl.textContent = it.name || "Preview";
   if(subEl) subEl.textContent = `${folderName} • Item ${state.gatherPreviewIdx + 1} of ${items.length}${it.sizeBytes ? " • " + fmt(it.sizeBytes) : ""}`;
+  if(pathEl){
+    pathEl.textContent = rawPath ? `📁 ${parentFolder ? parentFolder + "  —  " : ""}${rawPath}` : (parentFolder ? `📁 ${parentFolder}` : "");
+    pathEl.title = rawPath || parentFolder;
+  }
   if(prevBtn) prevBtn.disabled = state.gatherPreviewIdx === 0;
   if(nextBtn) nextBtn.disabled = state.gatherPreviewIdx >= items.length - 1;
   if(stage){
@@ -5485,6 +5518,7 @@ async function loadAllFilesGallery(resetSort=true){
   }
   state.galleryMode = true;
   state.spaceHogs = false;
+  state.browserRenderLimit = 180;
   syncRailActive("gallery");
   clearSelection();
   const [sortBy, order] = (prefs.sort || "date:desc").split(":");
@@ -5818,8 +5852,12 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
     : "0:00.0 / ...";
   document.getElementById("abLoopBtn").textContent="A-B Loop: Off";
   document.getElementById("vidTitle").textContent=f.name;
+  document.getElementById("vidTitle").title=f.path||f.name;
   const m=f.meta||{};
-  document.getElementById("vidMeta").textContent=`${fmt(f.sizeBytes)} ${m.width?`• ${m.width}×${m.height}`:""} ${m.fps?`• ${m.fps.toFixed(1)}fps`:""}`;
+  const vParent = _parentDirOf(f.path || "");
+  const vidMetaEl = document.getElementById("vidMeta");
+  vidMetaEl.textContent=`${fmt(f.sizeBytes)} ${m.width?`• ${m.width}×${m.height}`:""} ${m.fps?`• ${m.fps.toFixed(1)}fps`:""}${vParent?` • 📁 ${vParent}`:""}`;
+  vidMetaEl.title = f.path || "";
   document.getElementById("vidCodecBadge").textContent=[fmtRes(m.width,m.height),m.videoCodec,m.audioCodec].filter(Boolean).join(" • ")||"VIDEO";
   document.getElementById("editQualityMode").value=prefs.defaultTrimMode || "lossless";
   document.getElementById("editCrf").value=prefs.defaultCrf;
@@ -7005,7 +7043,10 @@ function openImageOverlay(f, hostOverride="", openStudio=false){
   const img=document.getElementById("imgEl");
   img.style.filter=""; img.style.transform=""; img.style.clipPath="";
   document.getElementById("imgTitle").textContent=f.name;
-  document.getElementById("imgDimBadge").textContent="";
+  document.getElementById("imgTitle").title=f.path||f.name;
+  const imgParent = _parentDirOf(f.path || "");
+  document.getElementById("imgDimBadge").textContent=imgParent ? `📁 ${imgParent}` : "";
+  document.getElementById("imgDimBadge").title=f.path||"";
   document.getElementById("imgCropLayer").classList.remove("active");
   document.getElementById("imgCropTopBtn").textContent="Crop Box";
   document.getElementById("imgCropToggleBtn").textContent="Enable Crop Box";
@@ -7023,7 +7064,8 @@ function onImgStudioLoaded(){
   const img=document.getElementById("imgEl");
   if(!img) return;
   const nw=img.naturalWidth||0, nh=img.naturalHeight||0;
-  if(nw>0 && nh>0) document.getElementById("imgDimBadge").textContent=`${nw} × ${nh}`;
+  const imgParent = _parentDirOf(state.activeFile?.path || "");
+  if(nw>0 && nh>0) document.getElementById("imgDimBadge").textContent=`${nw} × ${nh}${imgParent?` • 📁 ${imgParent}`:""}`;
   layoutCinemaImg();
   updateImgOutSizeBadge();
 }
