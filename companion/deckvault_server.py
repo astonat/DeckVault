@@ -6103,7 +6103,12 @@ def make_handler(rt: CompanionRuntime):
 
             ip = str(host["ip"])
             port = int(host["port"])
-            timeout_s = 120.0 if ("/api/stream" in sub_route or method == "POST") else 18.0
+            if "/api/stream" in sub_route or method == "POST":
+                timeout_s = 120.0
+            elif any(sub_route.startswith(p) for p in ("/api/list", "/api/gallery", "/api/tree", "/api/scan/")):
+                timeout_s = 60.0
+            else:
+                timeout_s = 18.0
 
             def _do_pooled_call(target_ip: str, target_port: int) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
                 last_exc: Exception | None = None

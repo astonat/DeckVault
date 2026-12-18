@@ -1751,6 +1751,9 @@ const state = {
   localIps: [],
   hosts: [],
   activeHostId: "",
+  activeHostOs: "",
+  iosPhotosStatus: "",
+  iosPhotosAuthorized: null,
   drives: [],
   quickFolders: [],
   currentPath: "",
@@ -2881,6 +2884,9 @@ async function selectHost(hostId, targetPath=""){
   const hLabel = hObj ? (hObj.label||hObj.name) : "Device";
 
   state.activeHostId = hostId;
+  state.activeHostOs = String(hObj?.os || "").toLowerCase();
+  state.iosPhotosStatus = "";
+  state.iosPhotosAuthorized = null;
   state.spaceHogs = false;
   state.galleryMode = false;
   syncRailActive("browse");
@@ -2907,9 +2913,18 @@ async function selectHost(hostId, targetPath=""){
     const r = await hostApi(hostId, "/api/roots", {signal:_rootsAbort.signal, busyLabel:`Connecting to ${hLabel}...`});
     if(myGen !== _hostSwitchGen || state.activeHostId !== hostId) return;
     state.drives = r.drives || []; state.quickFolders = r.quickFolders || []; state.spaceSaved = r.spaceSavedBytes || 0;
+    state.activeHostOs = String(r.os || hObj?.os || "").toLowerCase();
+    state.iosPhotosStatus = r.photosStatus || "";
+    state.iosPhotosAuthorized = (typeof r.photosAuthorized === "boolean") ? r.photosAuthorized : null;
     if(hostId === state.localHostId && r.cloudProviders){ state.cloudProviders = r.cloudProviders; }
     updateSavedBadge(); renderDriveAndQuickStrips();
-    const first = targetPath || (state.quickFolders.find(q=>q.name==="Videos")?.path) || (state.quickFolders[0]?.path) || (state.drives[0]?.path) || "";
+    if(state.activeHostOs === "ios" && state.iosPhotosAuthorized === false){
+      showToast("iPhone Photos permission is " + (state.iosPhotosStatus || "not granted") + " — enable Full Access on iPhone Settings → Apps → DeckVault → Photos", 7000);
+    }
+    const iosAllPhotosPath = state.activeHostOs === "ios"
+      ? (state.quickFolders.find(q=>q.path==="/Photos Library")?.path || (state.drives.find(d=>d.path==="/Photos Library")?.path) || "")
+      : "";
+    const first = targetPath || iosAllPhotosPath || (state.quickFolders.find(q=>q.name==="Videos")?.path) || (state.quickFolders[0]?.path) || (state.drives[0]?.path) || "";
     if(first){
       await loadFolder(first);
     }else{
@@ -3347,6 +3362,26 @@ function renderBrowser(){
   area.innerHTML="";
   document.body.classList.toggle("select-mode", !!state.selectMode);
   document.body.classList.toggle("has-selection", state.selected.size>0);
+  if(state.activeHostOs === "ios"){
+    const curP = String(state.currentPath || "");
+    const needPermsBanner = (state.iosPhotosAuthorized === false) || (state.iosPhotosStatus === "limited");
+    const maybeInDocs = curP.includes("/Documents") || curP.includes("/Saved Videos");
+    const emptyPhotosTip = (!state.files.length && (curP.startsWith("/Photos Library") || (maybeInDocs && !state.quickFolders.some(q=>q.path==="/Photos Library"))));
+    if(needPermsBanner || emptyPhotosTip){
+      const banner = document.createElement("div");
+      banner.style.cssText = "margin-bottom:10px;padding:12px 14px;border-radius:12px;border:1px solid var(--border);background:var(--card);display:flex;flex-direction:column;gap:4px;font-size:12px";
+      if(state.iosPhotosAuthorized === false){
+        banner.style.borderColor = "var(--danger)";
+        banner.innerHTML = `<strong style="color:var(--danger)">⚠ iPhone Photos Access Not Granted (${escHtml(state.iosPhotosStatus || "not granted")})</strong><span style="color:var(--muted)">On your iPhone, open <b>Settings → Apps → DeckVault → Photos → Full Access</b>, keep DeckVault open on the iPhone screen, then click <b>All Photos &amp; Videos</b> or <b>Rescan</b>.</span>`;
+      }else if(state.iosPhotosStatus === "limited"){
+        banner.style.borderColor = "var(--primary)";
+        banner.innerHTML = `<strong>⚠ iPhone Photos Access is Limited</strong><span style="color:var(--muted)">iOS is hiding unshared photos &amp; videos. Open <b>iPhone Settings → Apps → DeckVault → Photos → Full Access</b> to see your entire iPhone library, or mount Files/iCloud folders inside DeckVault on iPhone.</span>`;
+      }else{
+        banner.innerHTML = `<strong>📱 Browsing iPhone Storage</strong><span style="color:var(--muted)">iPhone Camera Roll lives in <b>All Photos &amp; Videos</b> (<code>/Photos Library</code>) when Photos Full Access is enabled on iPhone (<b>Settings → Apps → DeckVault → Photos → Full Access</b>). <b>Files Documents</b> only contains DeckVault's app container (<code>Saved Videos</code>) plus any external Files/iCloud folders you mount inside the iPhone app. Make sure the latest iPhone build (<code>DeckVault-iOS.ipa</code>) is installed via Sideloadly.</span>`;
+      }
+      area.appendChild(banner);
+    }
+  }
   if(state.folders.length>0 && !state.spaceHogs){
     const fStrip=document.createElement("div"); fStrip.className="chip-row"; fStrip.style.marginBottom="9px";
     state.folders.forEach(f=>{
@@ -3992,8 +4027,9 @@ async function openGatherModal(){
   if(sortEl) sortEl.value = state.gatherSortBy;
   const scopeSel = document.getElementById("gatherScopeSelect");
   if(scopeSel){
-    if(state.currentPath === "mediastore://videos") scopeSel.value = "mediastore_videos";
-    else if(state.currentPath === "mediastore://all" || state.currentPath === "mediastore://images") scopeSel.value = "mediastore";
+    const isIOS = state.activeHostOs === "ios" || (state.quickFolders || []).some(q => String(q.path || "") === "/Photos Library");
+    if(state.currentPath === "mediastore://videos" || (isIOS && state.currentPath === "/Photos Library/Videos")) scopeSel.value = "mediastore_videos";
+    else if(state.currentPath === "mediastore://all" || state.currentPath === "mediastore://images" || (isIOS && state.currentPath === "/Photos Library")) scopeSel.value = "mediastore";
   }
   const filEl = document.getElementById("gatherFileFilterInput");
   if(filEl) filEl.value = state.gatherFilterQuery || "";
@@ -4143,6 +4179,7 @@ function onGatherDestChange(){
   }
 }
 async function _walkRealMediaFoldersViaList(hostId, scanPath, zoneKeys, onProgress){
+  const hasPhotosLib = (state.quickFolders || []).some(q => String(q.path || "") === "/Photos Library");
   const skipSegRe = /\/(\.thumbnails|\.deckvault_trash|Android\/data|Android\/obb)(\/|$)/i;
   const rawRoots = scanPath
     ? [scanPath]
@@ -4155,6 +4192,7 @@ async function _walkRealMediaFoldersViaList(hostId, scanPath, zoneKeys, onProgre
   rawRoots.forEach(p=>{
     const np = _normSlashKey(p);
     if(!p || String(p).startsWith("mediastore://") || String(p).startsWith("photos://")) return;
+    if(hasPhotosLib && (String(p).startsWith("/Photos Library/Smart/") || p === "/Photos Library/Albums" || p === "/Photos Library/Videos")) return;
     if(skipSegRe.test(String(p).replace(/\\/g, "/")) || _isInsideDropZone(p, zoneKeys)) return;
     if(!seen.has(np)){ seen.add(np); q.push(p); }
   });
@@ -4199,16 +4237,29 @@ async function scanGatherMediaFolders(){
   const body = document.getElementById("gatherBody");
   const scopeSel = document.getElementById("gatherScopeSelect");
   const hasMediaStore = (state.quickFolders || []).some(q => String(q.path || "").startsWith("mediastore://"));
+  const hasIOSPhotos = state.activeHostOs === "ios" || (state.quickFolders || []).some(q => String(q.path || "") === "/Photos Library");
   const msOpt = document.getElementById("gatherScopeMediaStoreOpt");
   const msVidOpt = document.getElementById("gatherScopeMediaStoreVidOpt");
-  if(msOpt) msOpt.style.display = hasMediaStore ? "" : "none";
-  if(msVidOpt) msVidOpt.style.display = hasMediaStore ? "" : "none";
-  if(scopeSel && (scopeSel.value === "mediastore" || scopeSel.value === "mediastore_videos") && !hasMediaStore) scopeSel.value = "all";
+  if(msOpt){
+    msOpt.style.display = (hasMediaStore || hasIOSPhotos) ? "" : "none";
+    msOpt.textContent = (!hasMediaStore && hasIOSPhotos)
+      ? "All iPhone Photos & Videos (Photos Library + Documents)"
+      : "All Device Media (Full Device + MediaStore — Excludes Drop Zones)";
+  }
+  if(msVidOpt){
+    msVidOpt.style.display = (hasMediaStore || hasIOSPhotos) ? "" : "none";
+    msVidOpt.textContent = (!hasMediaStore && hasIOSPhotos)
+      ? "All iPhone Videos (Photos Library + Documents)"
+      : "All Device Videos (Full Device + MediaStore — Excludes Drop Zones)";
+  }
+  if(scopeSel && (scopeSel.value === "mediastore" || scopeSel.value === "mediastore_videos") && !hasMediaStore && !hasIOSPhotos) scopeSel.value = "all";
   const scope = scopeSel?.value || "all";
   const scanPath = scope === "current" ? (state.gatherCustomScanPath || state.currentPath || "") : "";
   const zoneKeys = _getActiveDropZoneKeys();
   const statusHtml = (msg)=>`<div id="gatherScanProg" style="padding:24px;text-align:center;color:var(--muted)">${msg}</div>`;
-  body.innerHTML = statusHtml((scope==="mediastore"||scope==="mediastore_videos") ? "Scanning all device folders + MediaStore (excluding Drop Zones)..." : "Scanning every folder &amp; subfolder for videos &amp; pics (skipping Drop Zones &amp; non-media folders)...");
+  body.innerHTML = statusHtml((scope==="mediastore"||scope==="mediastore_videos")
+    ? (hasIOSPhotos && !hasMediaStore ? "Scanning iPhone Photos Library & Documents (excluding Drop Zones)..." : "Scanning all device folders + MediaStore (excluding Drop Zones)...")
+    : "Scanning every folder &amp; subfolder for videos &amp; pics (skipping Drop Zones &amp; non-media folders)...");
   const setProg = (fc, ic)=>{ const el = document.getElementById("gatherScanProg"); if(el) el.textContent = `Scanning device... found ${fc} media folder(s) • ${ic} file(s) so far`; };
   state.gatherFolders = [];
   state.gatherIdx = 0;
@@ -4223,13 +4274,20 @@ async function scanGatherMediaFolders(){
       const apiSort = rawKey === "type" ? "type" : (["size","name","date","duration"].includes(rawKey) ? rawKey : "date");
       const apiOrder = rawOrd === "asc" ? "asc" : "desc";
       const realFoldersP = _walkRealMediaFoldersViaList(state.activeHostId, "", zoneKeys, setProg);
-      const msPromises = onlyVideos
-        ? [hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://videos", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]}))]
-        : [
-            hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://videos", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]})),
-            hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://images", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]})),
-            hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://all", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]}))
-          ];
+      let msPromises = [];
+      if(hasMediaStore){
+        msPromises = onlyVideos
+          ? [hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://videos", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]}))]
+          : [
+              hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://videos", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]})),
+              hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://images", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]})),
+              hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path:"mediastore://all", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]}))
+            ];
+      }else if(hasIOSPhotos){
+        msPromises = [
+          hostApi(state.activeHostId, "/api/list?"+new URLSearchParams({path: onlyVideos ? "/Photos Library/Videos" : "/Photos Library", sort:apiSort, order:apiOrder}).toString(), {silent:true}).catch(()=>({files:[]}))
+        ];
+      }
       const [realFolders, ...msResults] = await Promise.all([realFoldersP, ...msPromises]);
       const seenMs = new Set();
       const media = [];
@@ -4249,7 +4307,7 @@ async function scanGatherMediaFolders(){
           mediaType: mt
         });
       };
-      // Prefer real filesystem items first (full disk paths & complete folder coverage), then merge any MediaStore-only items
+      // Prefer real filesystem items first (full disk paths & complete folder coverage), then merge any MediaStore/Photos-only items
       realFolders.forEach(rf => (rf.mediaItems || []).forEach(pushFile));
       msResults.forEach(res => (res.files || []).forEach(pushFile));
       if(media.length > 0){
@@ -4257,8 +4315,10 @@ async function scanGatherMediaFolders(){
         const ic = media.length - vc;
         const mb = media.reduce((a,f)=>a+(f.sizeBytes||0), 0);
         list.push({
-          name: onlyVideos ? `All Device Videos — Full Scan (${vc} videos, Excludes Drop Zones)` : `All Device Media — Full Scan (${vc} vid, ${ic} pic, Excludes Drop Zones)`,
-          path: onlyVideos ? "mediastore://videos" : "mediastore://all",
+          name: onlyVideos
+            ? `All Device Videos — Full Scan (${vc} videos, Excludes Drop Zones)`
+            : `All Device Media — Full Scan (${vc} vid, ${ic} pic, Excludes Drop Zones)`,
+          path: onlyVideos ? (hasIOSPhotos && !hasMediaStore ? "/Photos Library/Videos" : "mediastore://videos") : (hasIOSPhotos && !hasMediaStore ? "/Photos Library" : "mediastore://all"),
           videoCount: vc, imageCount: ic, mediaCount: media.length,
           mediaBytes: mb, samples: media.slice(0,3).map(f=>f.name),
           mediaPaths: media.map(f=>f.path),

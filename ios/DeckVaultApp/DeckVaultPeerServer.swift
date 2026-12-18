@@ -492,13 +492,18 @@ final class DeckVaultPeerServer: ObservableObject {
         }
 
         if route == "/api/ping" {
+            let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.7.2"
+            let st = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            let allowed = (st == .authorized || st == .limited)
             sendJSON(conn: conn, status: 200, obj: [
                 "service": "DeckVault",
-                "version": "1.5.10",
+                "version": appVer,
                 "hostId": hostId,
                 "deviceName": deviceName,
                 "os": "iOS",
                 "ffmpeg": false,
+                "photosAuthorized": allowed,
+                "photosStatus": Self.photosStatusString(st),
                 "spaceSavedBytes": 0,
                 "indexer": ["scanning": false, "indexedDirs": 0, "lastScanEpoch": 0]
             ], headOnly: headOnly)
@@ -532,17 +537,24 @@ final class DeckVaultPeerServer: ObservableObject {
         }
 
         if route == "/api/roots" {
+            let st = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            if st == .notDetermined {
+                DispatchQueue.main.async { self.requestPhotosPermission() }
+            }
+            let allowed = (st == .authorized || st == .limited)
+            let vCount = allowed ? PHAsset.fetchAssets(with: .video, options: nil).count : 0
+            let pCount = allowed ? PHAsset.fetchAssets(with: .image, options: nil).count : 0
             let docs = Self.documentsURL().path
             let free = Self.freeDiskBytes()
             let total = Self.totalDiskBytes()
             var quick: [[String: String]] = [
+                ["name": "All Photos & Videos", "path": "/Photos Library"],
                 ["name": "All Videos", "path": "/Photos Library/Videos"],
                 ["name": "Large Videos (50MB+)", "path": "/Photos Library/Smart/Large Videos"],
                 ["name": "Screen Recordings", "path": "/Photos Library/Smart/Screen Recordings"],
                 ["name": "Screenshots", "path": "/Photos Library/Smart/Screenshots"],
                 ["name": "Live Photos", "path": "/Photos Library/Smart/Live Photos"],
                 ["name": "Photo Albums", "path": "/Photos Library/Albums"],
-                ["name": "All Photos & Videos", "path": "/Photos Library"],
                 ["name": "Files Documents", "path": docs]
             ]
             for mf in mountedFolders {
@@ -553,17 +565,21 @@ final class DeckVaultPeerServer: ObservableObject {
                 "hostId": hostId,
                 "os": "iOS",
                 "ffmpeg": false,
+                "photosAuthorized": allowed,
+                "photosStatus": Self.photosStatusString(st),
+                "totalVideosCount": vCount,
+                "totalPhotosCount": pCount,
                 "spaceSavedBytes": 0,
                 "indexer": ["scanning": false, "indexedDirs": 0, "lastScanEpoch": 0],
                 "drives": [[
                     "name": "\(deviceName) Storage",
-                    "path": "/Photos Library/Videos",
+                    "path": "/Photos Library",
                     "totalBytes": total,
                     "usedBytes": max(0, total - free),
                     "freeBytes": free,
                     "indexedSizeBytes": -1,
-                    "fileCount": -1,
-                    "mediaCount": -1
+                    "fileCount": allowed ? (vCount + pCount) : -1,
+                    "mediaCount": allowed ? (vCount + pCount) : -1
                 ]],
                 "quickFolders": quick
             ], headOnly: headOnly)
@@ -872,7 +888,7 @@ final class DeckVaultPeerServer: ObservableObject {
         var rawChildren: [[String: Any]] = []
         var totalSize: Int64 = 0
 
-        for item in contents {
+        for item in contents where !item.lastPathComponent.hasPrefix(".") {
             let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
             guard isDir else { continue }
             let st = folderStats(at: item)
@@ -1159,6 +1175,11 @@ final class DeckVaultPeerServer: ObservableObject {
     }
 
     private func listPhotosPath(conn: NWConnection, reqPath: String, sortBy: String, order: String, filter: String, query: String, headOnly: Bool) {
+        let st = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if st == .notDetermined {
+            DispatchQueue.main.async { self.requestPhotosPermission() }
+        }
+        let allowed = (st == .authorized || st == .limited)
         let fetchOpts = PHFetchOptions()
         fetchOpts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
 
@@ -1288,6 +1309,8 @@ final class DeckVaultPeerServer: ObservableObject {
             "path": "/Photos Library",
             "name": "Photos Library",
             "parentPath": "",
+            "photosAuthorized": allowed,
+            "photosStatus": Self.photosStatusString(st),
             "totalSizeBytes": -1,
             "fileCount": items.count,
             "mediaCount": items.count,
@@ -1645,6 +1668,16 @@ final class DeckVaultPeerServer: ObservableObject {
             full.append(data)
         }
         conn.send(content: full, completion: .contentProcessed { _ in conn.cancel() })
+    }
+
+    static func photosStatusString(_ st: PHAuthorizationStatus) -> String {
+        switch st {
+        case .authorized: return "authorized"
+        case .limited: return "limited"
+        case .denied: return "denied"
+        case .restricted: return "restricted"
+        default: return "notDetermined"
+        }
     }
 
     static func documentsURL() -> URL {
