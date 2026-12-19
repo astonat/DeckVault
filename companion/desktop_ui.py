@@ -53,28 +53,63 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   body.surf-lumen-creator .pill-btn,body.surf-lumen-creator .chip,body.surf-lumen-creator .mini-btn{border-radius:10px}
   body.surf-lumen-creator .rail-btn{border-radius:10px}
   body.surf-lumen-creator .media-card{border-radius:14px}
-  .lumen-hero{position:relative;overflow:hidden;border:1px solid var(--border);border-radius:20px;padding:22px 26px;background:linear-gradient(125deg,#17181e 0%,#0d0e12 58%,#131319 100%);display:flex;flex-direction:column;gap:8px;flex-shrink:0}
+  .lumen-hero{position:relative;overflow:hidden;border:1px solid var(--border);border-radius:20px;padding:var(--lu-hero-py,20px) 24px;background:linear-gradient(125deg,#17181e 0%,#0d0e12 58%,#131319 100%);display:flex;flex-direction:column;justify-content:center;gap:6px;flex-shrink:0;min-height:var(--lu-hero-h,164px)}
   .lumen-hero-art{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background-repeat:no-repeat;background-position:right center;background-size:cover;opacity:.52}
   body.surf-lumen-studio .lumen-hero-art{background-image:url("/lumen/ribbons.svg")}
   body.surf-lumen-creator .lumen-hero-art{background-image:url("/lumen/contours.svg");opacity:.70}
-  .lumen-hero-inner{position:relative;display:flex;flex-direction:column;gap:6px;z-index:1}
-  .lumen-hero-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .lumen-hero-inner{position:relative;display:flex;flex-direction:column;gap:6px;z-index:1;width:100%}
+  .lumen-hero-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .lumen-hero-ctrls{display:inline-flex;align-items:center;gap:6px;flex-shrink:0}
+  .lumen-size-seg{display:inline-flex;align-items:center;padding:2px;gap:2px;background:rgba(0,0,0,.45);border:1px solid var(--border);border-radius:8px}
+  .lumen-size-seg button{border:none;background:transparent;color:var(--muted);padding:3px 7px;font:600 10.5px/1 var(--mono-font);cursor:pointer;border-radius:6px}
+  .lumen-size-seg button:hover{color:var(--text)}
+  .lumen-size-seg button.active{background:var(--high);color:var(--text)}
   .lumen-hero-eyebrow{font:500 11px/1.3 var(--mono-font);letter-spacing:.09em;text-transform:uppercase;color:var(--secondary)}
-  .lumen-hero-title{font-size:42px;font-weight:600;letter-spacing:-0.045em;line-height:1.05;color:var(--text);font-variant-numeric:tabular-nums}
+  .lumen-hero-title{font-size:var(--lu-hero-fs,40px);font-weight:600;letter-spacing:-0.045em;line-height:1.05;color:var(--text);font-variant-numeric:tabular-nums}
   .lumen-hero-sub{font-size:12.5px;color:var(--muted)}
-  .lumen-hero.collapsed{padding:10px 16px;border-radius:14px}
+  .lumen-hero.collapsed{padding:10px 16px;border-radius:14px;min-height:0}
   .lumen-hero.collapsed .lumen-hero-art,.lumen-hero.collapsed .lumen-hero-full{display:none}
-  .lumen-stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:14px;margin-top:14px}
-  .lumen-stat-card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:15px 16px;cursor:pointer;display:flex;flex-direction:column;gap:7px;transition:border-color .15s,transform .15s}
-  .lumen-stat-card:hover{border-color:var(--border-strong);transform:translateY(-1px)}
+  .lumen-hero-resizer{height:10px;cursor:ns-resize;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin:2px 0 4px}
+  .lumen-hero-resizer::after{content:"";width:56px;height:3px;border-radius:99px;background:var(--border);transition:background .14s,width .14s}
+  .lumen-hero-resizer:hover::after,.lumen-hero-resizer.dragging::after{background:var(--primary);width:92px}
+  .lumen-stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(142px,1fr));gap:10px;margin-top:4px}
+  .lumen-stat-card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px 14px;cursor:pointer;display:flex;flex-direction:column;gap:5px;transition:border-color .15s,transform .15s,background .15s;min-width:0;position:relative;z-index:2;user-select:none}
+  .lumen-stat-card:hover{border-color:var(--border-strong);background:var(--elev);transform:translateY(-1px)}
   .lumen-stat-card.active{border-color:var(--text)}
-  .lumen-stat-top{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);font-weight:500;min-width:0}
+  .lumen-stat-top{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);font-weight:500;min-width:0}
+  .lumen-stat-top svg{flex-shrink:0}
   .lumen-stat-top span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .lumen-stat-val{font-size:26px;font-weight:600;letter-spacing:-0.03em;color:var(--text);font-variant-numeric:tabular-nums;line-height:1.1}
+  .lumen-stat-val{font-size:21px;font-weight:600;letter-spacing:-0.03em;color:var(--text);font-variant-numeric:tabular-nums;line-height:1.1}
   .lumen-stat-val.positive{color:var(--success)}
-  .lumen-stat-sub{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
-  .lumen-stat-bar{height:4px;border-radius:99px;background:var(--high);overflow:hidden;margin-top:2px}
+  .lumen-stat-sub{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .lumen-stat-bar{height:3px;border-radius:99px;background:var(--high);overflow:hidden;margin-top:2px}
   .lumen-stat-bar>div{height:100%;border-radius:99px;background:var(--text)}
+  /* Revamped Lumen Folders Panel (#treePane) */
+  body.is-lumen .tree-pane{background:var(--panel);border-right:1px solid var(--border);padding:12px 10px;gap:10px;min-width:180px;max-width:640px}
+  body.is-lumen #treeHostHeader,body.is-lumen #hostSwitchRow{display:none!important}
+  body.is-lumen:not(.lu-overview-collapsed) #drivesStripRow{display:none!important}
+  body.is-lumen .cloud-box{background:transparent;border:none;border-bottom:1px solid var(--border);border-radius:0;padding:0 2px 10px;gap:7px}
+  body.is-lumen .cloud-hdr{font:500 10px/1.2 var(--ui-font);letter-spacing:.09em;color:var(--muted);padding:0 2px}
+  body.is-lumen .cloud-hdr .mini-btn{padding:3px 8px;font-size:10.5px;border-color:var(--border);background:var(--card);color:var(--secondary);display:inline-flex;align-items:center;gap:4px}
+  body.is-lumen .cloud-hdr .mini-btn:hover{color:var(--text);border-color:var(--border-strong);background:var(--elev)}
+  body.is-lumen .cloud-tab{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:5px 9px;font-size:11px;font-weight:500;color:var(--secondary)}
+  body.is-lumen .cloud-tab:hover,body.is-lumen .cloud-tab.active{background:var(--high);border-color:var(--border-strong);color:var(--text)}
+  body.is-lumen .tree-row{padding:7px 9px;border-radius:9px;border:1px solid transparent;gap:5px;transition:background .12s,border-color .12s}
+  body.is-lumen .tree-row:hover{background:var(--elev);border-color:var(--border)}
+  body.is-lumen .tree-row-top{gap:8px;font-size:12.5px;font-weight:500;color:var(--text)}
+  body.is-lumen .tree-row-ico{display:inline-flex;align-items:center;justify-content:center;flex:0 0 15px;color:var(--secondary)}
+  body.is-lumen.lumen-accented .tree-row-ico{color:var(--primary)}
+  body.is-lumen .tree-row-size{font:450 11px/1.2 var(--mono-font);color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums;flex-shrink:0}
+  body.is-lumen .tree-row .bar{height:2px;background:var(--high);margin:0;border-radius:99px}
+  body.is-lumen .tree-row .bar>div{background:var(--secondary)}
+  body.is-lumen.lumen-accented .tree-row .bar>div{background:var(--primary)}
+  body.is-lumen .tree-sec-hdr{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 2px}
+  body.is-lumen .tree-sec-hdr .mini-btn{padding:3px 8px;font-size:10.5px;background:var(--card);border:1px solid var(--border);color:var(--secondary);display:inline-flex;align-items:center;gap:4px}
+  body.is-lumen .tree-sec-hdr .mini-btn:hover{color:var(--text);border-color:var(--border-strong);background:var(--elev)}
+  body.is-lumen .chip{display:inline-flex;align-items:center;gap:6px;line-height:1.25;padding:5px 10px;flex-shrink:0}
+  body.is-lumen .chip svg{flex-shrink:0;display:block}
+  .resizer{width:8px!important;position:relative;z-index:20}
+  .resizer:hover::after,.resizer.dragging::after{background:var(--primary)!important;width:3px!important;height:68px!important}
   .lumen-filter-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:16px 0 12px}
   .lumen-seg{display:inline-flex;align-items:center;padding:3px;gap:2px;background:var(--panel);border:1px solid var(--border);border-radius:999px}
   body.surf-lumen-creator .lumen-seg{border-radius:10px}
@@ -589,7 +624,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 
     <div class="lumen-tb-left pywebview-drag-region">
       <span class="lumen-tb-wordmark">DeckVault</span>
-      <span class="lumen-ver-pill">v1.8.3</span>
+      <span class="lumen-ver-pill">v1.8.4</span>
     </div>
     <label class="lumen-tb-search" for="lumenTopSearch">
       <span data-lu-ico="search" data-lu-size="15"></span>
@@ -673,7 +708,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 
     <!-- Adjustable Left Panel: Devices, Cloud Tabs, Drives, Quick Folders, Folder Tree -->
     <aside class="tree-pane" id="treePane">
-      <div style="display:flex;align-items:center;gap:6px">
+      <div id="treeHostHeader" style="display:flex;align-items:center;gap:6px">
         <div class="host-box" onclick="openDevicesModal()">
           <span id="activeHostIcon" style="font-size:11px;font-weight:800;color:var(--primary)">PC</span>
           <div style="min-width:0;flex:1">
@@ -696,9 +731,9 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       </div>
       <div class="cloud-box" id="dropZonesSection">
         <div class="cloud-hdr">
-          <span>ORGANIZE DROP ZONES</span>
+          <span>DROP ZONES</span>
           <div style="display:flex;gap:4px">
-            <button class="mini-btn" onclick="openGatherModal()" title="Scan this device for folders with videos/pics (skipping empty/non-media folders) and move them into a Drop Zone">🧹 Gather</button>
+            <button class="mini-btn" onclick="openGatherModal()" title="Scan this device for folders with videos/pics (skipping empty/non-media folders) and move them into a Drop Zone">Gather</button>
             <button class="mini-btn" onclick="createAndPinDropZone()" title="Create a new folder and pin it here as a drag-and-drop target">+ New</button>
             <button class="mini-btn" onclick="pinCurrentDropZone()" title="Pin current folder here to drop files into">+ Pin</button>
           </div>
@@ -709,7 +744,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <div class="chip-row" id="drivesStripRow"></div>
       <div class="chip-row" id="quickRow"></div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px">
+      <div class="tree-sec-hdr" style="display:flex;align-items:center;justify-content:space-between;font-size:12px">
         <button class="mini-btn" id="treeUpBtn" onclick="goUp()">↑ Above</button>
         <span id="treeCurInfo" style="color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px"></span>
         <div style="display:flex;gap:4px">
@@ -764,7 +799,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
         <button onclick="closeLumenToolsMenu();toggleInspector()"><span>Inspector &amp; Queue</span><span class="state-tag">Side</span></button>
         <button onclick="closeLumenToolsMenu();togglePane()"><span>Folders &amp; Drop Zones</span><span class="state-tag">Tree</span></button>
         <button onclick="closeLumenToolsMenu();openDevicesModal()"><span>Pair Devices (Wi-Fi)</span><span class="state-tag">LAN</span></button>
-        <button onclick="closeLumenToolsMenu();openUpdatesModal()"><span>Updates &amp; Changelog</span><span class="state-tag">v1.8.3</span></button>
+        <button onclick="closeLumenToolsMenu();openUpdatesModal()"><span>Updates &amp; Changelog</span><span class="state-tag">v1.8.4</span></button>
       </div>
 
       <div class="search-row">
@@ -2117,6 +2152,7 @@ function applyMaterialTheme(paletteKey, surfaceKey){
   rs.setProperty("--ambient-bg", ambientBg);
   document.body.classList.toggle("is-lumen", isLumen);
   document.body.classList.toggle("lu-rail-mini", isLumen && !!prefs?.lumenRailCollapsed);
+  document.body.classList.toggle("lu-overview-collapsed", isLumen && !!prefs?.lumenHeroCollapsed);
   document.body.classList.toggle("lumen-accented", isLumenAccented);
   const _lrt = document.getElementById("luRailToggleBtn");
   if(_lrt){
@@ -3523,7 +3559,8 @@ function renderDropZonesSection(){
     wrap.className="chip"+(active?" active":"");
     wrap.style.cssText="display:inline-flex;align-items:center;gap:5px;cursor:pointer;max-width:100%";
     wrap.title=`Drop files/folders here to Move to ${z.path} (Shift+Drop = Copy) • Click to Open`;
-    wrap.innerHTML=`<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📁 ${escHtml(z.name)}</span><span data-rm="1" style="opacity:.65;font-size:11px;padding-left:2px" title="Unpin">×</span>`;
+    const _dzIco = (isLumenStyle(prefs?.surfaceStyle) && window.LumenIcons) ? window.LumenIcons.svg("pin", prefs.surfaceStyle==="lumen_creator"?"creator":"studio", 13) : "📁";
+    wrap.innerHTML=`<span style="display:inline-flex;align-items:center;gap:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_dzIco}<span>${escHtml(z.name)}</span></span><span data-rm="1" style="opacity:.65;font-size:11px;padding-left:2px" title="Unpin">×</span>`;
     wrap.onclick=(ev)=>{
       if(ev.target?.dataset?.rm){
         ev.stopPropagation();
@@ -3715,10 +3752,14 @@ function renderTree(reqHostId = state.activeHostId){
       const row=document.createElement("button"); row.className="tree-row";
       const pct=Math.max(2, Math.min(100, Math.round(ch.percentOfParent||0)));
       const rightMeta = state.treeSort === "date" ? (ch.modifiedMs ? fmtDateTime(ch.modifiedMs) : "—") : fmt(ch.sizeBytes);
-      const sizeHtml = (prefs.showTreeCounts || state.treeSort === "date") ? `<span style="color:var(--muted);font-size:10px;white-space:nowrap">${rightMeta}</span>` : "";
-      const barHtml = prefs.showTreeCounts ? `<div class="bar" style="height:3px;margin:0"><div style="width:${pct}%"></div></div>` : "";
+      const isLu = isLumenStyle(prefs?.surfaceStyle);
+      const fIco = (isLu && window.LumenIcons)
+        ? `<span class="tree-row-ico">${window.LumenIcons.svg("folder", prefs.surfaceStyle==="lumen_creator"?"creator":"studio", 15)}</span>`
+        : `<span style="color:var(--primary)">📁</span>`;
+      const sizeHtml = (prefs.showTreeCounts || state.treeSort === "date") ? `<span class="${isLu?"tree-row-size":""}" ${isLu?"":'style="color:var(--muted);font-size:10px;white-space:nowrap"'}>${rightMeta}</span>` : "";
+      const barHtml = prefs.showTreeCounts ? `<div class="bar" style="height:${isLu?2:3}px;margin:0"><div style="width:${pct}%"></div></div>` : "";
       row.title = `${ch.name} • ${fmt(ch.sizeBytes)}${ch.modifiedMs ? " • " + fmtDateTime(ch.modifiedMs) : ""}`;
-      row.innerHTML=`<div class="tree-row-top"><span style="color:var(--primary)">📁</span><span class="tree-row-name">${escHtml(ch.name)}</span>${sizeHtml}</div>${barHtml}`;
+      row.innerHTML=`<div class="tree-row-top">${fIco}<span class="tree-row-name">${escHtml(ch.name)}</span>${sizeHtml}</div>${barHtml}`;
       row.onclick=()=>loadFolder(ch.path);
       row.oncontextmenu=(ev)=>showCtxMenu(ev, {name:ch.name, path:ch.path, isDir:true}, reqHostId);
       wireDropTarget(row, reqHostId, ch.path);
@@ -3881,6 +3922,15 @@ function loadMoreBrowserItems(add=180){
   if(area) area.scrollTop = prevScroll;
 }
 
+function setLumenHeroSize(px){
+  const clamped = Math.max(88, Math.min(340, Math.round(Number(px) || 164)));
+  prefs.lumenHeroHeightPx = clamped;
+  prefs.lumenHeroCollapsed = false;
+  savePrefs();
+  document.body.classList.remove("lu-overview-collapsed");
+  renderBrowser();
+}
+
 function buildLumenOverviewNode(){
   const preset = prefs.surfaceStyle === "lumen_creator" ? "creator" : "studio";
   const ico = (n, sz=15) => window.LumenIcons ? window.LumenIcons.svg(n, preset, sz) : "";
@@ -3888,20 +3938,30 @@ function buildLumenOverviewNode(){
   const totalCap = (state.drives||[]).reduce((a,d)=>a+(Number(d.totalBytes)||0),0);
   const totalFree = (state.drives||[]).reduce((a,d)=>a+(Number(d.freeBytes)||0),0);
   const collapsed = !!prefs.lumenHeroCollapsed;
+  const heroH = Math.max(88, Math.min(340, Number(prefs.lumenHeroHeightPx || 164)));
+  const titleFs = Math.max(24, Math.min(54, Math.round(heroH * 0.24)));
+  const heroPy = Math.max(10, Math.min(28, Math.round(heroH * 0.12)));
   const curHost = state.hosts.find(h=>h.hostId===state.activeHostId);
   const curName = curHost ? (curHost.label||curHost.name) : "This PC";
   const hero = document.createElement("div");
   hero.className = "lumen-hero" + (collapsed ? " collapsed" : "");
+  hero.style.setProperty("--lu-hero-h", heroH + "px");
+  hero.style.setProperty("--lu-hero-fs", titleFs + "px");
+  hero.style.setProperty("--lu-hero-py", heroPy + "px");
+  const sizeKey = heroH <= 118 ? "s" : (heroH >= 220 ? "l" : "m");
   hero.innerHTML = `<div class="lumen-hero-art"></div>
     <div class="lumen-hero-inner">
       <div class="lumen-hero-row">
         <div class="lumen-hero-eyebrow">${escHtml(curName)} · ${state.hosts.length} Device(s) Paired · ${(state.drives||[]).length} Drive(s)</div>
-        <button class="mini-btn" onclick="prefs.lumenHeroCollapsed=!prefs.lumenHeroCollapsed;savePrefs();renderBrowser()">${collapsed?"Show Overview":"Hide Overview"}</button>
+        <div class="lumen-hero-ctrls">
+          ${collapsed?"":`<div class="lumen-size-seg" role="group" aria-label="Overview Size"><button class="${sizeKey==='s'?'active':''}" onclick="setLumenHeroSize(102)" title="Compact Overview">S</button><button class="${sizeKey==='m'?'active':''}" onclick="setLumenHeroSize(164)" title="Standard Overview">M</button><button class="${sizeKey==='l'?'active':''}" onclick="setLumenHeroSize(248)" title="Large Overview">L</button></div>`}
+          <button class="mini-btn" onclick="prefs.lumenHeroCollapsed=!prefs.lumenHeroCollapsed;savePrefs();document.body.classList.toggle('lu-overview-collapsed',!!prefs.lumenHeroCollapsed);renderBrowser()">${collapsed?"Show Overview":"Hide Overview"}</button>
+        </div>
       </div>
       <div class="lumen-hero-full">
         <div class="lumen-hero-title">${fmt(totalFree)} Free</div>
-        <div class="lumen-hero-sub" style="margin-top:4px">${totalCap>0?fmt(totalCap)+" total capacity · ":""}${state.files.length} item(s) in current folder</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <div class="lumen-hero-sub" style="margin-top:3px">${totalCap>0?fmt(totalCap)+" total capacity · ":""}${state.files.length} item(s) in current folder</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:${heroH<125?6:11}px">
           <button class="pill-btn primary" onclick="openGatherModal()">${ico("spark",15)}<span>Gather Media</span></button>
           <button class="pill-btn" onclick="openFolderDuplicatesModal()">${ico("copy",15)}<span>Find Duplicates</span></button>
           <button class="pill-btn" onclick="openAllDrives()">${ico("layers",15)}<span>All Drives</span></button>
@@ -3910,22 +3970,61 @@ function buildLumenOverviewNode(){
     </div>`;
   wrap.appendChild(hero);
 
+  if(!collapsed){
+    const rz = document.createElement("div");
+    rz.className = "lumen-hero-resizer";
+    rz.title = "Drag to resize Overview bigger or smaller";
+    rz.onmousedown = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const startY = ev.clientY;
+      const startH = hero.getBoundingClientRect().height || heroH;
+      rz.classList.add("dragging");
+      document.body.style.cursor = "ns-resize";
+      const onMove = (me) => {
+        const nh = Math.max(88, Math.min(340, Math.round(startH + (me.clientY - startY))));
+        prefs.lumenHeroHeightPx = nh;
+        hero.style.setProperty("--lu-hero-h", nh + "px");
+        hero.style.setProperty("--lu-hero-fs", Math.max(24, Math.min(54, Math.round(nh * 0.24))) + "px");
+        hero.style.setProperty("--lu-hero-py", Math.max(10, Math.min(28, Math.round(nh * 0.12))) + "px");
+      };
+      const onUp = () => {
+        rz.classList.remove("dragging");
+        document.body.style.cursor = "";
+        savePrefs();
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    };
+    wrap.appendChild(rz);
+  }
+
   if(!collapsed && (state.drives||[]).length){
     const grid = document.createElement("div");
     grid.className = "lumen-stats-grid";
-    (state.drives||[]).slice(0,3).forEach(d=>{
+    (state.drives||[]).forEach(d=>{
+      const dPath = String(d.path || "");
       const tot=Math.max(1,Number(d.totalBytes)||1), free=Math.max(0,Number(d.freeBytes)||0), used=Math.max(0,tot-free), pct=Math.min(100,Math.round(used*100/tot));
-      const active = state.currentPath.toLowerCase().startsWith(String(d.path||"").toLowerCase());
-      const c = document.createElement("div");
+      const active = dPath && state.currentPath.toLowerCase().startsWith(dPath.toLowerCase());
+      const c = document.createElement("button");
+      c.type = "button";
+      c.style.textAlign = "left";
       c.className = "lumen-stat-card" + (active ? " active" : "");
-      c.innerHTML = `<div class="lumen-stat-top">${ico(state.activeHostOs==="android"?"android":state.activeHostOs==="ios"?"phone":"desktop",14)}<span>${escHtml(d.name||d.path)}</span></div><div class="lumen-stat-val">${fmt(free)}</div><div class="lumen-stat-bar"><div style="width:${pct}%"></div></div><div class="lumen-stat-sub">${pct}% used · ${fmt(tot)} total</div>`;
-      c.onclick = ()=>loadFolder(d.path);
+      c.innerHTML = `<div class="lumen-stat-top">${ico(state.activeHostOs==="android"?"android":state.activeHostOs==="ios"?"phone":"desktop",14)}<span>${escHtml(d.name||dPath)}</span></div><div class="lumen-stat-val">${fmt(free)}</div><div class="lumen-stat-bar"><div style="width:${pct}%"></div></div><div class="lumen-stat-sub">${pct}% used · ${fmt(tot)} total</div>`;
+      c.title = `Open ${d.name || dPath} (${fmt(free)} free of ${fmt(tot)})`;
+      c.onclick = (ev)=>{ ev.stopPropagation(); if(dPath) loadFolder(dPath); };
+      c.oncontextmenu = (ev)=>showTargetCtxMenu(ev, state.activeHostId, dPath, d.name||dPath, "drive");
+      if(dPath) wireDropTarget(c, state.activeHostId, dPath);
       grid.appendChild(c);
     });
-    const sv = document.createElement("div");
+    const sv = document.createElement("button");
+    sv.type = "button";
+    sv.style.textAlign = "left";
     sv.className = "lumen-stat-card";
     sv.innerHTML = `<div class="lumen-stat-top">${ico("queue",14)}<span>Space Saved</span></div><div class="lumen-stat-val positive">${fmt(state.spaceSaved||0)}</div><div class="lumen-stat-sub">${state.folders.length} subfolder(s) · ${state.files.length} file(s)</div>`;
-    sv.onclick = ()=>openAllDrives();
+    sv.onclick = (ev)=>{ ev.stopPropagation(); openAllDrives(); };
     grid.appendChild(sv);
     wrap.appendChild(grid);
   }
@@ -4113,7 +4212,7 @@ function renderBrowser(){
   const area=document.getElementById("browserArea"), box=document.getElementById("marqueeRect");
   if(!area || !box) return;
   area.addEventListener("mousedown",(ev)=>{
-    if(ev.button!==0 || ev.target.closest(".media-card,.list-row,.chip,button")) return;
+    if(ev.button!==0 || ev.target.closest(".media-card,.list-row,.chip,button,.lumen-hero,.lumen-hero-resizer,.lumen-stats-grid,.lumen-stat-card,.lumen-filter-bar")) return;
     const sx=ev.clientX, sy=ev.clientY;
     let moved=false;
     const baseSel = (ev.ctrlKey||ev.shiftKey) ? new Set(state.selected) : new Set();
@@ -9372,14 +9471,25 @@ async function backupPathsToGDrive(paths, hostOverride=""){
   const sr=document.getElementById("splitResizer"), sp=document.getElementById("splitPane");
   const rr=document.getElementById("rightResizer"), ip=document.getElementById("inspPane");
   let mode=null;
-  lr.onmousedown=()=>{mode="left"};
-  if(sr) sr.onmousedown=()=>{mode="split"};
-  rr.onmousedown=()=>{mode="right"};
-  window.addEventListener("mouseup",()=>{if(mode){savePrefs();mode=null}});
+  lr.onmousedown=(ev)=>{ ev.preventDefault(); mode="left"; lr.classList.add("dragging"); document.body.style.cursor="col-resize"; };
+  if(sr) sr.onmousedown=(ev)=>{ ev.preventDefault(); mode="split"; sr.classList.add("dragging"); document.body.style.cursor="col-resize"; };
+  rr.onmousedown=(ev)=>{ ev.preventDefault(); mode="right"; rr.classList.add("dragging"); document.body.style.cursor="col-resize"; };
+  window.addEventListener("mouseup",()=>{
+    if(mode){
+      lr.classList.remove("dragging");
+      if(sr) sr.classList.remove("dragging");
+      rr.classList.remove("dragging");
+      document.body.style.cursor="";
+      savePrefs();
+      mode=null;
+    }
+  });
   window.addEventListener("mousemove",(e)=>{
     if(mode==="left"){
-      const railW=prefs.showRail?66:0;
-      prefs.folderWidthPx=Math.max(200,Math.min(540,e.clientX-railW));
+      const railEl=document.getElementById("sideRail");
+      const railW=(railEl && !railEl.classList.contains("hidden")) ? railEl.getBoundingClientRect().width : 0;
+      const maxW=Math.min(640, Math.round(window.innerWidth * 0.48));
+      prefs.folderWidthPx=Math.max(180,Math.min(maxW,Math.round(e.clientX-railW)));
       tp.style.width=prefs.folderWidthPx+"px";
     }else if(mode==="split" && state.split.open){
       const rEdge=sp.getBoundingClientRect().right;
@@ -9403,7 +9513,7 @@ async function backupPathsToGDrive(paths, hostOverride=""){
   if(!area) return;
   area.addEventListener("mousedown", (e)=>{
     if(e.button !== 0) return;
-    if(e.target.closest(".media-card, .list-row, .folder-chip, button, input, a, select")) return;
+    if(e.target.closest(".media-card, .list-row, .folder-chip, .chip, .lumen-hero, .lumen-hero-resizer, .lumen-stats-grid, .lumen-stat-card, .lumen-filter-bar, button, input, a, select")) return;
     active = true; started = false;
     sx = e.clientX; sy = e.clientY;
     const additive = e.ctrlKey || e.metaKey || e.shiftKey;
