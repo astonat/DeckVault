@@ -301,8 +301,43 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   .timeline-thumb-tip{position:absolute;bottom:24px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:4px;display:none;flex-direction:column;align-items:center;gap:3px;pointer-events:none;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.8)}
   .sb-tip-img{width:140px;height:78px;border-radius:7px;background-repeat:no-repeat;background-color:#000}
 
-  .studio-drawer{background:var(--panel);border-top:1px solid var(--border);padding:16px 18px 11px;display:none;flex-direction:column;gap:9px;max-height:44vh;overflow-y:auto;flex-shrink:0}
+  .studio-drawer{background:var(--panel);border-top:1px solid var(--border);padding:10px 14px 10px;display:none;flex-direction:column;gap:7px;max-height:52vh;min-height:110px;height:215px;overflow-y:auto;flex-shrink:0}
   .studio-drawer.open{display:flex}
+  /* CapCut Desktop Studio 3-Zone Resizable Layout */
+  .capcut-upper{flex:1;min-height:160px;display:flex;flex-direction:row;overflow:hidden;position:relative;background:#000}
+  .overlay.studio-open .hud-top{position:relative;background:var(--panel);border-bottom:1px solid var(--border);padding:8px 14px;flex-shrink:0}
+  .overlay.studio-open #vidBufferBar{top:auto;position:relative;z-index:12;flex-shrink:0}
+  .studio-only{display:none !important}
+  .overlay.studio-open .studio-only{display:inline-flex !important}
+  .overlay.studio-open .non-studio-only{display:none !important}
+  .studio-v-splitter{width:6px;cursor:col-resize;background:transparent;border-left:1px solid var(--border);flex-shrink:0;display:none;transition:background .15s;z-index:15}
+  .studio-v-splitter:hover,.studio-v-splitter.dragging{background:var(--primary)}
+  .overlay.studio-open .studio-v-splitter{display:block}
+  .overlay.studio-open.insp-collapsed .studio-v-splitter,.overlay.studio-open.insp-collapsed .studio-inspector{display:none !important}
+  .studio-h-splitter{height:6px;cursor:row-resize;background:var(--panel);border-top:1px solid var(--border);flex-shrink:0;display:none;transition:background .15s;position:relative;z-index:15}
+  .studio-h-splitter::after{content:"";position:absolute;left:50%;top:2px;transform:translateX(-50%);width:44px;height:2px;border-radius:99px;background:rgba(255,255,255,.28)}
+  .studio-h-splitter:hover,.studio-h-splitter.dragging{background:var(--primary)}
+  .overlay.studio-open .studio-h-splitter{display:block}
+  .studio-inspector{width:340px;min-width:250px;max-width:560px;background:var(--panel);display:none;flex-direction:column;overflow:hidden;flex-shrink:0;border-left:1px solid var(--border)}
+  .overlay.studio-open .studio-inspector{display:flex}
+  .cc-tabs{display:flex;gap:2px;padding:7px 8px;border-bottom:1px solid var(--border);background:var(--card);flex-shrink:0}
+  .cc-tab{flex:1;padding:6px 4px;border-radius:8px;border:0;background:transparent;color:var(--muted);font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap}
+  .cc-tab:hover{color:var(--text);background:rgba(255,255,255,.06)}
+  .cc-tab.active{background:var(--primary);color:#0b0d10}
+  .cc-panel{display:none;flex:1;overflow-y:auto;padding:12px;flex-direction:column;gap:11px}
+  .cc-panel.active{display:flex}
+  .cc-preset-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .cc-preset{padding:7px 6px;border-radius:9px;border:1px solid var(--border);background:var(--card);color:var(--text);font-size:11px;font-weight:700;cursor:pointer;text-align:center}
+  .cc-preset:hover{border-color:var(--primary);color:var(--primary)}
+  .cc-slider-card{display:flex;flex-direction:column;gap:5px;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:9px 11px}
+  .cc-slider-hdr{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--muted)}
+  .cc-slider-hdr b{color:var(--text);font-family:Consolas,monospace;font-size:11.5px}
+  .cc-slider{width:100%;height:22px;margin:0;accent-color:var(--primary)}
+  .cc-group-label{font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-top:2px}
+  .cc-size-pills{display:inline-flex;align-items:center;gap:2px;background:var(--card);border:1px solid var(--border);border-radius:9px;padding:2px}
+  .cc-size-btn{border:0;background:transparent;color:var(--muted);font-size:10.5px;font-weight:700;padding:3px 7px;border-radius:6px;cursor:pointer}
+  .cc-size-btn:hover,.cc-size-btn.active{background:var(--primary);color:#0b0d10}
+  .cc-tl-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-bottom:2px}
   .dv-cut-pills{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
   .dv-cut-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11px;background:var(--card);color:var(--muted);border:1px solid var(--border);cursor:pointer}
   .dv-cut-pill.active{background:var(--primary);color:#0b0d10;border-color:var(--primary);font-weight:700}
@@ -634,60 +669,228 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   <div id="scannerBody" style="flex:1;overflow-y:auto;padding:16px;max-width:1200px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:8px"></div>
 </div>
 
-<!-- VLC-Rival Cinema Video Player & Cut/Crop Studio -->
+<!-- VLC-Rival Cinema Video Player & CapCut-Style Studio -->
 <div class="overlay" id="videoOverlay">
-  <div class="cinema-wrap" id="cinemaWrap" ondblclick="toggleCinemaFullscreen()">
-    <div class="hud-top" id="vidHudTop">
-      <div style="min-width:0;flex:1">
-        <strong id="vidTitle" style="font-size:14px">Video</strong>
-        <div id="vidMeta" style="font-size:11px;color:var(--muted)"></div>
-      </div>
-      <span class="mini-btn" id="vidCodecBadge" style="background:rgba(0,0,0,.65)">HD</span>
-      <button class="pill-btn" onclick="openInPopoutPlayer(state.activeFile?.path||'', state.activeFileHostId||state.activeHostId)" title="Open in minimalist floating MPC-HC-style player">⤢ Pop-Out</button>
-      <button class="pill-btn" id="vidVlcBtn" onclick="openInExternalPlayer()" title="Open in VLC / System Player">Open VLC</button>
-      <button class="pill-btn" onclick="toggleCropOverlay(event)" id="cropTopBtn">Crop Box (C)</button>
-      <button class="pill-btn" onclick="toggleCropPreview(event)" id="cropPreviewBtn" title="Preview cropped & cut area">Preview Crop (P)</button>
-      <button class="pill-btn primary" onclick="toggleStudioDrawer()">Cut & Edit Studio</button>
-      <button class="pill-btn" onclick="openOptimizeModal([state.activeFile],'compress')">Compress</button>
-      <button class="pill-btn" onclick="openOptimizeModal([state.activeFile],'upscale')">Upscale</button>
-      <button class="pill-btn" onclick="takeVideoSnapshot()" title="Save Frame PNG">Snapshot</button>
-      <button class="pill-btn" onclick="openTransferModal([state.activeFile], true)">Move</button>
-      <button class="pill-btn danger" onclick="deleteSingleOverlayFile(false)">♻ Recycle</button>
-      <button class="pill-btn danger" onclick="deleteSingleOverlayFile(true)">✕ Del Forever</button>
-      <button class="pill-btn" onclick="closeVideoOverlay()">Close (Esc)</button>
+  <div class="hud-top" id="vidHudTop">
+    <div style="min-width:0;flex:1">
+      <strong id="vidTitle" style="font-size:14px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Video</strong>
+      <div id="vidMeta" style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
     </div>
-
-    <div class="crop-preview-badge" id="cropPreviewBadge" onclick="toggleCropPreview(event)">
-      <span>Previewing Cropped Output</span>
-      <span style="text-decoration:underline">Edit Handles</span>
+    <span class="mini-btn" id="vidCodecBadge" style="background:rgba(0,0,0,.65)">HD</span>
+    <div class="cc-size-pills studio-only" title="Quick Preview Window Size (or drag splitter bars)">
+      <span style="font-size:10px;color:var(--muted);padding:0 4px">Preview</span>
+      <button type="button" class="cc-size-btn" onclick="setStudioPreviewSize('sm')">S</button>
+      <button type="button" class="cc-size-btn" onclick="setStudioPreviewSize('md')">M</button>
+      <button type="button" class="cc-size-btn active" onclick="setStudioPreviewSize('lg')">L</button>
+      <button type="button" class="cc-size-btn" onclick="setStudioPreviewSize('max')">MAX</button>
     </div>
-    <div class="win-progress" id="vidBufferBar" style="position:absolute;top:48px;left:0;right:0;z-index:12"><div class="win-progress-fill" id="vidBufferFill"></div></div>
-    <div class="vid-scrub-hud" id="vidScrubHud">0:00.0</div>
+    <button class="pill-btn studio-only" id="studioInspToggleBtn" onclick="toggleStudioInspector()" title="Hide/Show Right Inspector Panel to widen preview">◫ Panel</button>
+    <button class="pill-btn" onclick="openInPopoutPlayer(state.activeFile?.path||'', state.activeFileHostId||state.activeHostId)" title="Open in minimalist floating MPC-HC-style player">⤢ Pop-Out</button>
+    <button class="pill-btn" id="vidVlcBtn" onclick="openInExternalPlayer()" title="Open in VLC / System Player">VLC</button>
+    <button class="pill-btn" onclick="toggleCropOverlay(event)" id="cropTopBtn">Crop (C)</button>
+    <button class="pill-btn" onclick="toggleCropPreview(event)" id="cropPreviewBtn" title="Preview cropped & cut area">Preview Crop (P)</button>
+    <button class="pill-btn primary" id="studioTopToggleBtn" onclick="toggleStudioDrawer()">Cut &amp; Edit Studio</button>
+    <button class="pill-btn non-studio-only" onclick="openOptimizeModal([state.activeFile],'compress')">Compress</button>
+    <button class="pill-btn non-studio-only" onclick="openOptimizeModal([state.activeFile],'upscale')">Upscale</button>
+    <button class="pill-btn" onclick="takeVideoSnapshot()" title="Save Frame PNG">Snapshot</button>
+    <button class="pill-btn non-studio-only" onclick="openTransferModal([state.activeFile], true)">Move</button>
+    <button class="pill-btn danger non-studio-only" onclick="deleteSingleOverlayFile(false)">♻ Recycle</button>
+    <button class="pill-btn danger non-studio-only" onclick="deleteSingleOverlayFile(true)">✕ Del Forever</button>
+    <button class="pill-btn primary studio-only" onclick="setStudioTab('export')" title="Jump to Export Panel">Export</button>
+    <button class="pill-btn" onclick="closeVideoOverlay()">Close (Esc)</button>
+  </div>
+  <div class="win-progress" id="vidBufferBar" style="position:absolute;top:48px;left:0;right:0;z-index:12"><div class="win-progress-fill" id="vidBufferFill"></div></div>
 
-    <div class="video-box" id="videoBox">
-      <div class="video-stage" id="videoStage">
-        <video id="vidEl" playsinline crossorigin="anonymous"></video>
-        <img id="vidScrubPreview" class="vid-scrub-preview" alt=""/>
+  <!-- Upper Split Zone: Huge Resizable Preview Window + CapCut Right Inspector -->
+  <div class="capcut-upper" id="capcutUpper">
+    <div class="cinema-wrap" id="cinemaWrap" ondblclick="toggleCinemaFullscreen()">
+      <div class="crop-preview-badge" id="cropPreviewBadge" onclick="toggleCropPreview(event)">
+        <span>Previewing Cropped Output</span>
+        <span style="text-decoration:underline">Edit Handles</span>
       </div>
-      <!-- Interactive Visual Crop Box Directly On Oriented Video -->
-      <div class="crop-layer" id="cropLayer">
-        <div class="crop-shade" id="csTop"></div>
-        <div class="crop-shade" id="csBot"></div>
-        <div class="crop-shade" id="csLeft"></div>
-        <div class="crop-shade" id="csRight"></div>
-        <div class="crop-rect" id="cropRect">
-          <div class="crop-grid-v1"></div><div class="crop-grid-v2"></div>
-          <div class="crop-grid-h1"></div><div class="crop-grid-h2"></div>
-          <div class="crop-readout" id="cropReadout">Crop</div>
-          <div class="ch ch-nw" data-h="nw"></div><div class="ch ch-n" data-h="n"></div><div class="ch ch-ne" data-h="ne"></div>
-          <div class="ch ch-w" data-h="w"></div><div class="ch ch-e" data-h="e"></div>
-          <div class="ch ch-sw" data-h="sw"></div><div class="ch ch-s" data-h="s"></div><div class="ch ch-se" data-h="se"></div>
+      <div class="vid-scrub-hud" id="vidScrubHud">0:00.0</div>
+
+      <div class="video-box" id="videoBox">
+        <div class="video-stage" id="videoStage">
+          <video id="vidEl" playsinline crossorigin="anonymous"></video>
+          <img id="vidScrubPreview" class="vid-scrub-preview" alt=""/>
+        </div>
+        <!-- Interactive Visual Crop Box Directly On Oriented Video -->
+        <div class="crop-layer" id="cropLayer">
+          <div class="crop-shade" id="csTop"></div>
+          <div class="crop-shade" id="csBot"></div>
+          <div class="crop-shade" id="csLeft"></div>
+          <div class="crop-shade" id="csRight"></div>
+          <div class="crop-rect" id="cropRect">
+            <div class="crop-grid-v1"></div><div class="crop-grid-v2"></div>
+            <div class="crop-grid-h1"></div><div class="crop-grid-h2"></div>
+            <div class="crop-readout" id="cropReadout">Crop</div>
+            <div class="ch ch-nw" data-h="nw"></div><div class="ch ch-n" data-h="n"></div><div class="ch ch-ne" data-h="ne"></div>
+            <div class="ch ch-w" data-h="w"></div><div class="ch ch-e" data-h="e"></div>
+            <div class="ch ch-sw" data-h="sw"></div><div class="ch ch-s" data-h="s"></div><div class="ch ch-se" data-h="se"></div>
+          </div>
         </div>
       </div>
     </div>
+
+    <div class="studio-v-splitter" id="studioVertSplitter" title="Drag to resize Preview vs Inspector"></div>
+
+    <!-- CapCut Right Inspector Sidebar (Tabbed) -->
+    <aside class="studio-inspector" id="studioInspector">
+      <div class="cc-tabs">
+        <button type="button" class="cc-tab active" data-cctab="adjust" onclick="setStudioTab('adjust')">Adjust</button>
+        <button type="button" class="cc-tab" data-cctab="crop" onclick="setStudioTab('crop')">Crop</button>
+        <button type="button" class="cc-tab" data-cctab="audio" onclick="setStudioTab('audio')">Speed/Audio</button>
+        <button type="button" class="cc-tab" data-cctab="export" onclick="setStudioTab('export')">Export</button>
+      </div>
+
+      <!-- Adjust & Color Tab -->
+      <div class="cc-panel active" id="ccPanelAdjust">
+        <div class="cc-group-label">Filter Presets</div>
+        <div class="cc-preset-grid">
+          <button type="button" class="cc-preset" onclick="applyStudioColorPreset('original')">Original</button>
+          <button type="button" class="cc-preset" onclick="applyStudioColorPreset('brighten')">Brighten</button>
+          <button type="button" class="cc-preset" onclick="applyStudioColorPreset('vivid')">Vivid</button>
+          <button type="button" class="cc-preset" onclick="applyStudioColorPreset('punch')">Punch</button>
+          <button type="button" class="cc-preset" onclick="applyStudioColorPreset('moody')">Moody</button>
+          <button type="button" class="cc-preset" onclick="applyStudioColorPreset('bw')">B&amp;W</button>
+        </div>
+
+        <div class="cc-group-label">Color Adjustments (Exact Render Match)</div>
+        <div class="cc-slider-card" title="Multiplicative RGB brightness — matches CSS preview & FFmpeg render 1:1 (double-click to reset)">
+          <div class="cc-slider-hdr"><span>Brightness</span><b id="editBrightVal">0%</b></div>
+          <input type="range" class="cc-slider" id="editBrightness" min="-0.5" max="0.5" step="0.01" value="0" oninput="applyLiveColorPreview()" ondblclick="this.value='0';applyLiveColorPreview()"/>
+        </div>
+        <div class="cc-slider-card" title="Mid-gray contrast multiplier matching CSS & FFmpeg render (double-click to reset)">
+          <div class="cc-slider-hdr"><span>Contrast</span><b id="editContrastVal">1.00x</b></div>
+          <input type="range" class="cc-slider" id="editContrast" min="0.5" max="1.8" step="0.02" value="1" oninput="applyLiveColorPreview()" ondblclick="this.value='1';applyLiveColorPreview()"/>
+        </div>
+        <div class="cc-slider-card" title="Rec.709 saturation matching CSS & FFmpeg render (double-click to reset)">
+          <div class="cc-slider-hdr"><span>Saturation</span><b id="editSatVal">1.00x</b></div>
+          <input type="range" class="cc-slider" id="editSaturation" min="0" max="2" step="0.05" value="1" oninput="applyLiveColorPreview()" ondblclick="this.value='1';applyLiveColorPreview()"/>
+        </div>
+        <div class="cc-slider-card" title="FFmpeg CAS sharpen strength applied on render (double-click to reset)">
+          <div class="cc-slider-hdr"><span>Sharpen (CAS)</span><b id="editSharpenVal">0.0</b></div>
+          <input type="range" class="cc-slider" id="editSharpen" min="0" max="1" step="0.1" value="0" oninput="applyLiveColorPreview()" ondblclick="this.value='0';applyLiveColorPreview()"/>
+        </div>
+        <button type="button" class="pill-btn" onclick="resetColorStudio()">↺ Reset All Color</button>
+
+        <div class="cc-group-label">Restore &amp; Transitions</div>
+        <label class="cc-slider-card" style="flex-direction:row;align-items:center;justify-content:space-between;cursor:pointer">
+          <span style="font-size:12px">Deband (Smooth Gradients)</span><input type="checkbox" id="editDeband"/>
+        </label>
+        <label class="cc-slider-card" style="flex-direction:row;align-items:center;justify-content:space-between;cursor:pointer">
+          <span style="font-size:12px">Stabilize (Deshake)</span><input type="checkbox" id="editStabilize"/>
+        </label>
+        <div class="cc-slider-card" style="flex-direction:row;align-items:center;justify-content:space-between">
+          <span style="font-size:12px">Fade In / Out</span>
+          <select class="input" id="editFadeSec" style="padding:3px 6px;font-size:11px">
+            <option value="0">Off</option>
+            <option value="0.5">0.5s</option>
+            <option value="1.0">1.0s</option>
+            <option value="2.0">2.0s</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Crop & Transform Tab -->
+      <div class="cc-panel" id="ccPanelCrop">
+        <div class="cc-group-label">Crop Frame</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="pill-btn primary" id="cropToggleBtn" onclick="toggleCropOverlay(event)" style="flex:1">Enable Crop Box</button>
+          <button class="pill-btn" id="studioCropPreviewBtn" onclick="toggleCropPreview(event)">Preview (P)</button>
+        </div>
+        <div class="cc-group-label">Aspect Ratio Presets</div>
+        <div class="cc-preset-grid">
+          <button type="button" class="cc-preset" onclick="applyCropPreset(null)">Free</button>
+          <button type="button" class="cc-preset" onclick="applyCropPreset(9/16)">9:16 TikTok</button>
+          <button type="button" class="cc-preset" onclick="applyCropPreset(16/9)">16:9 Wide</button>
+          <button type="button" class="cc-preset" onclick="applyCropPreset(1)">1:1 Square</button>
+          <button type="button" class="cc-preset" onclick="applyCropPreset(4/3)">4:3</button>
+          <button type="button" class="cc-preset" onclick="resetCrop()">Reset</button>
+        </div>
+        <div class="cc-group-label">Transform &amp; Orientation</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="pill-btn" onclick="cycleRotate()" id="rotBtn" style="flex:1">↻ Rot: 0°</button>
+          <button class="pill-btn" onclick="toggleTransformFlag('flipH')" id="flipHBtn">Flip H</button>
+          <button class="pill-btn" onclick="toggleTransformFlag('flipV')" id="flipVBtn">Flip V</button>
+        </div>
+      </div>
+
+      <!-- Speed & Audio Tab -->
+      <div class="cc-panel" id="ccPanelAudio">
+        <div class="cc-group-label">Clip Speed</div>
+        <select class="input" id="editOutSpeed" style="padding:7px 9px;font-size:12px" title="Export Video Speed">
+          <option value="0.5">0.5x Slow Motion</option>
+          <option value="1" selected>1.0x Normal Speed</option>
+          <option value="1.25">1.25x Faster</option>
+          <option value="1.5">1.5x Faster</option>
+          <option value="2">2.0x Double Speed</option>
+        </select>
+
+        <div class="cc-group-label">Audio Track</div>
+        <button class="pill-btn" onclick="toggleTransformFlag('muteOut')" id="muteOutBtn">Mute Audio: No</button>
+        <label class="cc-slider-card" style="flex-direction:row;align-items:center;justify-content:space-between;cursor:pointer">
+          <span style="font-size:12px">Normalize Loudness (Loudnorm)</span><input type="checkbox" id="editNormAudio"/>
+        </label>
+
+        <div class="cc-group-label">Quick Extract &amp; GIF</div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <select class="input" id="editAudioFmt" style="padding:6px 8px;font-size:12px;width:82px" title="Audio output format">
+            <option value="mp3" selected>MP3</option>
+            <option value="m4a">M4A</option>
+          </select>
+          <button class="pill-btn" style="flex:1" onclick="queueExtractAudio(state.activeFile, state.activeFileHostId||state.activeHostId, true)" title="Extract trimmed Audio">🎵 Extract Audio</button>
+        </div>
+        <button class="pill-btn" onclick="queueExportGif(state.activeFile, state.activeFileHostId||state.activeHostId, true)" title="Export trimmed & cropped Animated GIF">🎞 Export Selection as GIF</button>
+      </div>
+
+      <!-- Export Tab -->
+      <div class="cc-panel" id="ccPanelExport">
+        <div class="cc-group-label">Encoding Quality</div>
+        <select class="input" id="editQualityMode" style="padding:7px 9px;font-size:12px">
+          <option value="lossless">Auto (Lossless Copy if no Effects)</option>
+          <option value="compress">Compress / Re-encode H.264</option>
+        </select>
+        <div class="cc-slider-card" style="flex-direction:row;align-items:center;justify-content:space-between">
+          <span style="font-size:12px">Quality CRF (16 best – 32 smallest)</span>
+          <input type="number" id="editCrf" min="16" max="32" value="22" class="input" style="width:58px;padding:4px 6px"/>
+        </div>
+
+        <div class="cc-group-label">Save Destination</div>
+        <select class="input" id="editSaveMode" style="padding:7px 9px;font-size:12px">
+          <option value="overwrite">Save Over Original</option>
+          <option value="copy">Save as Copy (_edited.mp4)</option>
+        </select>
+        <select class="input" id="studioExecTarget" style="padding:7px 9px;font-size:12px;display:none" title="Choose which computer runs the FFmpeg encode"></select>
+        <label class="cc-slider-card" style="flex-direction:row;align-items:center;justify-content:space-between;cursor:pointer" title="Save edited video into an Edits subfolder inside this folder">
+          <span style="font-size:12px">Save into Edits\ subfolder</span><input type="checkbox" id="editToEditsFolder" onchange="toggleFolderEditsRouting(this.checked)"/>
+        </label>
+        <label class="cc-slider-card" style="flex-direction:row;align-items:center;justify-content:space-between;cursor:pointer">
+          <span style="font-size:12px">Recycle Original</span><input type="checkbox" id="editRecycle"/>
+        </label>
+
+        <div id="studioProgressBox" style="display:none;background:var(--card);border:1px solid var(--primary);border-radius:10px;padding:9px 10px;gap:8px;align-items:center">
+          <strong style="font-size:11px;color:var(--primary)" id="studioProgLabel">Rendering...</strong>
+          <div class="job-prog-track" style="flex:1"><div class="job-prog-fill" id="studioProgFill" style="width:4%"></div></div>
+          <span id="studioProgPct" style="font-size:11px;font-weight:700">0%</span>
+          <button class="mini-btn" onclick="cancelActiveStudioJob()">Cancel</button>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:7px;margin-top:4px">
+          <button class="pill-btn primary" id="exportEditBtn" onclick="executeStudioEdit(false)" style="padding:10px;font-size:13px">Render &amp; Save Edit</button>
+          <button class="pill-btn" id="studioQueueBtn" onclick="executeStudioEdit(true)">+ Add to Render Queue</button>
+          <button class="pill-btn" onclick="openOptimizeModal([state.activeFile],'compress')">Open Optimizer / Compressor</button>
+          <button class="pill-btn" onclick="openOptimizeModal([state.activeFile],'upscale')">Open Upscaler / Enhancer</button>
+        </div>
+      </div>
+    </aside>
   </div>
 
-  <!-- Custom VLC-Grade Transport HUD -->
+  <!-- Horizontal Drag Splitter to resize Preview vs Timeline -->
+  <div class="studio-h-splitter" id="studioHorizSplitter" title="Drag up/down to make the Preview Window as big as you want"></div>
+
+  <!-- Custom Transport HUD -->
   <div class="hud-bottom" id="vidHudBottom">
     <div class="timeline-wrap" id="vidTimeline">
       <div class="timeline-thumb-tip" id="vidTip">
@@ -741,8 +944,22 @@ DESKTOP_APP_HTML = r"""<!doctype html>
     </div>
   </div>
 
-  <!-- Cut & Visual Crop Studio Drawer -->
+  <!-- CapCut Bottom Multi-Cut Timeline Dock -->
   <div class="studio-drawer" id="studioDrawer">
+    <div class="cc-tl-bar">
+      <button class="mini-btn" onclick="splitStudioCutAtPlayhead()" style="border-color:var(--primary);color:var(--primary)" title="Split current cut at playhead">✂ Split</button>
+      <button class="mini-btn" onclick="setTrimFromPlayhead(true)">Set In ([)</button>
+      <button class="mini-btn" onclick="setTrimFromPlayhead(false)">Set Out (])</button>
+      <button class="mini-btn" onclick="nudgeTrim(true,-0.5)">In -0.5s</button>
+      <button class="mini-btn" onclick="nudgeTrim(true,0.5)">In +0.5s</button>
+      <button class="mini-btn" onclick="nudgeTrim(false,-0.5)">Out -0.5s</button>
+      <button class="mini-btn" onclick="nudgeTrim(false,0.5)">Out +0.5s</button>
+      <button class="mini-btn" onclick="addStudioCut()" style="border-color:var(--primary);color:var(--primary)">+ Add Cut</button>
+      <button class="mini-btn" onclick="previewTrim()" style="border-color:var(--primary);color:var(--primary)">▶ Preview Cut &amp; Crop</button>
+      <span style="flex:1"></span>
+      <span class="mini-btn" id="trimEstLbl">Full clip</span>
+    </div>
+
     <div class="sb-strip" id="sbStrip">
       <div class="sb-frames" id="sbFrames" onclick="seekFromStoryboard(event)">
         <div class="sb-row" id="sbCells"></div>
@@ -759,6 +976,8 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       </div>
     </div>
 
+    <div id="studioCutPills" class="dv-cut-pills"></div>
+
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
       <div>
         <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)"><span>Cut Start (In)</span><b id="inLbl">0:00.0</b></div>
@@ -768,114 +987,6 @@ DESKTOP_APP_HTML = r"""<!doctype html>
         <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)"><span>Cut End (Out)</span><b id="outLbl">0:00.0</b></div>
         <input type="range" id="outRange" min="0" max="100" step="0.05" value="100" style="width:100%" oninput="onTrimSlider()" onchange="autoPreviewCut()"/>
       </div>
-    </div>
-
-    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-      <button class="mini-btn" onclick="setTrimFromPlayhead(true)">Set In ([)</button>
-      <button class="mini-btn" onclick="setTrimFromPlayhead(false)">Set Out (])</button>
-      <button class="mini-btn" onclick="nudgeTrim(true,-0.5)">In -0.5s</button>
-      <button class="mini-btn" onclick="nudgeTrim(true,0.5)">In +0.5s</button>
-      <button class="mini-btn" onclick="nudgeTrim(false,-0.5)">Out -0.5s</button>
-      <button class="mini-btn" onclick="nudgeTrim(false,0.5)">Out +0.5s</button>
-      <button class="mini-btn" onclick="addStudioCut()" style="border-color:var(--primary);color:var(--primary)">+ Add Cut</button>
-      <button class="mini-btn" onclick="previewTrim()" style="border-color:var(--primary);color:var(--primary)">Preview Cut &amp; Crop</button>
-      <span class="mini-btn" id="trimEstLbl">Full clip</span>
-    </div>
-    <div id="studioCutPills" class="dv-cut-pills"></div>
-
-    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-top:4px;border-top:1px solid var(--border)">
-      <strong style="font-size:11px;color:var(--primary)">Crop & Transform:</strong>
-      <button class="mini-btn" id="cropToggleBtn" onclick="toggleCropOverlay(event)">Enable Crop Box</button>
-      <button class="mini-btn" id="studioCropPreviewBtn" onclick="toggleCropPreview(event)">Preview Cropped (P)</button>
-      <button class="mini-btn" onclick="applyCropPreset(null)">Free</button>
-      <button class="mini-btn" onclick="applyCropPreset(16/9)">16:9</button>
-      <button class="mini-btn" onclick="applyCropPreset(9/16)">9:16</button>
-      <button class="mini-btn" onclick="applyCropPreset(1)">1:1</button>
-      <button class="mini-btn" onclick="applyCropPreset(4/3)">4:3</button>
-      <button class="mini-btn" onclick="resetCrop()">Reset Crop</button>
-      <button class="mini-btn" onclick="cycleRotate()" id="rotBtn">Rot: 0°</button>
-      <button class="mini-btn" onclick="toggleTransformFlag('flipH')" id="flipHBtn">Flip H</button>
-      <button class="mini-btn" onclick="toggleTransformFlag('flipV')" id="flipVBtn">Flip V</button>
-      <button class="mini-btn" onclick="toggleTransformFlag('muteOut')" id="muteOutBtn">Mute Audio: No</button>
-    </div>
-
-    <svg width="0" height="0" style="position:absolute;width:0;height:0;pointer-events:none" aria-hidden="true">
-      <defs>
-        <filter id="dvStudioColorFilter" color-interpolation-filters="sRGB">
-          <feColorMatrix id="dvStudioSat" type="saturate" values="1"/>
-          <feComponentTransfer>
-            <feFuncR id="dvStudioR" type="linear" slope="1" intercept="0"/>
-            <feFuncG id="dvStudioG" type="linear" slope="1" intercept="0"/>
-            <feFuncB id="dvStudioB" type="linear" slope="1" intercept="0"/>
-          </feComponentTransfer>
-        </filter>
-      </defs>
-    </svg>
-    <div class="studio-color-row">
-      <strong style="font-size:11px;color:var(--primary)">Color & Restore:</strong>
-      <label class="studio-slider-group" title="Additive brightness offset matching FFmpeg eq=brightness (double-click to reset)">
-        Bright <input type="range" class="studio-slider" id="editBrightness" min="-0.3" max="0.3" step="0.01" value="0" oninput="applyLiveColorPreview()" ondblclick="this.value='0';applyLiveColorPreview()"/>
-        <span class="studio-val" id="editBrightVal">+0.00</span>
-      </label>
-      <label class="studio-slider-group" title="Contrast multiplier matching FFmpeg eq=contrast (double-click to reset)">
-        Contrast <input type="range" class="studio-slider" id="editContrast" min="0.6" max="1.6" step="0.02" value="1" oninput="applyLiveColorPreview()" ondblclick="this.value='1';applyLiveColorPreview()"/>
-        <span class="studio-val" id="editContrastVal">1.00x</span>
-      </label>
-      <label class="studio-slider-group" title="Saturation multiplier matching FFmpeg eq=saturation (double-click to reset)">
-        Sat <input type="range" class="studio-slider" id="editSaturation" min="0" max="2" step="0.05" value="1" oninput="applyLiveColorPreview()" ondblclick="this.value='1';applyLiveColorPreview()"/>
-        <span class="studio-val" id="editSatVal">1.00x</span>
-      </label>
-      <label class="studio-slider-group" title="Sharpen strength applied on render (double-click to reset)">
-        CAS <input type="range" class="studio-slider" id="editSharpen" min="0" max="1" step="0.1" value="0" style="width:110px" oninput="applyLiveColorPreview()" ondblclick="this.value='0';applyLiveColorPreview()"/>
-        <span class="studio-val" id="editSharpenVal">0.0</span>
-      </label>
-      <button class="mini-btn" onclick="resetColorStudio()">Reset Color</button>
-      <label style="font-size:11px;color:var(--muted)"><input type="checkbox" id="editDeband"/> Deband</label>
-      <label style="font-size:11px;color:var(--muted)"><input type="checkbox" id="editStabilize"/> Stabilize</label>
-      <label style="font-size:11px;color:var(--muted)"><input type="checkbox" id="editNormAudio"/> Loudnorm</label>
-      <select class="input" id="editFadeSec" style="padding:3px 6px;font-size:11px" title="Fade In / Fade Out">
-        <option value="0">Fade: Off</option>
-        <option value="0.5">Fade: 0.5s</option>
-        <option value="1.0">Fade: 1.0s</option>
-      </select>
-      <select class="input" id="editOutSpeed" style="padding:3px 6px;font-size:11px" title="Export Video Speed">
-        <option value="0.5">0.5x Slow</option>
-        <option value="1" selected>1.0x Normal</option>
-        <option value="1.25">1.25x Fast</option>
-        <option value="1.5">1.5x Fast</option>
-        <option value="2">2.0x Fast</option>
-      </select>
-    </div>
-
-    <div id="studioProgressBox" style="display:none;background:var(--card);border:1px solid var(--primary);border-radius:10px;padding:7px 10px;gap:8px;align-items:center">
-      <strong style="font-size:11px;color:var(--primary)" id="studioProgLabel">Rendering...</strong>
-      <div class="job-prog-track" style="flex:1"><div class="job-prog-fill" id="studioProgFill" style="width:4%"></div></div>
-      <span id="studioProgPct" style="font-size:11px;font-weight:700">0%</span>
-      <button class="mini-btn" onclick="cancelActiveStudioJob()">Cancel</button>
-    </div>
-
-    <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;padding-top:4px;border-top:1px solid var(--border)">
-      <select class="input" id="editQualityMode" style="padding:4px 8px">
-        <option value="lossless">Auto (Lossless Copy if no Effects/Crop)</option>
-        <option value="compress">Compress / Re-encode H.264</option>
-      </select>
-      <label style="font-size:11px;color:var(--muted)">CRF <input type="number" id="editCrf" min="16" max="32" value="22" class="input" style="width:50px;padding:3px 6px"/></label>
-      <select class="input" id="editSaveMode" style="padding:4px 8px">
-        <option value="overwrite">Save Over Original</option>
-        <option value="copy">Save as Copy (_edited.mp4)</option>
-      </select>
-      <select class="input" id="studioExecTarget" style="padding:4px 8px;display:none" title="Choose which computer runs the FFmpeg encode"></select>
-      <label style="font-size:11px;color:var(--muted)" title="Save edited video into an Edits subfolder inside this folder"><input type="checkbox" id="editToEditsFolder" onchange="toggleFolderEditsRouting(this.checked)"/> Save to Edits\</label>
-      <label style="font-size:11px;color:var(--muted)"><input type="checkbox" id="editRecycle"/> Recycle Original</label>
-      <select class="input" id="editAudioFmt" style="padding:3px 6px;font-size:11px" title="Audio output format">
-        <option value="mp3" selected>MP3</option>
-        <option value="m4a">M4A</option>
-      </select>
-      <button class="mini-btn" onclick="queueExtractAudio(state.activeFile, state.activeFileHostId||state.activeHostId, true)" title="Extract trimmed Audio">🎵 Extract Audio</button>
-      <button class="mini-btn" onclick="queueExportGif(state.activeFile, state.activeFileHostId||state.activeHostId, true)" title="Export trimmed & cropped Animated GIF">🎞 Export GIF</button>
-      <span style="flex:1"></span>
-      <button class="pill-btn" id="studioQueueBtn" onclick="executeStudioEdit(true)">+ Add to Queue</button>
-      <button class="pill-btn primary" id="exportEditBtn" onclick="executeStudioEdit(false)">Render & Save Edit</button>
     </div>
   </div>
 </div>
@@ -5979,6 +6090,12 @@ function openVideoOverlay(f, openStudio, hostOverride="", startSec=0){
   document.getElementById("studioDrawer").classList.toggle("open", !!openStudio);
   const vidOvOpen = document.getElementById("videoOverlay");
   vidOvOpen.classList.toggle("studio-open", !!openStudio);
+  const topStBtn = document.getElementById("studioTopToggleBtn");
+  if(topStBtn) topStBtn.textContent = openStudio ? "Exit Studio" : "Cut & Edit Studio";
+  if(openStudio){
+    applySavedStudioLayout();
+    setStudioTab("adjust");
+  }
   vidOvOpen.classList.remove("hud-idle");
   vidOvOpen.classList.add("open");
   wakeCinemaHud();
@@ -6446,11 +6563,144 @@ function seekFromStoryboard(e){
   if(d>0) seekVideoTo(((e.clientX-r.left)/r.width)*d);
 }
 function toggleStudioDrawer(){
+  const ov = document.getElementById("videoOverlay");
   const open = document.getElementById("studioDrawer").classList.toggle("open");
-  document.getElementById("videoOverlay")?.classList.toggle("studio-open", open);
+  ov?.classList.toggle("studio-open", open);
+  const topBtn = document.getElementById("studioTopToggleBtn");
+  if(topBtn) topBtn.textContent = open ? "Exit Studio" : "Cut & Edit Studio";
+  if(open) applySavedStudioLayout();
   wakeCinemaHud(open);
   requestAnimationFrame(layoutCinemaVideo);
+  setTimeout(layoutCinemaVideo, 80);
 }
+function applySavedStudioLayout(){
+  const insp = document.getElementById("studioInspector");
+  const drawer = document.getElementById("studioDrawer");
+  const ov = document.getElementById("videoOverlay");
+  const savedW = Number(localStorage.getItem("dv_studio_insp_w")) || 340;
+  const savedH = Number(localStorage.getItem("dv_studio_tl_h")) || 205;
+  const collapsed = localStorage.getItem("dv_studio_insp_collapsed") === "1";
+  if(insp) insp.style.width = Math.max(250, Math.min(560, savedW)) + "px";
+  if(drawer) drawer.style.height = Math.max(110, Math.min(window.innerHeight * 0.5, savedH)) + "px";
+  if(ov) ov.classList.toggle("insp-collapsed", collapsed);
+}
+function setStudioTab(tab){
+  const names = ["adjust","crop","audio","export"];
+  const chosen = names.includes(tab) ? tab : "adjust";
+  const ov = document.getElementById("videoOverlay");
+  if(ov && ov.classList.contains("insp-collapsed")){
+    ov.classList.remove("insp-collapsed");
+    try{ localStorage.setItem("dv_studio_insp_collapsed","0"); }catch{}
+  }
+  document.querySelectorAll(".cc-tab").forEach(b=>b.classList.toggle("active", b.dataset.cctab===chosen));
+  names.forEach(n=>{
+    const p = document.getElementById("ccPanel" + n.charAt(0).toUpperCase() + n.slice(1));
+    if(p) p.classList.toggle("active", n===chosen);
+  });
+  requestAnimationFrame(layoutCinemaVideo);
+}
+function toggleStudioInspector(){
+  const ov = document.getElementById("videoOverlay");
+  if(!ov) return;
+  const collapsed = ov.classList.toggle("insp-collapsed");
+  try{ localStorage.setItem("dv_studio_insp_collapsed", collapsed ? "1" : "0"); }catch{}
+  requestAnimationFrame(layoutCinemaVideo);
+  setTimeout(layoutCinemaVideo, 60);
+}
+function setStudioPreviewSize(sz){
+  const ov = document.getElementById("videoOverlay");
+  const drawer = document.getElementById("studioDrawer");
+  const insp = document.getElementById("studioInspector");
+  document.querySelectorAll(".cc-size-btn").forEach(b=>b.classList.toggle("active", b.textContent.trim().toLowerCase()===sz));
+  if(sz === "max"){
+    ov?.classList.add("insp-collapsed");
+    if(drawer) drawer.style.height = "116px";
+    try{ localStorage.setItem("dv_studio_insp_collapsed","1"); localStorage.setItem("dv_studio_tl_h","116"); }catch{}
+  }else if(sz === "lg"){
+    ov?.classList.remove("insp-collapsed");
+    if(insp) insp.style.width = "290px";
+    if(drawer) drawer.style.height = "165px";
+    try{ localStorage.setItem("dv_studio_insp_collapsed","0"); localStorage.setItem("dv_studio_insp_w","290"); localStorage.setItem("dv_studio_tl_h","165"); }catch{}
+  }else if(sz === "md"){
+    ov?.classList.remove("insp-collapsed");
+    if(insp) insp.style.width = "350px";
+    if(drawer) drawer.style.height = "225px";
+    try{ localStorage.setItem("dv_studio_insp_collapsed","0"); localStorage.setItem("dv_studio_insp_w","350"); localStorage.setItem("dv_studio_tl_h","225"); }catch{}
+  }else{
+    ov?.classList.remove("insp-collapsed");
+    if(insp) insp.style.width = "420px";
+    if(drawer) drawer.style.height = "285px";
+    try{ localStorage.setItem("dv_studio_insp_collapsed","0"); localStorage.setItem("dv_studio_insp_w","420"); localStorage.setItem("dv_studio_tl_h","285"); }catch{}
+  }
+  requestAnimationFrame(layoutCinemaVideo);
+  setTimeout(layoutCinemaVideo, 60);
+}
+function splitStudioCutAtPlayhead(){
+  state.userEditedTrim = true;
+  const d = Math.max(0.5, parseFloat(document.getElementById("outRange").max)||1);
+  const segs = state.edit.segments || [{start:0, end:d}];
+  const cur = currentAbsVideoSec();
+  const idx = segs.findIndex(s => cur > s.start + 0.25 && cur < s.end - 0.25);
+  if(idx < 0){ showToast("Move playhead inside a cut segment to split"); return; }
+  const target = segs[idx];
+  const left = {start: target.start, end: Number(cur.toFixed(2))};
+  const right = {start: Number(cur.toFixed(2)), end: target.end};
+  segs.splice(idx, 1, left, right);
+  state.edit.segments = segs;
+  state.edit.activeSegIdx = idx + 1;
+  document.getElementById("inRange").value = right.start;
+  document.getElementById("outRange").value = right.end;
+  updateTrimUI();
+  showToast(`Split at ${fmtPrec(cur)} (${segs.length} cuts)`);
+}
+(()=>{
+  const vSplit = document.getElementById("studioVertSplitter");
+  const hSplit = document.getElementById("studioHorizSplitter");
+  if(vSplit){
+    vSplit.addEventListener("mousedown", (e)=>{
+      e.preventDefault();
+      const insp = document.getElementById("studioInspector");
+      if(!insp) return;
+      vSplit.classList.add("dragging");
+      const sx = e.clientX, sw = insp.getBoundingClientRect().width;
+      const move = (ev)=>{
+        const nw = Math.max(250, Math.min(560, sw - (ev.clientX - sx)));
+        insp.style.width = nw + "px";
+        layoutCinemaVideo();
+      };
+      const up = ()=>{
+        vSplit.classList.remove("dragging");
+        try{ localStorage.setItem("dv_studio_insp_w", String(Math.round(insp.getBoundingClientRect().width))); }catch{}
+        window.removeEventListener("mousemove", move);
+        window.removeEventListener("mouseup", up);
+      };
+      window.addEventListener("mousemove", move);
+      window.addEventListener("mouseup", up);
+    });
+  }
+  if(hSplit){
+    hSplit.addEventListener("mousedown", (e)=>{
+      e.preventDefault();
+      const drawer = document.getElementById("studioDrawer");
+      if(!drawer) return;
+      hSplit.classList.add("dragging");
+      const sy = e.clientY, sh = drawer.getBoundingClientRect().height;
+      const move = (ev)=>{
+        const nh = Math.max(110, Math.min(Math.round(window.innerHeight * 0.56), sh - (ev.clientY - sy)));
+        drawer.style.height = nh + "px";
+        layoutCinemaVideo();
+      };
+      const up = ()=>{
+        hSplit.classList.remove("dragging");
+        try{ localStorage.setItem("dv_studio_tl_h", String(Math.round(drawer.getBoundingClientRect().height))); }catch{}
+        window.removeEventListener("mousemove", move);
+        window.removeEventListener("mouseup", up);
+      };
+      window.addEventListener("mousemove", move);
+      window.addEventListener("mouseup", up);
+    });
+  }
+})();
 function onTrimSlider(){
   state.trimInitialized = true;
   state.userEditedTrim = true;
@@ -6727,7 +6977,14 @@ function toggleCropOverlay(ev){
     if(state.edit.w>0.99 && state.edit.h>0.99){ state.edit.x=0.1; state.edit.y=0.1; state.edit.w=0.8; state.edit.h=0.8; }
     document.getElementById("vidAspectSelect").value="auto";
     document.getElementById("vidFitSelect").value="contain";
-    if(!document.getElementById("studioDrawer").classList.contains("open")) document.getElementById("studioDrawer").classList.add("open");
+    if(!document.getElementById("studioDrawer").classList.contains("open")){
+      document.getElementById("studioDrawer").classList.add("open");
+      document.getElementById("videoOverlay")?.classList.add("studio-open");
+      const topStBtn = document.getElementById("studioTopToggleBtn");
+      if(topStBtn) topStBtn.textContent = "Exit Studio";
+      applySavedStudioLayout();
+    }
+    setStudioTab("crop");
   }
   document.getElementById("cropLayer").classList.toggle("active", state.edit.cropActive);
   updateTransformButtons();
@@ -6836,6 +7093,20 @@ function toLegacyPreTransformCrop(c, rot, flipH, flipV){
   return { x, y, w, h };
 }
 
+function applyStudioColorPreset(name){
+  const presets = {
+    original: [0, 1.0, 1.0, 0.0],
+    brighten: [0.16, 1.06, 1.08, 0.0],
+    vivid:    [0.04, 1.16, 1.35, 0.2],
+    punch:    [0.02, 1.28, 1.18, 0.3],
+    moody:    [-0.12, 1.18, 0.80, 0.1],
+    bw:       [0.0, 1.20, 0.0, 0.1]
+  };
+  const p = presets[name] || presets.original;
+  const b=document.getElementById("editBrightness"), c=document.getElementById("editContrast"), s=document.getElementById("editSaturation"), sh=document.getElementById("editSharpen");
+  if(b) b.value=String(p[0]); if(c) c.value=String(p[1]); if(s) s.value=String(p[2]); if(sh) sh.value=String(p[3]);
+  applyLiveColorPreview();
+}
 function applyLiveColorPreview(){
   const bri = Number(document.getElementById("editBrightness")?.value || 0);
   const con = Number(document.getElementById("editContrast")?.value || 1);
@@ -6845,27 +7116,18 @@ function applyLiveColorPreview(){
   const cv = document.getElementById("editContrastVal");
   const sv = document.getElementById("editSatVal");
   const av = document.getElementById("editSharpenVal");
-  if(bv) bv.textContent = (bri >= 0 ? "+" : "") + bri.toFixed(2);
+  const pct = Math.round(bri * 100);
+  if(bv) bv.textContent = (pct > 0 ? "+" : "") + pct + "%";
   if(cv) cv.textContent = con.toFixed(2) + "x";
   if(sv) sv.textContent = sat.toFixed(2) + "x";
   if(av) av.textContent = cas.toFixed(1);
 
-  const satEl = document.getElementById("dvStudioSat");
-  if(satEl) satEl.setAttribute("values", sat.toFixed(3));
-  // Match FFmpeg eq=brightness=bri:contrast=con exactly: out = con * (in - 0.5) + 0.5 + bri
-  const intercept = (0.5 * (1 - con) + bri).toFixed(4);
-  const slope = con.toFixed(4);
-  for(const id of ["dvStudioR", "dvStudioG", "dvStudioB"]){
-    const fn = document.getElementById(id);
-    if(fn){
-      fn.setAttribute("slope", slope);
-      fn.setAttribute("intercept", intercept);
-    }
-  }
   const v = document.getElementById("vidEl");
   if(v){
     const isNeutral = Math.abs(bri) < 0.001 && Math.abs(con - 1) < 0.001 && Math.abs(sat - 1) < 0.001;
-    v.style.filter = isNeutral ? "" : "url(#dvStudioColorFilter)";
+    // Exact 1:1 GPU CSS filter matching FFmpeg format=rgb24,lutrgb,colorchannelmixer
+    const bMult = Math.max(0.05, 1.0 + bri);
+    v.style.filter = isNeutral ? "" : `brightness(${bMult.toFixed(4)}) contrast(${con.toFixed(4)}) saturate(${sat.toFixed(4)})`;
   }
 }
 function resetColorStudio(){

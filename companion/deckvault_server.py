@@ -2422,7 +2422,7 @@ class MediaService:
         sat = max(0.0, min(2.5, float(saturation)))
         shrp = max(0.0, min(1.0, float(sharpen)))
         f_sec = max(0.0, min(5.0, float(fade_sec)))
-        has_color = abs(bri) > 0.01 or abs(con - 1.0) > 0.02 or abs(sat - 1.0) > 0.02
+        has_color = abs(bri) > 0.005 or abs(con - 1.0) > 0.01 or abs(sat - 1.0) > 0.01
 
         needs_reencode = (
             mode == "compress"
@@ -2558,7 +2558,29 @@ class MediaService:
                 if deband:
                     vf_parts.append("deband")
                 if has_color:
-                    vf_parts.append(f"eq=brightness={bri:.3f}:contrast={con:.3f}:saturation={sat:.3f}")
+                    # Exact RGB math matching W3C CSS filter:
+                    # brightness(1 + bri) contrast(con) saturate(sat)
+                    b_mult = max(0.0, 1.0 + bri)
+                    vf_parts.append("format=rgb24")
+                    if abs(bri) > 0.005 or abs(con - 1.0) > 0.01:
+                        expr = f"clip((clip(val*{b_mult:.5f},0,255)-127.5)*{con:.5f}+127.5,0,255)"
+                        vf_parts.append(f"lutrgb=r='{expr}':g='{expr}':b='{expr}'")
+                    if abs(sat - 1.0) > 0.01:
+                        rr = 0.213 + 0.787 * sat
+                        rg = 0.715 - 0.715 * sat
+                        rb = 0.072 - 0.072 * sat
+                        gr = 0.213 - 0.213 * sat
+                        gg = 0.715 + 0.285 * sat
+                        gb = 0.072 - 0.072 * sat
+                        br = 0.213 - 0.213 * sat
+                        bg = 0.715 - 0.715 * sat
+                        bb = 0.072 + 0.928 * sat
+                        vf_parts.append(
+                            f"colorchannelmixer=rr={rr:.5f}:rg={rg:.5f}:rb={rb:.5f}:"
+                            f"gr={gr:.5f}:gg={gg:.5f}:gb={gb:.5f}:"
+                            f"br={br:.5f}:bg={bg:.5f}:bb={bb:.5f}"
+                        )
+                    vf_parts.append("format=yuv420p")
                 if shrp > 0.05:
                     vf_parts.append(f"cas=strength={shrp:.2f}")
                 if f_sec > 0.05 and dur_s > f_sec * 2.1:

@@ -61,17 +61,23 @@ enum VideoEndBehaviorIOS: String, CaseIterable, Identifiable {
 }
 
 struct LiveColorGradeIOS: Equatable {
-    var brightness: Double = 0.0   // -0.5 .. +0.5
+    var brightness: Double = 0.0   // -0.5 .. +0.5 (multiplicative RGB gain: 1 + bri)
+    var exposure: Double = 0.0     // -1.5 .. +1.5 EV
     var contrast: Double = 1.0     // 0.5 .. 1.8
     var saturation: Double = 1.0   // 0.0 .. 2.0
+    var warmth: Double = 0.0       // -1.0 .. +1.0
     var sharpen: Double = 0.0      // 0.0 .. 1.5
+    var vignette: Double = 0.0     // 0.0 .. 1.5
     var fadeSec: Double = 0.0      // 0.0 .. 3.0
 
     var isNeutral: Bool {
         abs(brightness) < 0.005
+            && abs(exposure) < 0.01
             && abs(contrast - 1.0) < 0.005
             && abs(saturation - 1.0) < 0.005
+            && abs(warmth) < 0.01
             && sharpen < 0.02
+            && vignette < 0.02
             && fadeSec < 0.05
     }
 }
