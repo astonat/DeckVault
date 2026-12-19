@@ -179,7 +179,7 @@ fun SettingsDialog(
                         )
                         if (prefs.surfaceStyle == ThemeSurfaceStyle.LUMEN_STUDIO || prefs.surfaceStyle == ThemeSurfaceStyle.LUMEN_CREATOR) {
                             Text(
-                                text = "Using monochrome OLED Lumen tokens with Geist typography. Pick any Classic: style above to apply custom accent colors, hue tweaks, or particle effects.",
+                                text = "Lumen layout active — pick Plain Black / Silver Ice for pure monochrome OLED, or any color palette and animated effect below.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = surfaces.textSecondary,
                             )

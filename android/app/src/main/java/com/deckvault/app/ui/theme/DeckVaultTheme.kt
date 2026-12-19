@@ -520,41 +520,74 @@ private fun buildThemeTokensAndScheme(
 ): Pair<DeckSurfaceTokens, ColorScheme> {
     if (surfaceStyle == ThemeSurfaceStyle.LUMEN_STUDIO || surfaceStyle == ThemeSurfaceStyle.LUMEN_CREATOR) {
         val isCreator = surfaceStyle == ThemeSurfaceStyle.LUMEN_CREATOR
-        val lumenSurfaces = surfacesForSpec(presetSpecFor(AccentPalette.PLAIN_BLACK), surfaceStyle)
-        val lumenScheme = darkColorScheme(
-            primary = if (isCreator) Color(0xFFFAFAFD) else Color(0xFFFFFFFF),
-            onPrimary = if (isCreator) Color(0xFF080809) else Color(0xFF000000),
-            primaryContainer = lumenSurfaces.highestSurface,
-            onPrimaryContainer = lumenSurfaces.textPrimary,
-            secondary = if (isCreator) Color(0xFFD2D2DA) else Color(0xFFBBBCC7),
-            onSecondary = Color(0xFF000000),
-            secondaryContainer = lumenSurfaces.elevatedSurface,
-            onSecondaryContainer = lumenSurfaces.textPrimary,
-            tertiary = Color(0xFFB7CCFF),
-            onTertiary = Color(0xFF000000),
-            tertiaryContainer = lumenSurfaces.elevatedSurface,
-            onTertiaryContainer = lumenSurfaces.textPrimary,
-            background = lumenSurfaces.background,
-            onBackground = lumenSurfaces.textPrimary,
-            surface = lumenSurfaces.background,
-            onSurface = lumenSurfaces.textPrimary,
-            surfaceVariant = lumenSurfaces.elevatedSurface,
-            onSurfaceVariant = lumenSurfaces.textSecondary,
-            surfaceDim = lumenSurfaces.background,
-            surfaceBright = lumenSurfaces.highestSurface,
-            surfaceContainerLowest = lumenSurfaces.background,
-            surfaceContainerLow = lumenSurfaces.panelSurface,
-            surfaceContainer = lumenSurfaces.cardSurface,
-            surfaceContainerHigh = lumenSurfaces.elevatedSurface,
-            surfaceContainerHighest = lumenSurfaces.highestSurface,
-            outline = if (isCreator) Color(0xFF393941) else Color(0xFF3F3F48),
-            outlineVariant = lumenSurfaces.hairlineBorder,
-            error = lumenSurfaces.dangerMuted,
-            onError = Color(0xFF281013),
-            errorContainer = Color(0xFF3E1E22),
-            onErrorContainer = Color(0xFFFFD8DA),
+        val isMono = palette == AccentPalette.PLAIN_BLACK || palette == AccentPalette.MONOCHROME_ICE
+        val baseSurfaces = surfacesForSpec(presetSpecFor(AccentPalette.PLAIN_BLACK), surfaceStyle)
+        if (isMono) {
+            val monoScheme = darkColorScheme(
+                primary = if (isCreator) Color(0xFFFAFAFD) else Color(0xFFFFFFFF),
+                onPrimary = if (isCreator) Color(0xFF080809) else Color(0xFF000000),
+                primaryContainer = baseSurfaces.highestSurface,
+                onPrimaryContainer = baseSurfaces.textPrimary,
+                secondary = if (isCreator) Color(0xFFD2D2DA) else Color(0xFFBBBCC7),
+                onSecondary = Color(0xFF000000),
+                secondaryContainer = baseSurfaces.elevatedSurface,
+                onSecondaryContainer = baseSurfaces.textPrimary,
+                tertiary = Color(0xFFB7CCFF),
+                onTertiary = Color(0xFF000000),
+                tertiaryContainer = baseSurfaces.elevatedSurface,
+                onTertiaryContainer = baseSurfaces.textPrimary,
+                background = baseSurfaces.background,
+                onBackground = baseSurfaces.textPrimary,
+                surface = baseSurfaces.background,
+                onSurface = baseSurfaces.textPrimary,
+                surfaceVariant = baseSurfaces.elevatedSurface,
+                onSurfaceVariant = baseSurfaces.textSecondary,
+                surfaceDim = baseSurfaces.background,
+                surfaceBright = baseSurfaces.highestSurface,
+                surfaceContainerLowest = baseSurfaces.background,
+                surfaceContainerLow = baseSurfaces.panelSurface,
+                surfaceContainer = baseSurfaces.cardSurface,
+                surfaceContainerHigh = baseSurfaces.elevatedSurface,
+                surfaceContainerHighest = baseSurfaces.highestSurface,
+                outline = if (isCreator) Color(0xFF393941) else Color(0xFF3F3F48),
+                outlineVariant = baseSurfaces.hairlineBorder,
+                error = baseSurfaces.dangerMuted,
+                onError = Color(0xFF281013),
+                errorContainer = Color(0xFF3E1E22),
+                onErrorContainer = Color(0xFFFFD8DA),
+            )
+            return baseSurfaces to monoScheme
+        }
+        val (_, accentScheme) = buildThemeTokensAndScheme(
+            palette = palette,
+            surfaceStyle = ThemeSurfaceStyle.HYBRID_OLED,
+            dynamicBase = dynamicBase,
+            hueShift = hueShift,
+            satBoost = satBoost,
+            shadeShift = shadeShift,
         )
-        return lumenSurfaces to lumenScheme
+        val tintedSurfaces = baseSurfaces.copy(
+            hairlineBorder = lerp(baseSurfaces.hairlineBorder, accentScheme.primary, 0.22f),
+        )
+        val accentedScheme = accentScheme.copy(
+            background = tintedSurfaces.background,
+            onBackground = tintedSurfaces.textPrimary,
+            surface = tintedSurfaces.background,
+            onSurface = tintedSurfaces.textPrimary,
+            surfaceVariant = tintedSurfaces.elevatedSurface,
+            onSurfaceVariant = tintedSurfaces.textSecondary,
+            surfaceDim = tintedSurfaces.background,
+            surfaceBright = tintedSurfaces.highestSurface,
+            surfaceContainerLowest = tintedSurfaces.background,
+            surfaceContainerLow = tintedSurfaces.panelSurface,
+            surfaceContainer = tintedSurfaces.cardSurface,
+            surfaceContainerHigh = tintedSurfaces.elevatedSurface,
+            surfaceContainerHighest = tintedSurfaces.highestSurface,
+            outline = lerp(if (isCreator) Color(0xFF393941) else Color(0xFF3F3F48), accentScheme.primary, 0.40f),
+            outlineVariant = tintedSurfaces.hairlineBorder,
+            error = tintedSurfaces.dangerMuted,
+        )
+        return tintedSurfaces to accentedScheme
     }
 
     if (palette == AccentPalette.DYNAMIC_YOU) {

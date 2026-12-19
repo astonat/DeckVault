@@ -1013,9 +1013,7 @@ private fun DeckVaultRoot(
                 tintWithAccent = prefs.ambientTint,
                 accentColor = MaterialTheme.colorScheme.primary,
                 isLightSurface = prefs.surfaceStyle == ThemeSurfaceStyle.DAYLIGHT_CLEAN,
-                paused = ui.activeVideoFile != null ||
-                    prefs.surfaceStyle == ThemeSurfaceStyle.LUMEN_STUDIO ||
-                    prefs.surfaceStyle == ThemeSurfaceStyle.LUMEN_CREATOR,
+                paused = ui.activeVideoFile != null,
             )
         }
     }

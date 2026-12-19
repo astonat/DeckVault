@@ -12,8 +12,8 @@ android {
         applicationId = "com.deckvault.app"
                 minSdk = 28
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.8.1"
+        versionCode = 25
+        versionName = "1.8.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

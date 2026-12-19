@@ -809,7 +809,7 @@ struct SettingsSheetView: View {
                                     Text(prefs.surfaceStyle.label.uppercased())
                                         .font(.caption2.monospaced().weight(.semibold))
                                         .foregroundStyle(theme.secondary)
-                                    Text("Monochrome OLED · Pick Classic: for custom colors")
+                                    Text("Pick Plain Black for monochrome, or any palette & effect")
                                         .font(.caption2)
                                         .foregroundStyle(theme.textSecondary)
                                 }
