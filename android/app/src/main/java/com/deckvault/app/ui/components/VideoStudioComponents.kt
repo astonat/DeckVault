@@ -27,12 +27,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.FilterVintage
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GifBox
@@ -41,8 +43,10 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Queue
 import androidx.compose.material.icons.rounded.RotateRight
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tablet
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -425,7 +429,9 @@ fun StudioEditorPanel(
     onSubmitEdit: (EditStudioRequest, JobExecutionTarget, SavedHost?, runNow: Boolean) -> Unit,
 ) {
     val surfaces = LocalDeckSurfaces.current
-    val tab = activeTab.coerceIn(0, 3)
+    val tab = activeTab.coerceIn(0, 5)
+    var recycleOriginal by remember { mutableStateOf(false) }
+    var activeFilterName by remember { mutableStateOf("Original") }
     val studioChipColors = FilterChipDefaults.filterChipColors(
         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -434,6 +440,30 @@ fun StudioEditorPanel(
         labelColor = surfaces.textSecondary,
     )
 
+    val capCutTools = remember {
+        listOf(
+            Triple(0, "Trim", Icons.Rounded.ContentCut),
+            Triple(1, "Crop", Icons.Rounded.Crop),
+            Triple(4, "Speed", Icons.Rounded.Speed),
+            Triple(5, "Filters", Icons.Rounded.FilterVintage),
+            Triple(2, "Adjust", Icons.Rounded.Tune),
+            Triple(3, "Audio/GIF", Icons.Rounded.GifBox),
+        )
+    }
+    val filterPresets = remember {
+        listOf(
+            Triple("Original", 0f, Pair(1.0f, 1.0f)),
+            Triple("Vivid", 0.04f, Pair(1.16f, 1.38f)),
+            Triple("Bright", 0.16f, Pair(1.05f, 1.08f)),
+            Triple("Punch", 0.05f, Pair(1.28f, 1.35f)),
+            Triple("Cinema", -0.04f, Pair(1.24f, 0.86f)),
+            Triple("Moody", -0.14f, Pair(1.22f, 0.72f)),
+            Triple("Soft", 0.08f, Pair(0.92f, 0.90f)),
+            Triple("B&W", 0.0f, Pair(1.20f, 0.0f)),
+            Triple("Noir", -0.08f, Pair(1.48f, 0.0f)),
+        )
+    }
+
     Surface(
         shape = if (sideRailMode) RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp) else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         color = surfaces.panelSurface,
@@ -441,262 +471,400 @@ fun StudioEditorPanel(
         modifier = if (sideRailMode) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (sideRailMode) Modifier.fillMaxHeight() else Modifier)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .then(if (sideRailMode) Modifier.fillMaxHeight() else Modifier),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth(),
+            // Scrollable active drawer content
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (sideRailMode) Modifier.weight(1f) else Modifier)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    FilterChip(selected = tab == 0, onClick = { onActiveTabChange(0); onToggleCropActive(false) }, colors = studioChipColors, leadingIcon = { Icon(Icons.Rounded.ContentCut, null, Modifier.size(16.dp)) }, label = { Text("Trim & Cut") })
-                    FilterChip(selected = tab == 1, onClick = { onActiveTabChange(1); onToggleCropActive(true) }, colors = studioChipColors, leadingIcon = { Icon(Icons.Rounded.Crop, null, Modifier.size(16.dp)) }, label = { Text("Crop & Rotate") })
-                    FilterChip(selected = tab == 2, onClick = { onActiveTabChange(2); onToggleCropActive(false) }, colors = studioChipColors, label = { Text("Color & Pro") })
-                    FilterChip(selected = tab == 3, onClick = { onActiveTabChange(3); onToggleCropActive(false) }, colors = studioChipColors, leadingIcon = { Icon(Icons.Rounded.GifBox, null, Modifier.size(16.dp)) }, label = { Text("GIF / Audio") })
-                }
-                if (onCollapsePeek != null) {
-                    AssistChip(
-                        onClick = onCollapsePeek,
-                        leadingIcon = { Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp)) },
-                        label = { Text("Peek") },
+                    Text(
+                        text = capCutTools.firstOrNull { it.first == tab }?.second ?: "Edit",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = surfaces.textPrimary,
                     )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onCollapsePeek != null) {
+                            AssistChip(
+                                onClick = onCollapsePeek,
+                                leadingIcon = { Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp)) },
+                                label = { Text("Peek") },
+                            )
+                        }
+                    }
                 }
-            }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-            ) {
-                if (isLocalSource || sourceHostIsAndroid) {
-                    FilterChip(
-                        selected = executionTarget == JobExecutionTarget.ON_DEVICE,
-                        onClick = { onExecutionTargetChange(JobExecutionTarget.ON_DEVICE, selectedOffloadHost) },
-                        leadingIcon = { Icon(Icons.Rounded.Tablet, null, Modifier.size(15.dp)) },
-                        label = { Text(if (isLocalSource) "This Device" else "Pull & Save Here") },
-                    )
-                    pairedPcHosts.forEach { pc ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                ) {
+                    if (isLocalSource || sourceHostIsAndroid) {
                         FilterChip(
-                            selected = executionTarget == JobExecutionTarget.PC_OFFLOAD && selectedOffloadHost?.hostId == pc.hostId,
-                            onClick = { onExecutionTargetChange(JobExecutionTarget.PC_OFFLOAD, pc) },
+                            selected = executionTarget == JobExecutionTarget.ON_DEVICE,
+                            onClick = { onExecutionTargetChange(JobExecutionTarget.ON_DEVICE, selectedOffloadHost) },
+                            leadingIcon = { Icon(Icons.Rounded.Tablet, null, Modifier.size(15.dp)) },
+                            label = { Text(if (isLocalSource) "This Device" else "Pull & Save Here") },
+                        )
+                        pairedPcHosts.forEach { pc ->
+                            FilterChip(
+                                selected = executionTarget == JobExecutionTarget.PC_OFFLOAD && selectedOffloadHost?.hostId == pc.hostId,
+                                onClick = { onExecutionTargetChange(JobExecutionTarget.PC_OFFLOAD, pc) },
+                                leadingIcon = { Icon(Icons.Rounded.Computer, null, Modifier.size(15.dp)) },
+                                label = { Text("Offload: ${pc.displayName}") },
+                            )
+                        }
+                    } else {
+                        val hostLabel = sourceHostName.ifBlank { "PC Host" }
+                        FilterChip(
+                            selected = executionTarget == JobExecutionTarget.PC_REMOTE,
+                            onClick = { onExecutionTargetChange(JobExecutionTarget.PC_REMOTE, selectedOffloadHost) },
                             leadingIcon = { Icon(Icons.Rounded.Computer, null, Modifier.size(15.dp)) },
-                            label = { Text("Offload: ${pc.displayName}") },
+                            label = { Text("Run on $hostLabel") },
+                        )
+                        FilterChip(
+                            selected = executionTarget == JobExecutionTarget.ON_DEVICE,
+                            onClick = {
+                                if (saveMode == "overwrite") onSaveModeChange("copy")
+                                onExecutionTargetChange(JobExecutionTarget.ON_DEVICE, selectedOffloadHost)
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.Tablet, null, Modifier.size(15.dp)) },
+                            label = { Text("Pull & Save on Device") },
                         )
                     }
-                } else {
-                    val hostLabel = sourceHostName.ifBlank { "PC Host" }
-                    FilterChip(
-                        selected = executionTarget == JobExecutionTarget.PC_REMOTE,
-                        onClick = { onExecutionTargetChange(JobExecutionTarget.PC_REMOTE, selectedOffloadHost) },
-                        leadingIcon = { Icon(Icons.Rounded.Computer, null, Modifier.size(15.dp)) },
-                        label = { Text("Run on $hostLabel") },
-                    )
-                    FilterChip(
-                        selected = executionTarget == JobExecutionTarget.ON_DEVICE,
-                        onClick = {
-                            if (saveMode == "overwrite") onSaveModeChange("copy")
-                            onExecutionTargetChange(JobExecutionTarget.ON_DEVICE, selectedOffloadHost)
-                        },
-                        leadingIcon = { Icon(Icons.Rounded.Tablet, null, Modifier.size(15.dp)) },
-                        label = { Text("Pull & Save on Device") },
-                    )
+                }
+
+                when (tab) {
+                    0 -> {
+                        VisualFilmstripRangeTrimmer(
+                            frameUrls = frameUrls,
+                            durationMs = durationMs,
+                            startMs = startMs,
+                            endMs = endMs,
+                            currentPositionMs = currentPosMs,
+                            onRangeChange = onSetStartEnd,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        ) {
+                            AssistChip(onClick = { onSetStartEnd(currentPosMs, maxOf(endMs, currentPosMs + 500L)) }, label = { Text("Set In = Now") })
+                            AssistChip(onClick = { onSetStartEnd(minOf(startMs, currentPosMs - 500L).coerceAtLeast(0L), currentPosMs) }, label = { Text("Set Out = Now") })
+                            AssistChip(onClick = { onSetStartEnd((startMs - 500L).coerceAtLeast(0L), endMs) }, label = { Text("In -0.5s") })
+                            AssistChip(onClick = { onSetStartEnd((startMs + 500L).coerceAtMost((endMs - 250L).coerceAtLeast(0L)), endMs) }, label = { Text("In +0.5s") })
+                            AssistChip(onClick = { onSetStartEnd(startMs, (endMs - 500L).coerceAtLeast(startMs + 250L)) }, label = { Text("Out -0.5s") })
+                            AssistChip(onClick = { onSetStartEnd(startMs, (endMs + 500L).coerceAtMost(durationMs.coerceAtLeast(endMs))) }, label = { Text("Out +0.5s") })
+                            AssistChip(onClick = { onSetStartEnd(0L, durationMs) }, label = { Text("Reset") })
+                        }
+                    }
+                    1 -> {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text("Drag crop box directly on video", style = MaterialTheme.typography.labelMedium, color = surfaces.textPrimary)
+                            Switch(checked = cropActive, onCheckedChange = onToggleCropActive)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            AssistChip(onClick = { onCropChange(CropBoxSpec(0f, 0f, 1f, 1f)) }, label = { Text("Full") })
+                            AssistChip(onClick = { onCropChange(CropBoxSpec(0.22f, 0.05f, 0.56f, 0.9f)) }, label = { Text("9:16 TikTok") })
+                            AssistChip(onClick = { onCropChange(CropBoxSpec(0.05f, 0.22f, 0.9f, 0.56f)) }, label = { Text("16:9 Wide") })
+                            AssistChip(onClick = { onCropChange(CropBoxSpec(0.2f, 0.1f, 0.6f, 0.8f)) }, label = { Text("1:1 Square") })
+                            AssistChip(onClick = { onCropChange(CropBoxSpec(0.15f, 0.08f, 0.7f, 0.84f)) }, label = { Text("4:5") })
+                            AssistChip(onClick = { onCropChange(CropBoxSpec(0.12f, 0.1f, 0.76f, 0.8f)) }, label = { Text("Tight") })
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            AssistChip(
+                                onClick = { onRotateChange((rotate + 90) % 360) },
+                                leadingIcon = { Icon(Icons.Rounded.RotateRight, null, Modifier.size(16.dp)) },
+                                label = { Text("Rotate ${rotate}°") },
+                            )
+                            FilterChip(
+                                selected = flipH,
+                                onClick = { onFlipHChange(!flipH) },
+                                leadingIcon = { Icon(Icons.Rounded.Flip, null, Modifier.size(16.dp)) },
+                                label = { Text("Flip H") },
+                            )
+                            FilterChip(
+                                selected = flipV,
+                                onClick = { onFlipVChange(!flipV) },
+                                label = { Text("Flip V") },
+                            )
+                        }
+                    }
+                    4 -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Clip Speed", style = MaterialTheme.typography.labelMedium, color = surfaces.textPrimary)
+                            Text(String.format("%.2fx", speed), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                        }
+                        Slider(value = speed, onValueChange = onSpeedChange, valueRange = 0.25f..3.0f)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f).forEach { spd ->
+                                FilterChip(
+                                    selected = kotlin.math.abs(speed - spd) < 0.02f,
+                                    onClick = { onSpeedChange(spd) },
+                                    colors = studioChipColors,
+                                    label = { Text(if (spd == 1f) "1x" else "${spd}x") },
+                                )
+                            }
+                        }
+                    }
+                    5 -> {
+                        Text("CapCut / TikTok Quick Filters (exact render match)", style = MaterialTheme.typography.labelSmall, color = surfaces.textSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            filterPresets.forEach { (name, bri, conSat) ->
+                                val isSel = activeFilterName == name
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSel) MaterialTheme.colorScheme.primaryContainer else surfaces.cardSurface,
+                                    border = BorderStroke(if (isSel) 2.dp else 1.dp, if (isSel) MaterialTheme.colorScheme.primary else surfaces.hairlineBorder),
+                                    modifier = Modifier
+                                        .width(74.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            activeFilterName = name
+                                            onColorChange(bri, conSat.first, conSat.second)
+                                        },
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = if (isSel) MaterialTheme.colorScheme.primary else surfaces.textSecondary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            name,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else surfaces.textPrimary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    2 -> {
+                        val bPct = (brightness * 100f).roundToInt()
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Brightness", style = MaterialTheme.typography.labelSmall, color = surfaces.textSecondary)
+                            Text("${if (bPct > 0) "+" else ""}$bPct%", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                        }
+                        Slider(value = brightness, onValueChange = { activeFilterName = "Custom"; onColorChange(it, contrast, saturation) }, valueRange = -0.5f..0.5f)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Contrast", style = MaterialTheme.typography.labelSmall, color = surfaces.textSecondary)
+                            Text(String.format("%.2fx", contrast), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                        }
+                        Slider(value = contrast, onValueChange = { activeFilterName = "Custom"; onColorChange(brightness, it, saturation) }, valueRange = 0.5f..1.8f)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Saturation", style = MaterialTheme.typography.labelSmall, color = surfaces.textSecondary)
+                            Text(String.format("%.2fx", saturation), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                        }
+                        Slider(value = saturation, onValueChange = { activeFilterName = "Custom"; onColorChange(brightness, contrast, it) }, valueRange = 0f..2.0f)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            AssistChip(onClick = { activeFilterName = "Original"; onColorChange(0f, 1f, 1f) }, label = { Text("Reset Color") })
+                            FilterChip(
+                                selected = sharpen > 0.2f,
+                                enabled = (!isLocalSource && !sourceHostIsAndroid) || pairedPcHosts.isNotEmpty(),
+                                onClick = { onProFlagsChange(if (sharpen > 0.2f) 0f else 0.7f, deband, stabilize, normalizeAudio) },
+                                label = { Text("CAS Sharpen (PC)") },
+                            )
+                            FilterChip(
+                                selected = deband,
+                                enabled = (!isLocalSource && !sourceHostIsAndroid) || pairedPcHosts.isNotEmpty(),
+                                onClick = { onProFlagsChange(sharpen, !deband, stabilize, normalizeAudio) },
+                                label = { Text("Deband (PC)") },
+                            )
+                            FilterChip(
+                                selected = stabilize,
+                                enabled = (!isLocalSource && !sourceHostIsAndroid) || pairedPcHosts.isNotEmpty(),
+                                onClick = { onProFlagsChange(sharpen, deband, !stabilize, normalizeAudio) },
+                                label = { Text("Stabilize (PC)") },
+                            )
+                            FilterChip(
+                                selected = normalizeAudio,
+                                enabled = (!isLocalSource && !sourceHostIsAndroid) || pairedPcHosts.isNotEmpty(),
+                                onClick = { onProFlagsChange(sharpen, deband, stabilize, !normalizeAudio) },
+                                label = { Text("Loudnorm (PC)") },
+                            )
+                        }
+                    }
+                    3 -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            FilterChip(
+                                selected = muteAudio,
+                                onClick = { onMuteChange(!muteAudio) },
+                                leadingIcon = { Icon(Icons.Rounded.VolumeOff, null, Modifier.size(16.dp)) },
+                                label = { Text(if (muteAudio) "Audio Muted" else "Mute Audio") },
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    onExtractAudio(
+                                        ExtractAudioRequest(
+                                            path = filePath,
+                                            format = "m4a",
+                                            bitrateKbps = 192,
+                                            startMs = startMs,
+                                            endMs = if (endMs < durationMs) endMs else 0L,
+                                        ),
+                                        executionTarget,
+                                        selectedOffloadHost,
+                                    )
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.MusicNote, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Extract M4A")
+                            }
+
+                            OutlinedButton(
+                                enabled = (!isLocalSource && !sourceHostIsAndroid) || pairedPcHosts.isNotEmpty(),
+                                onClick = {
+                                    onExportGif(
+                                        GifExportRequest(
+                                            path = filePath,
+                                            startMs = startMs,
+                                            endMs = endMs.coerceAtMost(startMs + 15_000L),
+                                            fps = 15,
+                                            width = 640,
+                                            crop = if (crop != CropBoxSpec()) crop else null,
+                                            rotate = rotate,
+                                            flipH = flipH,
+                                            flipV = flipV,
+                                            speed = speed.toDouble(),
+                                        ),
+                                        selectedOffloadHost,
+                                    )
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.GifBox, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isLocalSource || sourceHostIsAndroid) "GIF (PC)" else "Export GIF")
+                            }
+                        }
+                    }
+                }
+
+                // Export actions row
+                HorizontalDivider(color = surfaces.hairlineBorder)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        FilterChip(selected = saveMode == "copy", onClick = { onSaveModeChange("copy") }, label = { Text("Copy") })
+                        FilterChip(
+                            selected = saveMode == "overwrite",
+                            enabled = isLocalSource || executionTarget == JobExecutionTarget.PC_REMOTE,
+                            onClick = { onSaveModeChange("overwrite") },
+                            label = { Text("Overwrite") },
+                        )
+                        if (saveMode == "overwrite") {
+                            FilterChip(
+                                selected = recycleOriginal,
+                                onClick = { recycleOriginal = !recycleOriginal },
+                                label = { Text("Recycle Old") },
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val req = EditStudioRequest(
+                            path = filePath,
+                            startMs = startMs,
+                            endMs = endMs,
+                            crop = if (crop.x > 0.005f || crop.y > 0.005f || crop.w < 0.995f || crop.h < 0.995f) crop else null,
+                            rotate = rotate,
+                            flipH = flipH,
+                            flipV = flipV,
+                            speed = speed.toDouble(),
+                            muteAudio = muteAudio,
+                            saveMode = saveMode,
+                            recycleOriginal = recycleOriginal,
+                            brightness = brightness,
+                            contrast = contrast,
+                            saturation = saturation,
+                            sharpen = sharpen,
+                            deband = deband,
+                            stabilize = stabilize,
+                            normalizeAudio = normalizeAudio,
+                        )
+                        OutlinedButton(onClick = { onSubmitEdit(req, executionTarget, selectedOffloadHost, false) }) {
+                            Icon(Icons.Rounded.Queue, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Queue")
+                        }
+                        Button(onClick = { onSubmitEdit(req, executionTarget, selectedOffloadHost, true) }) {
+                            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (executionTarget == JobExecutionTarget.ON_DEVICE) "Export" else "Render PC")
+                        }
+                    }
                 }
             }
 
-            when (tab) {
-                0 -> {
-                    VisualFilmstripRangeTrimmer(
-                        frameUrls = frameUrls,
-                        durationMs = durationMs,
-                        startMs = startMs,
-                        endMs = endMs,
-                        currentPositionMs = currentPosMs,
-                        onRangeChange = onSetStartEnd,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AssistChip(onClick = { onSetStartEnd(currentPosMs, maxOf(endMs, currentPosMs + 500L)) }, label = { Text("Set In = Now") })
-                        AssistChip(onClick = { onSetStartEnd(minOf(startMs, currentPosMs - 500L).coerceAtLeast(0L), currentPosMs) }, label = { Text("Set Out = Now") })
-                        AssistChip(onClick = { onSetStartEnd(0L, durationMs) }, label = { Text("Reset") })
-                    }
-                }
-                1 -> {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Drag crop box directly on video", style = MaterialTheme.typography.labelMedium, color = surfaces.textPrimary)
-                        Switch(checked = cropActive, onCheckedChange = onToggleCropActive)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        AssistChip(onClick = { onCropChange(CropBoxSpec(0f, 0f, 1f, 1f)) }, label = { Text("Full Frame") })
-                        AssistChip(onClick = { onCropChange(CropBoxSpec(0.12f, 0.1f, 0.76f, 0.8f)) }, label = { Text("Tight") })
-                        AssistChip(onClick = { onCropChange(CropBoxSpec(0.22f, 0.05f, 0.56f, 0.9f)) }, label = { Text("Vertical 9:16") })
-                        AssistChip(onClick = { onCropChange(CropBoxSpec(0.2f, 0.1f, 0.6f, 0.8f)) }, label = { Text("Square 1:1") })
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AssistChip(
-                            onClick = { onRotateChange((rotate + 90) % 360) },
-                            leadingIcon = { Icon(Icons.Rounded.RotateRight, null, Modifier.size(16.dp)) },
-                            label = { Text("Rotate (${rotate}°)") },
-                        )
-                        FilterChip(
-                            selected = flipH,
-                            onClick = { onFlipHChange(!flipH) },
-                            leadingIcon = { Icon(Icons.Rounded.Flip, null, Modifier.size(16.dp)) },
-                            label = { Text("Flip H") },
-                        )
-                        FilterChip(
-                            selected = flipV,
-                            onClick = { onFlipVChange(!flipV) },
-                            label = { Text("Flip V") },
-                        )
-                        FilterChip(
-                            selected = muteAudio,
-                            onClick = { onMuteChange(!muteAudio) },
-                            leadingIcon = { Icon(Icons.Rounded.VolumeOff, null, Modifier.size(16.dp)) },
-                            label = { Text("Mute") },
-                        )
-                    }
-                    Text("Export Speed: ${String.format("%.2fx", speed)}", style = MaterialTheme.typography.labelMedium, color = surfaces.textPrimary)
-                    Slider(value = speed, onValueChange = onSpeedChange, valueRange = 0.25f..3.0f)
-                }
-                2 -> {
-                    Text("Brightness (${String.format("%+.2f", brightness)})", style = MaterialTheme.typography.labelSmall, color = surfaces.textSecondary)
-                    Slider(value = brightness, onValueChange = { onColorChange(it, contrast, saturation) }, valueRange = -0.5f..0.5f)
-                    Text("Contrast (${String.format("%.2f", contrast)})", style = MaterialTheme.typography.labelSmall, color = surfaces.textSecondary)
-                    Slider(value = contrast, onValueChange = { onColorChange(brightness, it, saturation) }, valueRange = 0.5f..1.8f)
-                    Text("Saturation (${String.format("%.2f", saturation)})", style = MaterialTheme.typography.labelSmall, color = surfaces.textSecondary)
-                    Slider(value = saturation, onValueChange = { onColorChange(brightness, contrast, it) }, valueRange = 0f..2.0f)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        AssistChip(onClick = { onColorChange(0f, 1f, 1f) }, label = { Text("Reset Color") })
-                        FilterChip(
-                            selected = sharpen > 0.2f,
-                            enabled = (!isLocalSource && !sourceHostIsAndroid) || pairedPcHosts.isNotEmpty(),
-                            onClick = { onProFlagsChange(if (sharpen > 0.2f) 0f else 0.7f, deband, stabilize, normalizeAudio) },
-                            label = { Text("CAS Sharpen (PC)") },
-                        )
-                        FilterChip(
-                            selected = deband,
-                            enabled = (!isLocalSource && !sourceHostIsAndroid) || pairedPcHosts.isNotEmpty(),
-                            onClick = { onProFlagsChange(sharpen, !deband, stabilize, normalizeAudio) },
-                            label = { Text("Deband (PC)") },
-                        )
-                        FilterChip(
-                            selected = stabilize,
-                            enabled = (!isLocalSource && !sourceHostIsAndroid) || pairedPcHosts.isNotEmpty(),
-                            onClick = { onProFlagsChange(sharpen, deband, !stabilize, normalizeAudio) },
-                            label = { Text("Stabilize (PC)") },
-                        )
-                        FilterChip(
-                            selected = normalizeAudio,
-                            enabled = (!isLocalSource && !sourceHostIsAndroid) || pairedPcHosts.isNotEmpty(),
-                            onClick = { onProFlagsChange(sharpen, deband, stabilize, !normalizeAudio) },
-                            label = { Text("Loudnorm (PC)") },
-                        )
-                    }
-                }
-                3 -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = {
-                                onExtractAudio(
-                                    ExtractAudioRequest(
-                                        path = filePath,
-                                        format = "m4a",
-                                        bitrateKbps = 192,
-                                        startMs = startMs,
-                                        endMs = if (endMs < durationMs) endMs else 0L,
-                                    ),
-                                    executionTarget,
-                                    selectedOffloadHost,
-                                )
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.MusicNote, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Extract M4A Audio")
-                        }
-
-                        OutlinedButton(
-                            enabled = (!isLocalSource && !sourceHostIsAndroid) || pairedPcHosts.isNotEmpty(),
-                            onClick = {
-                                onExportGif(
-                                    GifExportRequest(
-                                        path = filePath,
-                                        startMs = startMs,
-                                        endMs = endMs.coerceAtMost(startMs + 15_000L),
-                                        fps = 15,
-                                        width = 640,
-                                        crop = if (crop != CropBoxSpec()) crop else null,
-                                        rotate = rotate,
-                                        flipH = flipH,
-                                        flipV = flipV,
-                                        speed = speed.toDouble(),
-                                    ),
-                                    selectedOffloadHost,
-                                )
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.GifBox, null, Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isLocalSource || sourceHostIsAndroid) "GIF (PC Offload)" else "Export GIF")
-                        }
-                    }
-                }
-            }
-
+            // Pinned CapCut Android Bottom Icon Toolbar
+            HorizontalDivider(color = surfaces.hairlineBorder)
             Row(
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(surfaces.cardSurface)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = saveMode == "copy", onClick = { onSaveModeChange("copy") }, label = { Text("Save Copy") })
-                    FilterChip(
-                        selected = saveMode == "overwrite",
-                        enabled = isLocalSource || executionTarget == JobExecutionTarget.PC_REMOTE,
-                        onClick = { onSaveModeChange("overwrite") },
-                        label = { Text("Overwrite") },
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val req = EditStudioRequest(
-                        path = filePath,
-                        startMs = startMs,
-                        endMs = endMs,
-                        crop = if (crop.x > 0.005f || crop.y > 0.005f || crop.w < 0.995f || crop.h < 0.995f) crop else null,
-                        rotate = rotate,
-                        flipH = flipH,
-                        flipV = flipV,
-                        speed = speed.toDouble(),
-                        muteAudio = muteAudio,
-                        saveMode = saveMode,
-                        recycleOriginal = true,
-                        brightness = brightness,
-                        contrast = contrast,
-                        saturation = saturation,
-                        sharpen = sharpen,
-                        deband = deband,
-                        stabilize = stabilize,
-                        normalizeAudio = normalizeAudio,
-                    )
-                    OutlinedButton(onClick = { onSubmitEdit(req, executionTarget, selectedOffloadHost, false) }) {
-                        Icon(Icons.Rounded.Queue, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Queue")
-                    }
-                    Button(onClick = { onSubmitEdit(req, executionTarget, selectedOffloadHost, true) }) {
-                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (executionTarget == JobExecutionTarget.ON_DEVICE) "Render Here" else "Render on PC")
+                capCutTools.forEach { (idx, label, icon) ->
+                    val isSel = tab == idx
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .width(62.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isSel) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+                            .clickable {
+                                onActiveTabChange(idx)
+                                onToggleCropActive(idx == 1)
+                            }
+                            .padding(vertical = 7.dp),
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = if (isSel) MaterialTheme.colorScheme.primary else surfaces.textSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium),
+                            color = if (isSel) MaterialTheme.colorScheme.primary else surfaces.textSecondary,
+                            maxLines = 1,
+                        )
                     }
                 }
             }

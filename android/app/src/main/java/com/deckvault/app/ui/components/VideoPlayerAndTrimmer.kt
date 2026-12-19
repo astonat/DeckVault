@@ -1006,25 +1006,27 @@ fun VideoPlayerAndTrimmerOverlay(
 
     val colorRenderEffect = remember(studioBrightness, studioContrast, studioSaturation) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            (abs(studioBrightness) < 0.02f && abs(studioContrast - 1f) < 0.02f && abs(studioSaturation - 1f) < 0.02f)
+            (abs(studioBrightness) < 0.005f && abs(studioContrast - 1f) < 0.01f && abs(studioSaturation - 1f) < 0.01f)
         ) {
             null
         } else {
-            val sat = android.graphics.ColorMatrix().apply { setSaturation(studioSaturation) }
+            // Exact multiplicative RGB brightness -> mid-gray contrast -> Rec.709 saturation
+            // Matches PC CSS/FFmpeg lutrgb and Android Media3 RgbAdjustment!
+            val bMult = (1f + studioBrightness).coerceAtLeast(0.05f)
             val c = studioContrast
-            val b = studioBrightness * 255f
-            val t = (1f - c) * 128f + b
-            val contrastBrightness = android.graphics.ColorMatrix(
+            val t = (1f - c) * 128f
+            val briCon = android.graphics.ColorMatrix(
                 floatArrayOf(
-                    c, 0f, 0f, 0f, t,
-                    0f, c, 0f, 0f, t,
-                    0f, 0f, c, 0f, t,
+                    bMult * c, 0f, 0f, 0f, t,
+                    0f, bMult * c, 0f, 0f, t,
+                    0f, 0f, bMult * c, 0f, t,
                     0f, 0f, 0f, 1f, 0f,
                 )
             )
-            sat.postConcat(contrastBrightness)
+            val sat = android.graphics.ColorMatrix().apply { setSaturation(studioSaturation) }
+            briCon.postConcat(sat)
             android.graphics.RenderEffect.createColorFilterEffect(
-                android.graphics.ColorMatrixColorFilter(sat)
+                android.graphics.ColorMatrixColorFilter(briCon)
             ).asComposeRenderEffect()
         }
     }
@@ -1701,8 +1703,10 @@ fun VideoPlayerAndTrimmerOverlay(
         val displayFrac = if (isSliderDragging) sliderDragFrac else vlcPositionFrac
         val tabName = when (studioTab) {
             1 -> "Crop"
-            2 -> "Color"
+            2 -> "Adjust"
             3 -> "Audio/GIF"
+            4 -> "Speed"
+            5 -> "Filters"
             else -> "Trim"
         }
         Surface(

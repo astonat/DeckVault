@@ -18,6 +18,7 @@ import androidx.media3.effect.Contrast
 import androidx.media3.effect.Crop
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.RgbAdjustment
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
@@ -185,13 +186,20 @@ class LocalMediaProcessor(
             videoEffects.add(sr)
         }
 
-        if (kotlin.math.abs(req.brightness) > 0.02f) {
-            videoEffects.add(Brightness(req.brightness.coerceIn(-0.9f, 0.9f)))
+        if (kotlin.math.abs(req.brightness) > 0.005f) {
+            val bMult = (1f + req.brightness).coerceIn(0.05f, 2.0f)
+            videoEffects.add(
+                RgbAdjustment.Builder()
+                    .setRedScale(bMult)
+                    .setGreenScale(bMult)
+                    .setBlueScale(bMult)
+                    .build()
+            )
         }
-        if (kotlin.math.abs(req.contrast - 1f) > 0.02f) {
+        if (kotlin.math.abs(req.contrast - 1f) > 0.01f) {
             videoEffects.add(Contrast((req.contrast - 1f).coerceIn(-0.9f, 0.9f)))
         }
-        if (kotlin.math.abs(req.saturation - 1f) > 0.02f) {
+        if (kotlin.math.abs(req.saturation - 1f) > 0.01f) {
             videoEffects.add(
                 HslAdjustment.Builder()
                     .adjustSaturation(((req.saturation - 1f) * 100f).coerceIn(-100f, 100f))
