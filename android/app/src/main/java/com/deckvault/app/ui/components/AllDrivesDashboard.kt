@@ -61,6 +61,7 @@ import com.deckvault.app.model.DriveInfo
 import com.deckvault.app.model.HostDrivesSnapshot
 import com.deckvault.app.peer.PeerServiceStatus
 import com.deckvault.app.ui.theme.LocalDeckSurfaces
+import com.deckvault.app.ui.theme.LumenHeroBackground
 import com.deckvault.app.ui.util.Formatters
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -156,35 +157,59 @@ fun AllDrivesDashboard(
                 // Aggregate Fleet Storage Card
                 if (totalCapacity > 0L) {
                     item {
+                        val heroShape = RoundedCornerShape(if (surfaces.isLumenCreator) 19.dp else 20.dp)
                         Surface(
-                            shape = RoundedCornerShape(22.dp),
+                            shape = heroShape,
                             color = surfaces.cardSurface,
                             border = BorderStroke(1.dp, surfaces.hairlineBorder),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(18.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text("Combined Connected Storage", style = MaterialTheme.typography.titleSmall, color = surfaces.textPrimary)
-                                    Text(
-                                        "${Formatters.formatBytes(totalFree)} Available",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (surfaces.isLumen) {
+                                    LumenHeroBackground(
+                                        isCreator = surfaces.isLumenCreator,
+                                        modifier = Modifier.matchParentSize(),
                                     )
                                 }
-                                val usedFraction = (totalUsed.toFloat() / totalCapacity.toFloat()).coerceIn(0f, 1f)
-                                LinearProgressIndicator(
-                                    progress = { usedFraction },
-                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
-                                )
-                                Text(
-                                    "${Formatters.formatBytes(totalUsed)} used  •  ${Formatters.formatBytes(totalCapacity)} total across ${allDrives.size} volume(s)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = surfaces.textSecondary,
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(22.dp)) {
+                                    if (surfaces.isLumen) {
+                                        Text(
+                                            "CONNECTED STORAGE · $onlineCount/${snapshots.size} ONLINE",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = surfaces.textSecondary,
+                                        )
+                                        Text(
+                                            "${Formatters.formatBytes(totalFree)} Free",
+                                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = surfaces.textPrimary,
+                                        )
+                                    } else {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text("Combined Connected Storage", style = MaterialTheme.typography.titleSmall, color = surfaces.textPrimary)
+                                            Text(
+                                                "${Formatters.formatBytes(totalFree)} Available",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                    val usedFraction = (totalUsed.toFloat() / totalCapacity.toFloat()).coerceIn(0f, 1f)
+                                    LinearProgressIndicator(
+                                        progress = { usedFraction },
+                                        modifier = Modifier.fillMaxWidth().height(if (surfaces.isLumen) 5.dp else 8.dp).clip(RoundedCornerShape(50)),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        trackColor = surfaces.highestSurface,
+                                    )
+                                    Text(
+                                        "${Formatters.formatBytes(totalUsed)} used  •  ${Formatters.formatBytes(totalCapacity)} total across ${allDrives.size} volume(s)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = surfaces.textSecondary,
+                                    )
+                                }
                             }
                         }
                     }

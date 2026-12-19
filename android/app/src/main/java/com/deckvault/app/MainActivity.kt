@@ -122,7 +122,10 @@ import com.deckvault.app.ui.components.SettingsDialog
 import com.deckvault.app.ui.components.TextViewerOverlay
 import com.deckvault.app.ui.components.TransferDestinationDialog
 import com.deckvault.app.ui.components.VideoPlayerAndTrimmerOverlay
+import androidx.compose.ui.res.painterResource
+import com.deckvault.app.R
 import com.deckvault.app.ui.theme.DeckVaultTheme
+import com.deckvault.app.ui.theme.LocalDeckSurfaces
 import com.deckvault.app.ui.theme.OledColors
 import com.deckvault.app.ui.util.Formatters
 import com.deckvault.app.viewmodel.MainViewModel
@@ -1038,16 +1041,33 @@ private fun ExpressiveSideRail(
     onOpenSettings: () -> Unit,
     onScanSpaceHogs: () -> Unit,
 ) {
+    val surfaces = LocalDeckSurfaces.current
+    val navColors = NavigationRailItemDefaults.colors(
+        selectedIconColor = if (surfaces.isLumen) surfaces.textPrimary else MaterialTheme.colorScheme.primary,
+        selectedTextColor = if (surfaces.isLumen) surfaces.textPrimary else MaterialTheme.colorScheme.primary,
+        indicatorColor = if (surfaces.isLumen) surfaces.highestSurface else MaterialTheme.colorScheme.primaryContainer,
+        unselectedIconColor = surfaces.textSecondary,
+        unselectedTextColor = surfaces.textSecondary,
+    )
     NavigationRail(
-        containerColor = OledColors.PitchBlack,
-        contentColor = OledColors.TextPrimary,
+        containerColor = if (surfaces.isLumen) surfaces.panelSurface else OledColors.PitchBlack,
+        contentColor = surfaces.textPrimary,
         header = {
             IconButton(onClick = onToggleCollapseFolders) {
-                Icon(
-                    imageVector = if (folderPaneCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.ChevronLeft,
-                    contentDescription = "Toggle Folder Panel",
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+                if (surfaces.isLumen) {
+                    Icon(
+                        painter = painterResource(R.drawable.lu_sidebar),
+                        contentDescription = "Toggle Folder Panel",
+                        tint = surfaces.textPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (folderPaneCollapsed) Icons.Rounded.ChevronRight else Icons.Rounded.ChevronLeft,
+                        contentDescription = "Toggle Folder Panel",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         },
         modifier = Modifier.width(68.dp).fillMaxHeight(),
@@ -1058,51 +1078,45 @@ private fun ExpressiveSideRail(
                 if (isGalleryMode) onExitGallery()
                 else if (folderPaneCollapsed) onToggleCollapseFolders()
             },
-            icon = { Icon(Icons.Rounded.Folder, contentDescription = "Folders") },
+            icon = {
+                if (surfaces.isLumen) Icon(painterResource(R.drawable.lu_folder), contentDescription = "Folders", modifier = Modifier.size(20.dp))
+                else Icon(Icons.Rounded.Folder, contentDescription = "Folders")
+            },
             label = { Text("Browse", maxLines = 1) },
-            colors = NavigationRailItemDefaults.colors(
-                selectedIconColor = MaterialTheme.colorScheme.primary,
-                selectedTextColor = MaterialTheme.colorScheme.primary,
-                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                unselectedIconColor = OledColors.TextSecondary,
-                unselectedTextColor = OledColors.TextSecondary,
-            ),
+            colors = navColors,
         )
 
         NavigationRailItem(
             selected = isGalleryMode,
             onClick = { if (isGalleryMode) onExitGallery() else onOpenGallery() },
-            icon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = "All Files Gallery") },
+            icon = {
+                if (surfaces.isLumen) Icon(painterResource(R.drawable.lu_albums), contentDescription = "All Files Gallery", modifier = Modifier.size(20.dp))
+                else Icon(Icons.Rounded.PhotoLibrary, contentDescription = "All Files Gallery")
+            },
             label = { Text("Gallery", maxLines = 1) },
-            colors = NavigationRailItemDefaults.colors(
-                selectedIconColor = MaterialTheme.colorScheme.primary,
-                selectedTextColor = MaterialTheme.colorScheme.primary,
-                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                unselectedIconColor = OledColors.TextSecondary,
-                unselectedTextColor = OledColors.TextSecondary,
-            ),
+            colors = navColors,
         )
 
         NavigationRailItem(
             selected = showAllDrivesDashboard,
             onClick = onOpenAllDrives,
-            icon = { Icon(Icons.Rounded.Storage, contentDescription = "All Drives") },
+            icon = {
+                if (surfaces.isLumen) Icon(painterResource(R.drawable.lu_layers), contentDescription = "All Drives", modifier = Modifier.size(20.dp))
+                else Icon(Icons.Rounded.Storage, contentDescription = "All Drives")
+            },
             label = { Text("Drives", maxLines = 1) },
-            colors = NavigationRailItemDefaults.colors(
-                selectedIconColor = MaterialTheme.colorScheme.primary,
-                selectedTextColor = MaterialTheme.colorScheme.primary,
-                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                unselectedIconColor = OledColors.TextSecondary,
-                unselectedTextColor = OledColors.TextSecondary,
-            ),
+            colors = navColors,
         )
 
         NavigationRailItem(
             selected = isSpaceHogsMode,
             onClick = onScanSpaceHogs,
-            icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = "Space Hogs") },
+            icon = {
+                if (surfaces.isLumen) Icon(painterResource(R.drawable.lu_replay), contentDescription = "Space Hogs", modifier = Modifier.size(20.dp))
+                else Icon(Icons.Rounded.AutoAwesome, contentDescription = "Space Hogs")
+            },
             label = { Text("Hogs", maxLines = 1) },
-            colors = NavigationRailItemDefaults.colors(
+            colors = if (surfaces.isLumen) navColors else NavigationRailItemDefaults.colors(
                 selectedIconColor = MaterialTheme.colorScheme.tertiary,
                 selectedTextColor = MaterialTheme.colorScheme.tertiary,
                 indicatorColor = MaterialTheme.colorScheme.tertiaryContainer,
@@ -1121,15 +1135,24 @@ private fun ExpressiveSideRail(
                 selected = selected,
                 onClick = { onSelectHost(host) },
                 icon = {
-                    Icon(
-                        imageVector = when {
-                            host.isTabletDevice -> Icons.Rounded.TabletAndroid
-                            host.isAndroidDevice -> Icons.Rounded.PhoneAndroid
-                            isLaptop -> Icons.Rounded.Laptop
-                            else -> Icons.Rounded.Computer
-                        },
-                        contentDescription = host.displayName,
-                    )
+                    if (surfaces.isLumen) {
+                        val iconRes = when {
+                            host.isAndroidDevice && !host.isTabletDevice -> R.drawable.lu_android
+                            host.isTabletDevice -> R.drawable.lu_phone
+                            else -> R.drawable.lu_desktop
+                        }
+                        Icon(painterResource(iconRes), contentDescription = host.displayName, modifier = Modifier.size(20.dp))
+                    } else {
+                        Icon(
+                            imageVector = when {
+                                host.isTabletDevice -> Icons.Rounded.TabletAndroid
+                                host.isAndroidDevice -> Icons.Rounded.PhoneAndroid
+                                isLaptop -> Icons.Rounded.Laptop
+                                else -> Icons.Rounded.Computer
+                            },
+                            contentDescription = host.displayName,
+                        )
+                    }
                 },
                 label = {
                     Text(
@@ -1138,7 +1161,7 @@ private fun ExpressiveSideRail(
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
-                colors = NavigationRailItemDefaults.colors(
+                colors = if (surfaces.isLumen) navColors else NavigationRailItemDefaults.colors(
                     selectedIconColor = MaterialTheme.colorScheme.onSecondary,
                     selectedTextColor = MaterialTheme.colorScheme.secondary,
                     indicatorColor = MaterialTheme.colorScheme.secondary,
@@ -1151,11 +1174,14 @@ private fun ExpressiveSideRail(
         NavigationRailItem(
             selected = false,
             onClick = onOpenQueue,
-            icon = { Icon(Icons.Rounded.Queue, contentDescription = "Render Queue") },
+            icon = {
+                if (surfaces.isLumen) Icon(painterResource(R.drawable.lu_queue), contentDescription = "Render Queue", modifier = Modifier.size(20.dp))
+                else Icon(Icons.Rounded.Queue, contentDescription = "Render Queue")
+            },
             label = { Text(if (activeQueueCount > 0) "Q ($activeQueueCount)" else "Queue", maxLines = 1) },
             colors = NavigationRailItemDefaults.colors(
-                unselectedIconColor = if (activeQueueCount > 0) MaterialTheme.colorScheme.primary else OledColors.TextSecondary,
-                unselectedTextColor = OledColors.TextSecondary,
+                unselectedIconColor = if (activeQueueCount > 0) MaterialTheme.colorScheme.primary else surfaces.textSecondary,
+                unselectedTextColor = surfaces.textSecondary,
             ),
         )
 
@@ -1164,19 +1190,19 @@ private fun ExpressiveSideRail(
         if (spaceSavedBytes > 0L) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = OledColors.CardSurface,
-                border = BorderStroke(1.dp, OledColors.HairlineBorder),
+                color = surfaces.cardSurface,
+                border = BorderStroke(1.dp, surfaces.hairlineBorder),
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
                 ) {
-                    Text("SAVED", style = MaterialTheme.typography.labelSmall, color = OledColors.SuccessGreen)
+                    Text("SAVED", style = MaterialTheme.typography.labelSmall, color = surfaces.successMuted)
                     Text(
                         Formatters.formatBytes(spaceSavedBytes),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = OledColors.TextPrimary,
+                        color = surfaces.textPrimary,
                         maxLines = 1,
                     )
                 }
@@ -1186,11 +1212,14 @@ private fun ExpressiveSideRail(
         NavigationRailItem(
             selected = false,
             onClick = onOpenHostManager,
-            icon = { Icon(Icons.Rounded.AddLink, contentDescription = "Pair PC / Laptop") },
+            icon = {
+                if (surfaces.isLumen) Icon(painterResource(R.drawable.lu_plus), contentDescription = "Pair PC / Laptop", modifier = Modifier.size(20.dp))
+                else Icon(Icons.Rounded.AddLink, contentDescription = "Pair PC / Laptop")
+            },
             label = { Text("Hosts", maxLines = 1) },
             colors = NavigationRailItemDefaults.colors(
                 unselectedIconColor = MaterialTheme.colorScheme.primary,
-                unselectedTextColor = OledColors.TextSecondary,
+                unselectedTextColor = surfaces.textSecondary,
             ),
         )
         NavigationRailItem(

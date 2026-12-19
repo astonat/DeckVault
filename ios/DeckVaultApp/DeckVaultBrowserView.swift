@@ -112,6 +112,7 @@ private struct BrowseTabView: View {
     @State private var showTransferSheet = false
     @State private var showFolderMountPicker = false
     @State private var showOffloadConfirm = false
+    @State private var lumenHeroCollapsed = false
 
     private var gridColumns: [GridItem] {
         if prefs.gridColumns <= 0 {
@@ -127,6 +128,9 @@ private struct BrowseTabView: View {
                 VStack(spacing: 0) {
                     topHeaderBar(theme: theme)
                     deviceSwitcherStrip(theme: theme)
+                    if prefs.surfaceStyle.isLumen && store.activeHost != nil {
+                        lumenHeroOverview(theme: theme)
+                    }
                     if store.activeHost != nil {
                         drivesAndQuickStrip(theme: theme)
                         controlsBar(theme: theme)
@@ -313,6 +317,106 @@ private struct BrowseTabView: View {
         .photosPicker(isPresented: $showPhotosPicker, selection: $pickerItems, matching: .any(of: [.images, .videos]))
     }
 
+    private func lumenHeroOverview(theme: DeckThemeTokens) -> some View {
+        let isCreator = prefs.surfaceStyle == .lumenCreator
+        let btnRad = prefs.surfaceStyle.controlCornerRadius
+        let totalFree = store.drives.reduce(Int64(0)) { $0 + max(0, $1.freeBytes) }
+        let totalCap = store.drives.reduce(Int64(0)) { $0 + max(0, $1.totalBytes) }
+        let hostName = store.activeHost?.name ?? "DeckVault"
+        return VStack(spacing: 8) {
+            ZStack(alignment: .topLeading) {
+                LinearGradient(
+                    colors: [Color(red: 0.09, green: 0.094, blue: 0.118), Color(red: 0.05, green: 0.055, blue: 0.07), Color(red: 0.075, green: 0.075, blue: 0.098)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                if !lumenHeroCollapsed {
+                    LumenHeroArtworkIOS(isCreator: isCreator)
+                }
+                VStack(alignment: .leading, spacing: lumenHeroCollapsed ? 2 : 6) {
+                    HStack {
+                        Text("\(hostName.uppercased()) · \(isCreator ? "CREATOR" : "STUDIO")")
+                            .font(.lumenMono(10, weight: .medium))
+                            .foregroundStyle(theme.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Button(lumenHeroCollapsed ? "Show" : "Hide") {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                lumenHeroCollapsed.toggle()
+                            }
+                        }
+                        .font(.lumenMono(10, weight: .medium))
+                        .foregroundStyle(theme.textPrimary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(theme.elevatedSurface.opacity(0.85), in: RoundedRectangle(cornerRadius: btnRad))
+                        .overlay(RoundedRectangle(cornerRadius: btnRad).stroke(theme.hairlineBorder, lineWidth: 1))
+                    }
+                    if !lumenHeroCollapsed {
+                        Text(totalCap > 0 ? "\(DeckVaultFormatters.formatBytes(totalFree)) Free" : hostName)
+                            .font(.lumen(26, weight: .semibold))
+                            .foregroundStyle(theme.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text(totalCap > 0
+                             ? "\(DeckVaultFormatters.formatBytes(totalCap)) total · \(store.drives.count) drive(s)"
+                             : "\(store.files.count) item(s) loaded")
+                            .font(.lumen(11.5))
+                            .foregroundStyle(theme.textSecondary)
+                            .lineLimit(1)
+                        HStack(spacing: 8) {
+                            Button {
+                                store.selectedTab = 1
+                            } label: {
+                                Text("All Drives")
+                                    .font(.lumen(12, weight: .semibold))
+                                    .foregroundStyle(theme.onPrimary)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 7)
+                                    .background(theme.primary, in: RoundedRectangle(cornerRadius: btnRad))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                showFoldersSheet = true
+                            } label: {
+                                Text("Folders")
+                                    .font(.lumen(12, weight: .medium))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(theme.elevatedSurface.opacity(0.9), in: RoundedRectangle(cornerRadius: btnRad))
+                                    .overlay(RoundedRectangle(cornerRadius: btnRad).stroke(Color(red: 0.247, green: 0.247, blue: 0.282), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                prefs.surfaceStyle = isCreator ? .lumenStudio : .lumenCreator
+                            } label: {
+                                Text(isCreator ? "Studio" : "Creator")
+                                    .font(.lumen(12, weight: .medium))
+                                    .foregroundStyle(theme.textPrimary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(theme.elevatedSurface.opacity(0.9), in: RoundedRectangle(cornerRadius: btnRad))
+                                    .overlay(RoundedRectangle(cornerRadius: btnRad).stroke(Color(red: 0.247, green: 0.247, blue: 0.282), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, lumenHeroCollapsed ? 8 : 13)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: isCreator ? 16 : 18))
+            .overlay(RoundedRectangle(cornerRadius: isCreator ? 16 : 18).stroke(theme.hairlineBorder, lineWidth: 1))
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+    }
+
     private func topHeaderBar(theme: DeckThemeTokens) -> some View {
         HStack(spacing: 8) {
             if store.activeHost != nil {
@@ -336,7 +440,7 @@ private struct BrowseTabView: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(store.isGalleryMode ? "All Files Gallery" : (store.isSpaceHogsMode ? "Largest Space Hogs" : (store.currentFolderName.isEmpty ? (store.activeHost?.name ?? "DeckVault") : store.currentFolderName)))
-                        .font(.subheadline.weight(.bold))
+                        .font(prefs.surfaceStyle.isLumen ? .lumen(15, weight: .semibold) : .subheadline.weight(.bold))
                         .foregroundStyle(theme.textPrimary)
                         .lineLimit(1)
 

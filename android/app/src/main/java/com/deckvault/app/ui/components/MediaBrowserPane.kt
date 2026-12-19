@@ -128,6 +128,7 @@ import com.deckvault.app.model.ThemeSurfaceStyle
 import com.deckvault.app.model.UserPreferences
 import com.deckvault.app.model.ViewMode
 import com.deckvault.app.ui.theme.LocalDeckSurfaces
+import com.deckvault.app.ui.theme.LumenHeroBackground
 import com.deckvault.app.ui.theme.OledColors
 import com.deckvault.app.ui.util.CoilCacheKeys
 import com.deckvault.app.ui.util.Formatters
@@ -947,6 +948,21 @@ fun MediaBrowserPane(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
+                            if (surfaces.isLumen && !isSpaceHogsMode) {
+                                item(span = { GridItemSpan(cols) }) {
+                                    LumenBrowserHeroCard(
+                                        hostName = host?.displayName ?: "This Device",
+                                        folderName = folderName,
+                                        fileCount = files.size,
+                                        folderCount = folders.size,
+                                        totalBytes = totalFolderSizeBytes,
+                                        isCreator = surfaces.isLumenCreator,
+                                        onOpenAllDrives = onOpenAllDrives,
+                                        onOpenFolders = onOpenFoldersDrawer,
+                                        onOpenSettings = onOpenSettings,
+                                    )
+                                }
+                            }
                             if (folders.isNotEmpty() && !isSpaceHogsMode) {
                                 item(span = { GridItemSpan(cols) }) {
                                     InlineFolderStrip(folders = folders, onSelectFolder = onSelectFolder)
@@ -987,6 +1003,21 @@ fun MediaBrowserPane(
                         contentPadding = PaddingValues(bottom = if (selectedPaths.isNotEmpty()) 96.dp else 16.dp),
                         verticalArrangement = Arrangement.spacedBy(if (prefs.compactListMode) 5.dp else 8.dp),
                     ) {
+                        if (surfaces.isLumen && !isSpaceHogsMode) {
+                            item {
+                                LumenBrowserHeroCard(
+                                    hostName = host?.displayName ?: "This Device",
+                                    folderName = folderName,
+                                    fileCount = files.size,
+                                    folderCount = folders.size,
+                                    totalBytes = totalFolderSizeBytes,
+                                    isCreator = surfaces.isLumenCreator,
+                                    onOpenAllDrives = onOpenAllDrives,
+                                    onOpenFolders = onOpenFoldersDrawer,
+                                    onOpenSettings = onOpenSettings,
+                                )
+                            }
+                        }
                         if (folders.isNotEmpty() && !isSpaceHogsMode) {
                             item {
                                 InlineFolderStrip(folders = folders, onSelectFolder = onSelectFolder)
@@ -1918,6 +1949,86 @@ private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LumenBrowserHeroCard(
+    hostName: String,
+    folderName: String,
+    fileCount: Int,
+    folderCount: Int,
+    totalBytes: Long,
+    isCreator: Boolean,
+    onOpenAllDrives: () -> Unit,
+    onOpenFolders: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val surfaces = LocalDeckSurfaces.current
+    val btnRadius = if (isCreator) 10.dp else 24.dp
+    Surface(
+        shape = RoundedCornerShape(if (isCreator) 18.dp else 20.dp),
+        color = surfaces.cardSurface,
+        border = BorderStroke(1.dp, surfaces.hairlineBorder),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            LumenHeroBackground(isCreator = isCreator, modifier = Modifier.matchParentSize())
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Text(
+                    text = "${hostName.uppercase()} · ${if (isCreator) "CREATOR" else "STUDIO"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = surfaces.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (totalBytes > 0L) Formatters.formatBytes(totalBytes) else folderName.ifBlank { "DeckVault" },
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = surfaces.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "$fileCount file(s) · $folderCount folder(s) in $folderName",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = surfaces.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
+                    Button(
+                        onClick = onOpenAllDrives,
+                        shape = RoundedCornerShape(btnRadius),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text("All Drives", style = MaterialTheme.typography.labelLarge)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenFolders,
+                        shape = RoundedCornerShape(btnRadius),
+                        border = BorderStroke(1.dp, Color(0xFF3F3F48)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text("Folders", style = MaterialTheme.typography.labelLarge, color = surfaces.textPrimary)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenSettings,
+                        shape = RoundedCornerShape(btnRadius),
+                        border = BorderStroke(1.dp, Color(0xFF3F3F48)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text("Style", style = MaterialTheme.typography.labelLarge, color = surfaces.textPrimary)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun EmptyStateBox(
     title: String,

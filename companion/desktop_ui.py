@@ -6,6 +6,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
 <title>DeckVault</title>
+<script src="/lumen/icons.js"></script>
 <style>
   @font-face{font-family:"Geist";font-style:normal;font-weight:100 900;font-display:swap;src:url("/lumen/fonts/geist-latin-wght-normal.woff2") format("woff2")}
   @font-face{font-family:"Geist";font-style:normal;font-weight:100 900;font-display:swap;src:url("/lumen/fonts/geist-latin-ext-wght-normal.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
@@ -45,14 +46,125 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   body.surf-lumen-creator .pill-btn,body.surf-lumen-creator .chip,body.surf-lumen-creator .mini-btn{border-radius:10px}
   body.surf-lumen-creator .rail-btn{border-radius:10px}
   body.surf-lumen-creator .media-card{border-radius:14px}
-  .lumen-hero{position:relative;overflow:hidden;border:1px solid var(--border);border-radius:20px;padding:22px 24px;background:linear-gradient(125deg,#17181e 0%,#0d0e12 58%,#131319 100%);display:flex;flex-direction:column;gap:8px}
-  .lumen-hero-art{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background-repeat:no-repeat;background-position:right center;background-size:cover;opacity:.48}
+  .lumen-hero{position:relative;overflow:hidden;border:1px solid var(--border);border-radius:20px;padding:22px 26px;background:linear-gradient(125deg,#17181e 0%,#0d0e12 58%,#131319 100%);display:flex;flex-direction:column;gap:8px;flex-shrink:0}
+  .lumen-hero-art{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background-repeat:no-repeat;background-position:right center;background-size:cover;opacity:.52}
   body.surf-lumen-studio .lumen-hero-art{background-image:url("/lumen/ribbons.svg")}
-  body.surf-lumen-creator .lumen-hero-art{background-image:url("/lumen/contours.svg");opacity:.66}
+  body.surf-lumen-creator .lumen-hero-art{background-image:url("/lumen/contours.svg");opacity:.70}
   .lumen-hero-inner{position:relative;display:flex;flex-direction:column;gap:6px;z-index:1}
-  .lumen-hero-eyebrow{font:500 11px/1.3 var(--mono-font);letter-spacing:.08em;text-transform:uppercase;color:var(--secondary)}
-  .lumen-hero-title{font-size:32px;font-weight:600;letter-spacing:-0.03em;line-height:1.1;color:var(--text)}
-  .lumen-hero-sub{font-size:12px;color:var(--muted)}
+  .lumen-hero-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+  .lumen-hero-eyebrow{font:500 11px/1.3 var(--mono-font);letter-spacing:.09em;text-transform:uppercase;color:var(--secondary)}
+  .lumen-hero-title{font-size:42px;font-weight:600;letter-spacing:-0.045em;line-height:1.05;color:var(--text);font-variant-numeric:tabular-nums}
+  .lumen-hero-sub{font-size:12.5px;color:var(--muted)}
+  .lumen-hero.collapsed{padding:10px 16px;border-radius:14px}
+  .lumen-hero.collapsed .lumen-hero-art,.lumen-hero.collapsed .lumen-hero-full{display:none}
+  .lumen-stats-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:14px;margin-top:14px}
+  .lumen-stat-card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:15px 16px;cursor:pointer;display:flex;flex-direction:column;gap:7px;transition:border-color .15s,transform .15s}
+  .lumen-stat-card:hover{border-color:var(--border-strong);transform:translateY(-1px)}
+  .lumen-stat-card.active{border-color:var(--text)}
+  .lumen-stat-top{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);font-weight:500;min-width:0}
+  .lumen-stat-top span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lumen-stat-val{font-size:26px;font-weight:600;letter-spacing:-0.03em;color:var(--text);font-variant-numeric:tabular-nums;line-height:1.1}
+  .lumen-stat-val.positive{color:var(--success)}
+  .lumen-stat-sub{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .lumen-stat-bar{height:4px;border-radius:99px;background:var(--high);overflow:hidden;margin-top:2px}
+  .lumen-stat-bar>div{height:100%;border-radius:99px;background:var(--text)}
+  .lumen-filter-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:16px 0 12px}
+  .lumen-seg{display:inline-flex;align-items:center;padding:3px;gap:2px;background:var(--panel);border:1px solid var(--border);border-radius:999px}
+  body.surf-lumen-creator .lumen-seg{border-radius:10px}
+  .lumen-seg button{border:none;background:transparent;color:var(--muted);padding:5px 12px;font-size:12px;font-weight:500;cursor:pointer;border-radius:999px;white-space:nowrap;transition:background .14s,color .14s}
+  body.surf-lumen-creator .lumen-seg button{border-radius:7px}
+  .lumen-seg button:hover{color:var(--text)}
+  .lumen-seg button.active{background:var(--high);color:var(--text);font-weight:600}
+  .lumen-meta-pills{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .lumen-pill-tag{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);font:500 11.5px/1.2 var(--mono-font);color:var(--muted);font-variant-numeric:tabular-nums}
+  .lumen-pill-tag.ok{color:var(--success);border-color:rgba(119,214,175,.28);background:rgba(119,214,175,.08)}
+
+  /* True Lumen 240px / 211px Sidebar + 62px / 56px Topbar */
+  .lumen-rail-inner,.lumen-tb-left,.lumen-tb-search,.lumen-tb-right,.lumen-only{display:none}
+  body:not(.is-lumen) .lumen-only{display:none!important}
+  body.is-lumen .classic-only{display:none!important}
+  body.is-lumen .lumen-only{display:inline-flex!important}
+  body.is-lumen .titlebar{height:62px;padding:0 16px;gap:14px;background:var(--panel);border-bottom:1px solid var(--border)}
+  body.surf-lumen-creator .titlebar{height:56px}
+  body.is-lumen .lumen-tb-left{display:flex;align-items:center;gap:9px;flex-shrink:0;min-width:0}
+  body.is-lumen .lumen-tb-wordmark{font-size:15px;font-weight:650;letter-spacing:-0.02em;color:var(--text)}
+  body.is-lumen .lumen-ver-pill{font:500 11px/1 var(--mono-font);padding:4px 7px;border-radius:6px;border:1px solid var(--border);color:var(--muted);background:var(--card)}
+  body.is-lumen .lumen-tb-search{display:flex;align-items:center;gap:8px;flex:1;max-width:440px;height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--border);background:var(--elev);margin:0 auto;color:var(--muted)}
+  body.is-lumen .lumen-tb-search:focus-within{border-color:var(--border-strong);color:var(--text)}
+  body.is-lumen .lumen-tb-search input{flex:1;min-width:0;border:none;outline:none;background:transparent;color:var(--text);font-size:13px}
+  body.is-lumen .lumen-tb-search input::placeholder{color:var(--muted)}
+  body.is-lumen .lumen-tb-right{display:flex;align-items:center;gap:10px;flex-shrink:0}
+  body.is-lumen .lumen-style-seg{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;border:1px solid var(--border);background:var(--bg)}
+  body.surf-lumen-creator .lumen-style-seg{border-radius:10px}
+  body.is-lumen .lumen-style-seg button{border:none;background:transparent;color:var(--muted);padding:5px 11px;font-size:12px;font-weight:500;cursor:pointer;border-radius:999px;white-space:nowrap}
+  body.surf-lumen-creator .lumen-style-seg button{border-radius:7px}
+  body.is-lumen .lumen-style-seg button.active{background:var(--high);color:var(--text);font-weight:600}
+  body.is-lumen .lumen-upload-btn{height:36px;padding:0 16px;display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;border:none;background:var(--primary);color:var(--on-primary);cursor:pointer;border-radius:999px;white-space:nowrap}
+  body.surf-lumen-creator .lumen-upload-btn{border-radius:10px}
+  body.is-lumen .lumen-upload-btn:hover{background:#e4e5ec}
+  body.is-lumen .rail{width:240px;background:var(--panel);border-right:1px solid var(--border);padding:14px 12px;align-items:stretch;gap:0;overflow-y:auto}
+  body.surf-lumen-creator .rail{width:211px}
+  body.is-lumen .lumen-rail-inner{display:flex;flex-direction:column;gap:4px;flex:1;min-height:0}
+  .lu-brand{display:flex;align-items:center;gap:10px;padding:4px 8px 16px;font-size:15px;font-weight:650;letter-spacing:-0.02em;color:var(--text)}
+  .lu-brand svg{color:var(--text)}
+  .lu-sec-label{font:500 10.5px/1.2 var(--ui-font);letter-spacing:.09em;text-transform:uppercase;color:var(--muted);padding:14px 10px 6px}
+  .lu-nav-item{width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid transparent;background:transparent;color:var(--secondary);font-size:13px;font-weight:500;cursor:pointer;border-radius:9px;text-align:left;transition:background .14s,color .14s;min-width:0}
+  body.surf-lumen-creator .lu-nav-item{border-radius:10px}
+  .lu-nav-item:hover{background:var(--elev);color:var(--text)}
+  .lu-nav-item.active{background:var(--high);color:var(--text);font-weight:600}
+  .lu-nav-item > [data-lu-ico],.lu-nav-item > svg{flex:0 0 18px;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center}
+  .lu-nav-item > span:not([data-lu-ico]):not(.lu-nav-dot):not(.lu-nav-badge){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lu-nav-dot{width:7px;height:7px;border-radius:50%;background:var(--success);flex:0 0 7px}
+  .lu-nav-badge{font:500 10.5px/1 var(--mono-font);padding:3px 6px;border-radius:6px;background:var(--card);border:1px solid var(--border);color:var(--muted);flex-shrink:0}
+  .lu-rail-foot{margin-top:auto;padding:12px 10px 4px;border-top:1px solid var(--border);display:flex;align-items:center;gap:8px;font:450 11.5px/1.3 var(--mono-font);color:var(--muted)}
+
+  /* Clean Browser Area & Card Grid / Creator Table in Lumen */
+  body.is-lumen .main-pane{padding:16px 28px 6px;gap:12px;background:var(--bg)}
+  body.is-lumen .topbar{gap:8px;flex-wrap:nowrap;min-height:36px}
+  body.is-lumen .search-row{display:none!important}
+  body.is-lumen .browser-scroll{padding-bottom:84px}
+  body.is-lumen .grid,body.is-lumen .grid.auto{gap:14px}
+  body.is-lumen .media-card{background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+  body.is-lumen .media-card:hover{border-color:var(--border-strong)}
+  body.is-lumen .thumb-wrap{background:#090a0e}
+  body.is-lumen .lumen-play-ring{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:2;opacity:.88;transition:opacity .15s,transform .15s}
+  .media-card:hover .lumen-play-ring{opacity:0}
+  .lumen-play-circle{width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.28);display:flex;align-items:center;justify-content:center;color:#fff}
+  body.is-lumen .badge{background:rgba(0,0,0,.76);border:1px solid rgba(255,255,255,.16);border-radius:6px;padding:2px 7px;font:550 10.5px/1.35 var(--mono-font);font-variant-numeric:tabular-nums}
+  body.is-lumen .badge.tl{top:8px;bottom:auto;left:8px;right:auto}
+  body.is-lumen .card-body{padding:12px 13px;gap:5px}
+  body.is-lumen .card-title{font-size:13px;font-weight:560;color:var(--text)}
+  body.is-lumen .card-meta{font:450 11.5px/1.3 var(--mono-font);color:var(--muted);font-variant-numeric:tabular-nums}
+  body.is-lumen .card-actions{display:flex;gap:6px;margin-top:7px;padding-top:9px;border-top:1px solid var(--border);flex-wrap:nowrap}
+  body.is-lumen .card-actions .mini-btn{flex:1;justify-content:center;display:inline-flex;align-items:center;height:28px;padding:0 8px;font-size:11.5px;font-weight:550;background:var(--elev);border:1px solid var(--border);color:var(--secondary)}
+  body.is-lumen .card-actions .mini-btn:hover{border-color:var(--border-strong);color:var(--text);background:var(--high)}
+
+  /* Lumen Creator / List Table Panel */
+  body.is-lumen .list-col{gap:0;border:1px solid var(--border);border-radius:16px;background:var(--card);overflow:hidden}
+  body.is-lumen .lumen-table-hdr{display:grid;grid-template-columns:minmax(220px,1fr) 90px 88px 92px 168px;gap:12px;padding:11px 16px;border-bottom:1px solid var(--border);font:500 10.5px/1.2 var(--mono-font);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);background:var(--panel)}
+  body.is-lumen .list-row{border:none;border-bottom:1px solid var(--border);border-radius:0;background:transparent;padding:11px 16px;gap:12px;display:grid;grid-template-columns:minmax(220px,1fr) 90px 88px 92px 168px;align-items:center}
+  body.is-lumen .list-row:last-child{border-bottom:none}
+  body.is-lumen .list-row:hover{background:var(--elev)}
+  body.is-lumen .list-row.selected{background:var(--high)}
+  body.is-lumen .lu-cell-main{display:flex;align-items:center;gap:11px;min-width:0}
+  body.is-lumen .lu-cell-mono{font:450 12px/1.2 var(--mono-font);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+  body.is-lumen .lu-cell-acts{display:flex;align-items:center;gap:6px;justify-content:flex-end}
+  body.is-lumen .lu-status-pill{display:inline-flex;align-items:center;padding:3px 8px;border-radius:6px;font:500 11px/1.2 var(--mono-font);background:var(--elev);color:var(--secondary);border:1px solid var(--border)}
+  .lu-tools-pop{position:fixed;z-index:200;min-width:250px;background:var(--panel);border:1px solid var(--border-strong);border-radius:14px;padding:8px;box-shadow:0 24px 60px rgba(0,0,0,.78);display:none;flex-direction:column;gap:4px}
+  body.is-lumen .lu-tools-pop.open{display:flex}
+  .lu-tools-pop button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:none;border-radius:8px;background:transparent;color:var(--text);font-size:12.5px;font-weight:500;cursor:pointer;text-align:left}
+  .lu-tools-pop button:hover{background:var(--elev)}
+  .lu-tools-pop button span.state-tag{font:500 10.5px/1 var(--mono-font);color:var(--muted)}
+  .lu-tools-pop button.active span.state-tag{color:var(--success)}
+  /* Fix clipped drive-strip and All/Set buttons everywhere */
+  .icon-btn{width:auto;min-width:34px;padding:0 9px;font-size:11px;font-weight:600}
+  .drive-strip{flex:1 1 132px;min-width:132px;padding:9px 11px}
+  @media (max-width: 1120px){
+    body.is-lumen .rail{width:68px;padding:12px 6px}
+    body.is-lumen .lu-brand span,body.is-lumen .lu-sec-label,body.is-lumen .lu-nav-item span,body.is-lumen .lu-rail-foot span{display:none}
+    body.is-lumen .lu-nav-item{justify-content:center;padding:10px}
+    body.is-lumen .lumen-tb-search{max-width:260px}
+  }
   body.surf-neon .brand-dot{box-shadow:0 0 11px var(--primary)}
   body.surf-neon .chip.active{box-shadow:0 0 10px color-mix(in srgb,var(--primary) 35%,transparent)}
   body.surf-neon .pill-btn.primary{box-shadow:0 0 14px color-mix(in srgb,var(--primary) 38%,transparent)}
@@ -439,18 +551,39 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 </div>
 
 <div class="app-wrap">
-  <!-- Flush Title Bar -->
+  <!-- Flush Title Bar (Classic) / Clean 62px Lumen Top Bar -->
   <header class="titlebar" id="titleBar">
-    <div class="titlebar-drag pywebview-drag-region" id="dragRegion">
+    <div class="titlebar-drag pywebview-drag-region classic-only" id="dragRegion">
       <span class="brand-dot"></span>
       <span class="brand-name">DeckVault</span>
       <span class="title-pill" id="titleStatusPill">Connecting...</span>
     </div>
-    <button class="mini-btn" id="titleStyleBtn" onclick="cycleQuickStyle()" title="Quick switch between Lumen Studio, Lumen Creator, and Classic styles">Lumen Studio</button>
-    <button class="mini-btn" id="titleUpdateBtn" onclick="openUpdatesModal()" title="Check GitHub Updates &amp; Changelog">Updates</button>
-    <button class="mini-btn" onclick="openAllDrives()" title="All Drives & Devices">All Drives</button>
-    <button class="mini-btn" onclick="openDevicesModal()" title="Pair Devices">Pair</button>
-    <button class="mini-btn" onclick="openSettingsModal()" title="Settings">Settings</button>
+    <button class="mini-btn classic-only" id="titleStyleBtn" onclick="cycleQuickStyle()" title="Quick switch between Lumen Studio, Lumen Creator, and Classic styles">Lumen Studio</button>
+    <button class="mini-btn classic-only" id="titleUpdateBtn" onclick="openUpdatesModal()" title="Check GitHub Updates &amp; Changelog">Updates</button>
+    <button class="mini-btn classic-only" onclick="openAllDrives()" title="All Drives & Devices">All Drives</button>
+    <button class="mini-btn classic-only" onclick="openDevicesModal()" title="Pair Devices">Pair</button>
+    <button class="mini-btn classic-only" onclick="openSettingsModal()" title="Settings">Settings</button>
+
+    <div class="lumen-tb-left pywebview-drag-region">
+      <span class="lumen-tb-wordmark">DeckVault</span>
+      <span class="lumen-ver-pill">v1.8.1</span>
+    </div>
+    <label class="lumen-tb-search" for="lumenTopSearch">
+      <span data-lu-ico="search" data-lu-size="15"></span>
+      <input id="lumenTopSearch" type="search" placeholder="Search files, folders, or drives... (Ctrl+F)" oninput="syncFromLumenSearch(this.value)" onkeydown="if(event.key==='Enter'){state.globalSearch=true;document.getElementById('globalSearchChip')?.classList.add('active');runGlobalSearch()}"/>
+    </label>
+    <div class="lumen-tb-right">
+      <div class="lumen-style-seg" role="group" aria-label="Theme Style">
+        <button id="luSegStudio" onclick="setLumenStyle('lumen_studio')">Studio</button>
+        <button id="luSegCreator" onclick="setLumenStyle('lumen_creator')">Creator</button>
+        <button id="luSegClassic" onclick="setLumenStyle('hybrid')">Classic</button>
+      </div>
+      <button class="lumen-upload-btn" onclick="document.getElementById('uploadInput').click()">
+        <span data-lu-ico="upload" data-lu-size="15"></span>
+        <span>Upload</span>
+      </button>
+    </div>
+
     <div class="win-ctrls" id="winCtrls">
       <button class="wbtn" onclick="winAction('minimize')" title="Minimize">&#8212;</button>
       <button class="wbtn" onclick="winAction('toggle_max')" title="Maximize / Restore">&#9723;</button>
@@ -460,23 +593,52 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   <div class="win-progress" id="globalLoadBar"><div class="win-progress-fill" id="globalLoadFill"></div></div>
 
   <div class="shell">
-    <!-- Slim Navigation Rail -->
+    <!-- Slim Navigation Rail (Classic 66px) / True Lumen Sidebar (240px Studio, 211px Creator) -->
     <nav class="rail" id="sideRail">
-      <button class="rail-btn" onclick="togglePane()" title="Toggle Folder Panel">Folders</button>
-      <button class="rail-btn active" id="railBrowse" onclick="showBrowseMode()">Browse</button>
-      <button class="rail-btn" id="railGallery" onclick="loadAllFilesGallery(true)" title="All Files Gallery (Newest First)">Gallery</button>
-      <button class="rail-btn" id="railDrives" onclick="openAllDrives()">Drives</button>
-      <button class="rail-btn" id="railCloud" onclick="openCloudModal()" title="Google Drive & Connected Cloud Storage">Cloud</button>
-      <button class="rail-btn" id="railHogs" onclick="loadSpaceHogs()">Hogs</button>
-      <button class="rail-btn" id="railScanner" onclick="openStorageScanner()" title="Full-PC Folder Size Tree Scanner">Scanner</button>
-      <div class="rail-sep"></div>
-      <div id="railHosts" style="display:flex;flex-direction:column;gap:5px;width:100%;align-items:center"></div>
-      <div class="rail-spacer"></div>
-      <div class="saved-pill" id="savedPill" style="display:none"><b>SAVED</b><span id="savedText">0 B</span></div>
-      <button class="rail-btn" onclick="toggleSplitView()" title="Toggle Split View">Split</button>
-      <button class="rail-btn" onclick="toggleInspector()" title="Toggle Details Inspector">Info</button>
-      <button class="rail-btn" onclick="openDevicesModal()">Devices</button>
-      <button class="rail-btn" onclick="openSettingsModal()">Settings</button>
+      <button class="rail-btn classic-only" onclick="togglePane()" title="Toggle Folder Panel">Folders</button>
+      <button class="rail-btn active classic-only" id="railBrowse" onclick="showBrowseMode()">Browse</button>
+      <button class="rail-btn classic-only" id="railGallery" onclick="loadAllFilesGallery(true)" title="All Files Gallery (Newest First)">Gallery</button>
+      <button class="rail-btn classic-only" id="railDrives" onclick="openAllDrives()">Drives</button>
+      <button class="rail-btn classic-only" id="railCloud" onclick="openCloudModal()" title="Google Drive & Connected Cloud Storage">Cloud</button>
+      <button class="rail-btn classic-only" id="railHogs" onclick="loadSpaceHogs()">Hogs</button>
+      <button class="rail-btn classic-only" id="railScanner" onclick="openStorageScanner()" title="Full-PC Folder Size Tree Scanner">Scanner</button>
+      <div class="rail-sep classic-only"></div>
+      <div id="railHosts" class="classic-only" style="display:flex;flex-direction:column;gap:5px;width:100%;align-items:center"></div>
+      <div class="rail-spacer classic-only"></div>
+      <div class="saved-pill classic-only" id="savedPill" style="display:none"><b>SAVED</b><span id="savedText">0 B</span></div>
+      <button class="rail-btn classic-only" onclick="toggleSplitView()" title="Toggle Split View">Split</button>
+      <button class="rail-btn classic-only" onclick="toggleInspector()" title="Toggle Details Inspector">Info</button>
+      <button class="rail-btn classic-only" onclick="openDevicesModal()">Devices</button>
+      <button class="rail-btn classic-only" onclick="openSettingsModal()">Settings</button>
+
+      <div class="lumen-rail-inner">
+        <div class="lu-brand">
+          <span data-lu-ico="vault" data-lu-size="20"></span>
+          <span>DeckVault</span>
+        </div>
+        <div class="lu-sec-label">Workspace</div>
+        <button class="lu-nav-item active" id="luNavBrowse" onclick="showBrowseMode()"><span data-lu-ico="folder" data-lu-size="18"></span><span>Browse</span></button>
+        <button class="lu-nav-item" id="luNavGallery" onclick="loadAllFilesGallery(true)"><span data-lu-ico="albums" data-lu-size="18"></span><span>Gallery</span></button>
+        <button class="lu-nav-item" id="luNavDrives" onclick="openAllDrives()"><span data-lu-ico="layers" data-lu-size="18"></span><span>All Drives</span></button>
+        <button class="lu-nav-item" id="luNavCloud" onclick="openCloudModal()"><span data-lu-ico="cloud-accounts" data-lu-size="18"></span><span>Cloud</span></button>
+        <button class="lu-nav-item" id="luNavHogs" onclick="loadSpaceHogs()"><span data-lu-ico="replay" data-lu-size="18"></span><span>Space Hogs</span></button>
+        <button class="lu-nav-item" id="luNavScanner" onclick="openStorageScanner()"><span data-lu-ico="search" data-lu-size="18"></span><span>Scanner</span></button>
+        <button class="lu-nav-item" id="luNavSettings" onclick="openSettingsModal()"><span data-lu-ico="settings" data-lu-size="18"></span><span>Settings</span></button>
+
+        <div class="lu-sec-label">Paired Fleet</div>
+        <div id="lumenRailHosts" style="display:flex;flex-direction:column;gap:2px"></div>
+
+        <div class="lu-sec-label">Tools &amp; Panels</div>
+        <button class="lu-nav-item" onclick="openGatherModal()"><span data-lu-ico="spark" data-lu-size="18"></span><span>Gather</span></button>
+        <button class="lu-nav-item" onclick="togglePane()"><span data-lu-ico="sidebar" data-lu-size="18"></span><span>Folders</span></button>
+        <button class="lu-nav-item" onclick="toggleSplitView()"><span data-lu-ico="stage" data-lu-size="18"></span><span>Split View</span></button>
+        <button class="lu-nav-item" onclick="toggleInspector()"><span data-lu-ico="info" data-lu-size="18"></span><span>Inspector</span></button>
+
+        <div class="lu-rail-foot">
+          <span class="lu-nav-dot"></span>
+          <span id="lumenRailFootText">Online · 0 B saved</span>
+        </div>
+      </div>
     </nav>
 
     <!-- Adjustable Left Panel: Devices, Cloud Tabs, Drives, Quick Folders, Folder Tree -->
@@ -534,14 +696,14 @@ DESKTOP_APP_HTML = r"""<!doctype html>
     <!-- Center Main Media Browser -->
     <main class="main-pane" id="mainPane">
       <div class="topbar">
-        <button class="pill-btn" onclick="togglePane()">Folders</button>
-        <button class="pill-btn" id="topUpBtn" onclick="goUp()" title="Go to Above Folder (Backspace)">&#8593; Above Folder</button>
-        <button class="pill-btn" id="favCurBtn" onclick="toggleFavoriteCurrentFolder()" title="Pin folder to Cross-Device Favorites">☆ Favorite</button>
+        <button class="pill-btn classic-only" onclick="togglePane()">Folders</button>
+        <button class="pill-btn" id="topUpBtn" onclick="goUp()" title="Go to Above Folder (Backspace)">&#8593; Above</button>
+        <button class="pill-btn classic-only" id="favCurBtn" onclick="toggleFavoriteCurrentFolder()" title="Pin folder to Cross-Device Favorites">☆ Favorite</button>
         <div class="crumbs" id="breadcrumbs"></div>
-        <button class="pill-btn" id="selectModeBtn" onclick="toggleSelectMode()" title="Multi-Select Checkboxes">☑ Select</button>
-        <button class="pill-btn" id="splitToggleBtn" onclick="toggleSplitView()" title="Open/Close Split View">◫ Split View</button>
-        <button class="pill-btn" onclick="createFolderHere()" title="New Folder">+ Folder</button>
-        <button class="pill-btn" onclick="toggleGridPopover()" title="Grid Columns & Card Size">Grid / Cards</button>
+        <button class="pill-btn" id="selectModeBtn" onclick="toggleSelectMode()" title="Multi-Select Checkboxes">Select</button>
+        <button class="pill-btn classic-only" id="splitToggleBtn" onclick="toggleSplitView()" title="Open/Close Split View">◫ Split View</button>
+        <button class="pill-btn classic-only" onclick="createFolderHere()" title="New Folder">+ Folder</button>
+        <button class="pill-btn classic-only" onclick="toggleGridPopover()" title="Grid Columns & Card Size">Grid / Cards</button>
         <button class="pill-btn" id="viewBtn" onclick="toggleViewMode()">Grid</button>
         <select class="input" id="sortSelect" onchange="changeSort(this.value)" style="padding:5px 9px">
           <option value="size:desc">Size ↓</option>
@@ -552,11 +714,27 @@ DESKTOP_APP_HTML = r"""<!doctype html>
           <option value="duration:desc">Longest</option>
           <option value="type:asc">Type</option>
         </select>
-        <button class="pill-btn" id="inspBtn" onclick="toggleInspector()" title="Details Panel">Inspector</button>
-        <label class="pill-btn primary" style="cursor:pointer">
+        <button class="pill-btn classic-only" id="inspBtn" onclick="toggleInspector()" title="Details Panel">Inspector</button>
+        <button class="pill-btn lumen-only" id="lumenToolsBtn" onclick="toggleLumenToolsMenu(event)">Tools &#9662;</button>
+        <label class="pill-btn primary classic-only" style="cursor:pointer">
           <input type="file" id="uploadInput" multiple style="display:none" onchange="uploadLocalFiles(this.files)"/>
           + Upload
         </label>
+      </div>
+      <div class="lu-tools-pop" id="lumenToolsPopover">
+        <button onclick="closeLumenToolsMenu();toggleGlobalSearchMode()"><span>Search All Drives</span><span class="state-tag" id="luToolGlobal">Off</span></button>
+        <button onclick="closeLumenToolsMenu();openOrganizeModal()"><span>Auto-Group Folder</span><span class="state-tag">Open</span></button>
+        <button onclick="closeLumenToolsMenu();openFolderDuplicatesModal()"><span>Find Duplicates</span><span class="state-tag">Scan</span></button>
+        <button onclick="closeLumenToolsMenu();toggleRecursive()"><span>Include Subfolders</span><span class="state-tag" id="luToolRec">Off</span></button>
+        <button onclick="closeLumenToolsMenu();toggleFolderEditsRouting()"><span>Save Edits to Subfolder</span><span class="state-tag" id="luToolEdits">Off</span></button>
+        <button onclick="closeLumenToolsMenu();createFolderHere()"><span>New Folder</span><span class="state-tag">+</span></button>
+        <button onclick="closeLumenToolsMenu();toggleFavoriteCurrentFolder()"><span>Pin Current Folder</span><span class="state-tag">☆</span></button>
+        <button onclick="closeLumenToolsMenu();toggleGridPopover()"><span>Grid &amp; Card Layout</span><span class="state-tag">Tune</span></button>
+        <button onclick="closeLumenToolsMenu();toggleSplitView()"><span>Split View</span><span class="state-tag">Dual</span></button>
+        <button onclick="closeLumenToolsMenu();toggleInspector()"><span>Inspector &amp; Queue</span><span class="state-tag">Side</span></button>
+        <button onclick="closeLumenToolsMenu();togglePane()"><span>Folders &amp; Drop Zones</span><span class="state-tag">Tree</span></button>
+        <button onclick="closeLumenToolsMenu();openDevicesModal()"><span>Pair Devices (Wi-Fi)</span><span class="state-tag">LAN</span></button>
+        <button onclick="closeLumenToolsMenu();openUpdatesModal()"><span>Updates &amp; Changelog</span><span class="state-tag">v1.8.1</span></button>
       </div>
 
       <div class="search-row">
@@ -1693,16 +1871,67 @@ function normalizePaletteKey(raw){
 
 function isLumenStyle(sKey){ return sKey === "lumen_studio" || sKey === "lumen_creator"; }
 
+function mountLumenIcons(root=document){
+  if(!window.LumenIcons) return;
+  const preset = prefs?.surfaceStyle === "lumen_creator" ? "creator" : "studio";
+  root.querySelectorAll("[data-lu-ico]").forEach(el => {
+    const nm = el.getAttribute("data-lu-ico");
+    const sz = Number(el.getAttribute("data-lu-size") || 18);
+    try { el.innerHTML = window.LumenIcons.svg(nm, preset, sz); el.style.display = "inline-flex"; } catch {}
+  });
+}
+
+function setLumenStyle(next){
+  prefs.surfaceStyle = next;
+  prefs.pureBlack = (next !== "tonal" && next !== "light");
+  if(next === "lumen_studio"){ prefs.uiFont = "geist"; prefs.viewMode = "gallery"; }
+  else if(next === "lumen_creator"){ prefs.uiFont = "geist"; prefs.viewMode = "list"; }
+  savePrefs();
+  if(!isLumenStyle(next)){ state.treeCollapsed = false; }
+  else { state.treeCollapsed = true; }
+  applyVisualPrefs();
+  applyResponsiveLayout();
+  renderBrowser();
+  if(document.getElementById("allDrivesOverlay")?.classList.contains("open")) refreshAllDrives();
+}
+
+function syncFromLumenSearch(val){
+  const sb = document.getElementById("searchBox");
+  if(sb && sb.value !== val) sb.value = val;
+  onSearchInput();
+}
+
+function toggleLumenToolsMenu(ev){
+  if(ev) ev.stopPropagation();
+  const pop = document.getElementById("lumenToolsPopover");
+  const btn = document.getElementById("lumenToolsBtn");
+  if(!pop || !btn) return;
+  const open = !pop.classList.contains("open");
+  pop.classList.toggle("open", open);
+  if(open){
+    const r = btn.getBoundingClientRect();
+    pop.style.top = Math.min(window.innerHeight - 420, r.bottom + 6) + "px";
+    pop.style.left = Math.max(12, Math.min(window.innerWidth - 268, r.right - 250)) + "px";
+    const g = document.getElementById("luToolGlobal");
+    if(g){ g.textContent = state.globalSearch ? "On" : "Off"; g.classList.toggle("active", !!state.globalSearch); }
+    const rc = document.getElementById("luToolRec");
+    if(rc){ rc.textContent = state.recursive ? "On" : "Off"; rc.classList.toggle("active", !!state.recursive); }
+    const ed = document.getElementById("luToolEdits");
+    const edOn = isEditsFolderEnabled(state.currentPath);
+    if(ed){ ed.textContent = edOn ? "On" : "Off"; ed.classList.toggle("active", edOn); }
+  }
+}
+function closeLumenToolsMenu(){ document.getElementById("lumenToolsPopover")?.classList.remove("open"); }
+document.addEventListener("click", (ev)=>{
+  const pop = document.getElementById("lumenToolsPopover");
+  if(pop?.classList.contains("open") && !pop.contains(ev.target) && !ev.target.closest("#lumenToolsBtn")) pop.classList.remove("open");
+});
+
 function cycleQuickStyle(){
   const cur = prefs.surfaceStyle || "lumen_studio";
   const next = cur === "lumen_studio" ? "lumen_creator" : cur === "lumen_creator" ? "hybrid" : "lumen_studio";
-  prefs.surfaceStyle = next;
-  prefs.pureBlack = (next !== "tonal" && next !== "light");
-  savePrefs();
-  applyVisualPrefs();
-  const lbl = SURFACE_STYLES[next]?.label || next;
-  showToast("Theme style: " + lbl);
-  if(document.getElementById("allDrivesOverlay")?.classList.contains("open")) refreshAllDrives();
+  setLumenStyle(next);
+  showToast("Theme style: " + (SURFACE_STYLES[next]?.label || next));
 }
 
 function applyMaterialTheme(paletteKey, surfaceKey){
@@ -1855,6 +2084,10 @@ function applyMaterialTheme(paletteKey, surfaceKey){
   if(styleBtn){
     styleBtn.textContent = sKey === "lumen_studio" ? "Lumen Studio" : sKey === "lumen_creator" ? "Lumen Creator" : "Classic";
   }
+  document.getElementById("luSegStudio")?.classList.toggle("active", sKey === "lumen_studio");
+  document.getElementById("luSegCreator")?.classList.toggle("active", sKey === "lumen_creator");
+  document.getElementById("luSegClassic")?.classList.toggle("active", !isLumen);
+  mountLumenIcons(document);
 }
 
 const DEFAULT_PREFS = {
@@ -1937,6 +2170,15 @@ let prefs = (() => {
       merged._lumenDefaultV180 = true;
       localStorage.setItem("dv_prefs", JSON.stringify(merged));
     }
+    if (!saved._lumenLayoutV181) {
+      merged.surfaceStyle = "lumen_studio";
+      merged.pureBlack = true;
+      merged.uiFont = "geist";
+      merged.showInspector = false;
+      merged.lumenHeroCollapsed = false;
+      merged._lumenLayoutV181 = true;
+      localStorage.setItem("dv_prefs", JSON.stringify(merged));
+    }
     return merged;
   } catch { return Object.assign({}, DEFAULT_PREFS); }
 })();
@@ -1950,6 +2192,7 @@ const state = {
   localDeviceName: "This PC",
   localPin: "",
   localIps: [],
+  treeCollapsed: isLumenStyle(prefs.surfaceStyle),
   hosts: [],
   activeHostId: "",
   activeHostOs: "",
@@ -2365,7 +2608,7 @@ function applyVisualPrefs(){
   document.documentElement.style.setProperty("--grid-cols", prefs.gridCols > 0 ? prefs.gridCols : 4);
   document.documentElement.style.setProperty("--card-min", prefs.cardMinPx + "px");
   document.documentElement.style.setProperty("--card-aspect", prefs.cardAspect === "auto" ? "16/10" : prefs.cardAspect);
-  document.getElementById("viewBtn").textContent = prefs.viewMode === "gallery" ? "Grid" : "List";
+  const _vb = document.getElementById("viewBtn"); if(_vb) _vb.textContent = prefs.viewMode === "gallery" ? "Grid" : "List";
   document.getElementById("sortSelect").value = prefs.sort;
   document.getElementById("seekBackBtn").textContent = "-" + prefs.seekStep + "s";
   document.getElementById("seekFwdBtn").textContent = "+" + prefs.seekStep + "s";
@@ -3072,6 +3315,24 @@ function renderHostBars(){
     document.getElementById("activeHostSub").textContent=`${cur.os||"Device"} • ${cur.ip||"LAN"}`;
     document.getElementById("titleStatusPill").textContent=`${cur.label||cur.name} • ${state.hosts.length} Device(s)`;
   }
+  const luHosts = document.getElementById("lumenRailHosts");
+  if(luHosts){
+    luHosts.innerHTML = "";
+    const preset = prefs?.surfaceStyle === "lumen_creator" ? "creator" : "studio";
+    state.hosts.forEach(h=>{
+      const active = h.hostId===state.activeHostId, lbl = h.label || h.name;
+      const osLow = String(h.os||"").toLowerCase();
+      const icName = osLow.includes("android") ? "android" : osLow.includes("ios") ? "phone" : "desktop";
+      const iconHtml = window.LumenIcons ? window.LumenIcons.svg(icName, preset, 17) : "";
+      const btn = document.createElement("button");
+      btn.className = "lu-nav-item" + (active ? " active" : "");
+      btn.innerHTML = `${iconHtml}<span>${escHtml(lbl)}</span><span class="lu-nav-dot"></span>`;
+      btn.title = `${lbl} (${h.os||"LAN"})`;
+      btn.onclick = ()=>selectHost(h.hostId);
+      btn.oncontextmenu = (ev)=>showTargetCtxMenu(ev, h.hostId, "", lbl, "device");
+      luHosts.appendChild(btn);
+    });
+  }
 }
 
 let _hostSwitchGen = 0;
@@ -3155,6 +3416,8 @@ function updateSavedBadge(){
   const p=document.getElementById("savedPill");
   if(state.spaceSaved>0){p.style.display="";document.getElementById("savedText").textContent=fmt(state.spaceSaved)}
   else p.style.display="none";
+  const lf=document.getElementById("lumenRailFootText");
+  if(lf) lf.textContent=`Online · ${state.spaceSaved>0?fmt(state.spaceSaved):"0 B"} saved`;
 }
 
 function renderDriveAndQuickStrips(){
@@ -3566,6 +3829,82 @@ function loadMoreBrowserItems(add=180){
   if(area) area.scrollTop = prevScroll;
 }
 
+function buildLumenOverviewNode(){
+  const preset = prefs.surfaceStyle === "lumen_creator" ? "creator" : "studio";
+  const ico = (n, sz=15) => window.LumenIcons ? window.LumenIcons.svg(n, preset, sz) : "";
+  const wrap = document.createElement("div");
+  const totalCap = (state.drives||[]).reduce((a,d)=>a+(Number(d.totalBytes)||0),0);
+  const totalFree = (state.drives||[]).reduce((a,d)=>a+(Number(d.freeBytes)||0),0);
+  const collapsed = !!prefs.lumenHeroCollapsed;
+  const curHost = state.hosts.find(h=>h.hostId===state.activeHostId);
+  const curName = curHost ? (curHost.label||curHost.name) : "This PC";
+  const hero = document.createElement("div");
+  hero.className = "lumen-hero" + (collapsed ? " collapsed" : "");
+  hero.innerHTML = `<div class="lumen-hero-art"></div>
+    <div class="lumen-hero-inner">
+      <div class="lumen-hero-row">
+        <div class="lumen-hero-eyebrow">${escHtml(curName)} · ${state.hosts.length} Device(s) Paired · ${(state.drives||[]).length} Drive(s)</div>
+        <button class="mini-btn" onclick="prefs.lumenHeroCollapsed=!prefs.lumenHeroCollapsed;savePrefs();renderBrowser()">${collapsed?"Show Overview":"Hide Overview"}</button>
+      </div>
+      <div class="lumen-hero-full">
+        <div class="lumen-hero-title">${fmt(totalFree)} Free</div>
+        <div class="lumen-hero-sub" style="margin-top:4px">${totalCap>0?fmt(totalCap)+" total capacity · ":""}${state.files.length} item(s) in current folder</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+          <button class="pill-btn primary" onclick="openGatherModal()">${ico("spark",15)}<span>Gather Media</span></button>
+          <button class="pill-btn" onclick="openFolderDuplicatesModal()">${ico("copy",15)}<span>Find Duplicates</span></button>
+          <button class="pill-btn" onclick="openAllDrives()">${ico("layers",15)}<span>All Drives</span></button>
+        </div>
+      </div>
+    </div>`;
+  wrap.appendChild(hero);
+
+  if(!collapsed && (state.drives||[]).length){
+    const grid = document.createElement("div");
+    grid.className = "lumen-stats-grid";
+    (state.drives||[]).slice(0,3).forEach(d=>{
+      const tot=Math.max(1,Number(d.totalBytes)||1), free=Math.max(0,Number(d.freeBytes)||0), used=Math.max(0,tot-free), pct=Math.min(100,Math.round(used*100/tot));
+      const active = state.currentPath.toLowerCase().startsWith(String(d.path||"").toLowerCase());
+      const c = document.createElement("div");
+      c.className = "lumen-stat-card" + (active ? " active" : "");
+      c.innerHTML = `<div class="lumen-stat-top">${ico(state.activeHostOs==="android"?"android":state.activeHostOs==="ios"?"phone":"desktop",14)}<span>${escHtml(d.name||d.path)}</span></div><div class="lumen-stat-val">${fmt(free)}</div><div class="lumen-stat-bar"><div style="width:${pct}%"></div></div><div class="lumen-stat-sub">${pct}% used · ${fmt(tot)} total</div>`;
+      c.onclick = ()=>loadFolder(d.path);
+      grid.appendChild(c);
+    });
+    const sv = document.createElement("div");
+    sv.className = "lumen-stat-card";
+    sv.innerHTML = `<div class="lumen-stat-top">${ico("queue",14)}<span>Space Saved</span></div><div class="lumen-stat-val positive">${fmt(state.spaceSaved||0)}</div><div class="lumen-stat-sub">${state.folders.length} subfolder(s) · ${state.files.length} file(s)</div>`;
+    sv.onclick = ()=>openAllDrives();
+    grid.appendChild(sv);
+    wrap.appendChild(grid);
+  }
+
+  const fb = document.createElement("div");
+  fb.className = "lumen-filter-bar";
+  const seg = document.createElement("div"); seg.className = "lumen-seg";
+  [["all","All"],["video","Videos"],["image","Images"],["audio","Audio"],["large","100MB+"]].forEach(([k,lbl])=>{
+    const b = document.createElement("button");
+    b.className = state.filter===k ? "active" : "";
+    b.textContent = lbl;
+    b.onclick = ()=>{state.filter=k;renderFilters();resetBrowserScroll("browserArea");if(state.galleryMode)loadAllFilesGallery(false);else if(state.currentPath)loadFolder(state.currentPath)};
+    seg.appendChild(b);
+  });
+  fb.appendChild(seg);
+  const mp = document.createElement("div"); mp.className = "lumen-meta-pills";
+  if(state.activeHostOs==="ios" && state.iosPhotosAuthorized===true && state.iosPhotosStatus!=="limited"){
+    mp.innerHTML += `<span class="lumen-pill-tag ok">Photos Full Access</span>`;
+  }
+  mp.innerHTML += `<span class="lumen-pill-tag">${state.files.length} file${state.files.length===1?"":"s"}</span>`;
+  const vToggle = document.createElement("button");
+  vToggle.className = "pill-btn";
+  vToggle.style.padding = "5px 11px";
+  vToggle.innerHTML = `${ico(prefs.viewMode==="gallery"?"menu":"albums",14)}<span>${prefs.viewMode==="gallery"?"Table View":"Card Grid"}</span>`;
+  vToggle.onclick = toggleViewMode;
+  mp.appendChild(vToggle);
+  fb.appendChild(mp);
+  wrap.appendChild(fb);
+  return wrap;
+}
+
 function renderBrowser(){
   const area=document.getElementById("browserArea");
   area.querySelectorAll("img").forEach(im=>{ try{ im.removeAttribute("src"); }catch{} });
@@ -3573,6 +3912,11 @@ function renderBrowser(){
   area.onscroll = null;
   document.body.classList.toggle("select-mode", !!state.selectMode);
   document.body.classList.toggle("has-selection", state.selected.size>0);
+  const isLumen = isLumenStyle(prefs.surfaceStyle);
+  const luPreset = prefs.surfaceStyle === "lumen_creator" ? "creator" : "studio";
+  if(isLumen && !state.spaceHogs){
+    area.appendChild(buildLumenOverviewNode());
+  }
   if(state.activeHostOs === "ios"){
     const curP = String(state.currentPath || "");
     const needPermsBanner = (state.iosPhotosAuthorized === false) || (state.iosPhotosStatus === "limited");
@@ -3583,20 +3927,22 @@ function renderBrowser(){
       banner.style.cssText = "margin-bottom:10px;padding:12px 14px;border-radius:12px;border:1px solid var(--border);background:var(--card);display:flex;flex-direction:column;gap:4px;font-size:12px";
       if(state.iosPhotosAuthorized === false){
         banner.style.borderColor = "var(--danger)";
-        banner.innerHTML = `<strong style="color:var(--danger)">⚠ iPhone Photos Access Not Granted (${escHtml(state.iosPhotosStatus || "not granted")})</strong><span style="color:var(--muted)">On your iPhone, open <b>Settings → Apps → DeckVault → Photos → Full Access</b>, keep DeckVault open on the iPhone screen, then click <b>All Photos &amp; Videos</b> or <b>Rescan</b>.</span>`;
+        banner.innerHTML = `<strong style="color:var(--danger)">iPhone Photos Access Not Granted (${escHtml(state.iosPhotosStatus || "not granted")})</strong><span style="color:var(--muted)">On your iPhone, open <b>Settings → Apps → DeckVault → Photos → Full Access</b>, keep DeckVault open on the iPhone screen, then click <b>All Photos &amp; Videos</b> or <b>Rescan</b>.</span>`;
       }else if(state.iosPhotosStatus === "limited"){
         banner.style.borderColor = "var(--primary)";
-        banner.innerHTML = `<strong>⚠ iPhone Photos Access is Limited</strong><span style="color:var(--muted)">iOS is hiding unshared photos &amp; videos. Open <b>iPhone Settings → Apps → DeckVault → Photos → Full Access</b> to see your entire iPhone library, or mount Files/iCloud folders inside DeckVault on iPhone.</span>`;
+        banner.innerHTML = `<strong>iPhone Photos Access is Limited</strong><span style="color:var(--muted)">iOS is hiding unshared photos &amp; videos. Open <b>iPhone Settings → Apps → DeckVault → Photos → Full Access</b> to see your entire iPhone library, or mount Files/iCloud folders inside DeckVault on iPhone.</span>`;
       }else{
-        banner.innerHTML = `<strong>📱 Browsing iPhone Storage</strong><span style="color:var(--muted)">iPhone Camera Roll lives in <b>All Photos &amp; Videos</b> (<code>/Photos Library</code>) when Photos Full Access is enabled on iPhone (<b>Settings → Apps → DeckVault → Photos → Full Access</b>). <b>Files Documents</b> only contains DeckVault's app container (<code>Saved Videos</code>) plus any external Files/iCloud folders you mount inside the iPhone app. Make sure the latest iPhone build (<code>DeckVault-iOS.ipa</code>) is installed via Sideloadly.</span>`;
+        banner.innerHTML = `<strong>Browsing iPhone Storage</strong><span style="color:var(--muted)">iPhone Camera Roll lives in <b>All Photos &amp; Videos</b> (<code>/Photos Library</code>) when Photos Full Access is enabled on iPhone (<b>Settings → Apps → DeckVault → Photos → Full Access</b>). <b>Files Documents</b> only contains DeckVault's app container (<code>Saved Videos</code>) plus any external Files/iCloud folders you mount inside the iPhone app. Make sure the latest iPhone build (<code>DeckVault-iOS.ipa</code>) is installed via Sideloadly.</span>`;
       }
       area.appendChild(banner);
     }
   }
   if(state.folders.length>0 && !state.spaceHogs){
-    const fStrip=document.createElement("div"); fStrip.className="chip-row"; fStrip.style.marginBottom="9px";
+    const fStrip=document.createElement("div"); fStrip.className="chip-row"; fStrip.style.marginBottom="12px";
+    const fIco = (isLumen && window.LumenIcons) ? window.LumenIcons.svg("folder", luPreset, 14) : "📁";
     state.folders.forEach(f=>{
-      const c=document.createElement("button"); c.className="chip"; c.textContent=`📁 ${f.name} (${fmt(f.sizeBytes)})`;
+      const c=document.createElement("button"); c.className="chip";
+      c.innerHTML = `${fIco}<span>${escHtml(f.name)}</span><span style="opacity:.65;font-family:var(--mono-font)">${fmt(f.sizeBytes)}</span>`;
       c.onclick=()=>loadFolder(f.path);
       c.oncontextmenu=(ev)=>showCtxMenu(ev, {name:f.name, path:f.path, isDir:true}, state.activeHostId);
       wireDropTarget(c, state.activeHostId, f.path);
@@ -3617,10 +3963,17 @@ function renderBrowser(){
     wrap.className = prefs.gridCols === 0 ? "grid auto" : "grid";
   }else{
     wrap.className = prefs.compactList ? "list-col compact" : "list-col";
+    if(isLumen){
+      const hdr = document.createElement("div");
+      hdr.className = "lumen-table-hdr";
+      hdr.innerHTML = `<span>Name</span><span>Type</span><span>Duration</span><span>Size</span><span style="text-align:right">Actions</span>`;
+      wrap.appendChild(hdr);
+    }
   }
 
   const pageLimit = Math.max(60, state.browserRenderLimit || 180);
   const visibleFiles = state.files.slice(0, pageLimit);
+  const playSvg = (isLumen && window.LumenIcons) ? window.LumenIcons.svg("play", luPreset, 16) : "";
   visibleFiles.forEach((f, idx)=>{
     const sel = state.selected.has(f.path), foc = state.focusedFile?.path===f.path;
     const thumbUrl = f.mediaType==="video"
@@ -3636,13 +3989,20 @@ function renderBrowser(){
 
     if(prefs.viewMode==="gallery"){
       const thHtml = thumbUrl ? `<img loading="lazy" decoding="async" src="${thumbUrl}" draggable="false"/>` : `<span style="color:var(--primary);font-weight:700;font-size:13px">${(f.extension||f.mediaType||"FILE").toUpperCase()}</span>`;
+      const playOv = (isLumen && f.mediaType==="video" && playSvg) ? `<div class="lumen-play-ring"><span class="lumen-play-circle">${playSvg}</span></div>` : "";
       const dur = (prefs.showDuration && f.meta?.durationMs) ? `<span class="badge">${fmtDur(f.meta.durationMs)}</span>` : "";
       const resTxt = prefs.showResolution ? fmtRes(f.meta?.width, f.meta?.height) : "";
       const resBadge = resTxt ? `<span class="badge tl">${resTxt}</span>` : "";
       const sbDiv = sbUrl ? `<div class="sb-loading"></div><div class="sb-hover"></div><div class="sb-bar"><div class="sb-bar-fill"></div></div><span class="sb-time"></span>` : "";
       const metaRight = prefs.showDates && f.modifiedMs ? fmtDateTime(f.modifiedMs) : (f.extension||"").toUpperCase();
-      el.innerHTML=`<div class="sel-check" data-act="sel">${sel?"✓":""}</div><div class="thumb-wrap">${thHtml}${sbDiv}${resBadge}${dur}</div><div class="card-body">${prefs.showFilenames?`<div class="card-title" title="${f.name}">${f.name}</div>`:""}<div class="card-meta"><span>${prefs.showSizes?fmt(f.sizeBytes):""}</span><span>${metaRight}</span></div><div class="card-actions"><button class="mini-btn" data-act="sel">${sel?"✓":"Select"}</button>${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="move">Move</button><button class="mini-btn" data-act="more">•••</button></div></div>`;
+      const selBtn = isLumen ? "" : `<button class="mini-btn" data-act="sel">${sel?"✓":"Select"}</button>`;
+      el.innerHTML=`<div class="sel-check" data-act="sel">${sel?"✓":""}</div><div class="thumb-wrap">${thHtml}${playOv}${sbDiv}${resBadge}${dur}</div><div class="card-body">${prefs.showFilenames?`<div class="card-title" title="${escHtml(f.name)}">${escHtml(f.name)}</div>`:""}<div class="card-meta"><span>${prefs.showSizes?fmt(f.sizeBytes):""}</span><span>${metaRight}</span></div><div class="card-actions">${selBtn}${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="move">Move</button><button class="mini-btn" data-act="more">More</button></div></div>`;
       if(sbUrl) attachCardScrubber(el.querySelector(".thumb-wrap"), sbUrl, f.meta?.durationMs || 0, (ms)=>hostMediaUrl(state.activeHostId, "/api/video/frame", {path:f.path, ms, w:320}));
+    }else if(isLumen){
+      const thHtml = thumbUrl ? `<img class="list-thumb" loading="lazy" decoding="async" src="${thumbUrl}" draggable="false" style="width:42px;height:28px;border-radius:6px"/>` : `<div class="list-thumb" style="width:42px;height:28px;border-radius:6px">${escHtml((f.extension||"FILE").toUpperCase().slice(0,4))}</div>`;
+      const typeLbl = (f.extension||f.mediaType||"file").replace(/^\./,"").toUpperCase();
+      const durLbl = f.meta?.durationMs ? fmtDur(f.meta.durationMs) : "—";
+      el.innerHTML=`<div class="lu-cell-main"><div class="sel-check" data-act="sel" style="position:static;opacity:${sel?1:0.5};width:18px;height:18px;flex-shrink:0">${sel?"✓":""}</div>${thHtml}<div class="card-title" title="${escHtml(f.name)}">${escHtml(f.name)}</div></div><div><span class="lu-status-pill">${escHtml(typeLbl)}</span></div><span class="lu-cell-mono">${durLbl}</span><span class="lu-cell-mono">${fmt(f.sizeBytes)}</span><div class="lu-cell-acts">${f.mediaType==="video"?`<button class="mini-btn" data-act="trim">Edit</button>`:""}<button class="mini-btn" data-act="move">Move</button><button class="mini-btn" data-act="more">More</button></div>`;
     }else{
       const thHtml = thumbUrl ? `<img class="list-thumb" loading="lazy" decoding="async" src="${thumbUrl}" draggable="false"/>` : `<div class="list-thumb">${(f.extension||"FILE").toUpperCase()}</div>`;
       const dtHtml = (prefs.showDates && f.modifiedMs) ? ` • ${fmtDateTime(f.modifiedMs)}` : "";
@@ -3918,6 +4278,9 @@ function syncRailActive(mode="browse"){
   document.getElementById("railBrowse")?.classList.toggle("active", mode==="browse");
   document.getElementById("railGallery")?.classList.toggle("active", mode==="gallery");
   document.getElementById("railHogs")?.classList.toggle("active", mode==="hogs");
+  document.getElementById("luNavBrowse")?.classList.toggle("active", mode==="browse");
+  document.getElementById("luNavGallery")?.classList.toggle("active", mode==="gallery");
+  document.getElementById("luNavHogs")?.classList.toggle("active", mode==="hogs");
   document.getElementById("railScanner")?.classList.toggle("active", mode==="scanner");
 }
 function showBrowseMode(){closeOverlay("allDrivesOverlay");closeOverlay("scannerOverlay");state.globalSearch=false;document.getElementById("globalSearchChip")?.classList.remove("active");if((state.spaceHogs||state.galleryMode)&&state.currentPath)loadFolder(state.currentPath);else syncRailActive("browse");}

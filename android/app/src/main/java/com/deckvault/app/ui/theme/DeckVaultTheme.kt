@@ -1,7 +1,14 @@
 package com.deckvault.app.ui.theme
 
 import android.os.Build
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -43,6 +50,8 @@ data class DeckSurfaceTokens(
     val successMuted: Color,
     val warningMuted: Color,
     val dangerMuted: Color,
+    val isLumen: Boolean = false,
+    val isLumenCreator: Boolean = false,
 )
 
 @Immutable
@@ -403,6 +412,8 @@ private fun surfacesForSpec(
         successMuted = Color(0xFF77D6AF),
         warningMuted = Color(0xFFFFB267),
         dangerMuted = Color(0xFFFF858C),
+        isLumen = true,
+        isLumenCreator = false,
     )
     ThemeSurfaceStyle.LUMEN_CREATOR -> DeckSurfaceTokens(
         background = Color(0xFF000000),
@@ -416,6 +427,8 @@ private fun surfacesForSpec(
         successMuted = Color(0xFF77D6AF),
         warningMuted = Color(0xFFFFB267),
         dangerMuted = Color(0xFFFF858C),
+        isLumen = true,
+        isLumenCreator = true,
     )
     ThemeSurfaceStyle.TONAL_DARK -> DeckSurfaceTokens(
         background = spec.tonalBg,
@@ -773,6 +786,50 @@ val LumenTypography = Typography(
     labelMedium = TextStyle(fontFamily = GeistFontFamily, fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium),
     labelSmall = TextStyle(fontFamily = GeistMonoFontFamily, fontSize = 10.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp),
 )
+
+@Composable
+fun LumenHeroBackground(
+    isCreator: Boolean,
+    modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val bg = Brush.linearGradient(
+            colors = listOf(Color(0xFF17181E), Color(0xFF0D0E12), Color(0xFF131319)),
+            start = Offset.Zero,
+            end = Offset(w, h),
+        )
+        drawRect(brush = bg)
+        val lines = 22
+        for (i in 0 until lines) {
+            val f = i.toFloat() / (lines - 1).toFloat()
+            val path = Path()
+            if (isCreator) {
+                val sy = h * (0.90f + f * 0.40f)
+                val c1y = h * (0.80f - f * 0.62f)
+                val c2y = h * (-0.45f + f * 0.62f)
+                val my = h * (0.21f + f * 0.60f)
+                val ey = h * (-0.28f + f * 0.70f)
+                path.moveTo(-4f, sy)
+                path.cubicTo(w * 0.24f, c1y, w * 0.34f, c2y, w * 0.52f, my)
+                path.cubicTo(w * 0.70f, my + (my - c2y), w * 0.76f, h * (1.0f - f * 0.4f), w + 12f, ey)
+                val color = if (i % 2 == 0) Color(0x52D7D9EC) else Color(0x5CA59BDE)
+                drawPath(path = path, color = color, style = Stroke(width = 1.1f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            } else {
+                val sy = h * (0.84f + f * 0.20f)
+                val c1y = h * (1.07f - f * 0.20f)
+                val c2y = h * (0.10f + f * 0.82f)
+                val my = h * (0.49f + f * 0.39f)
+                val ey = h * (0.03f + f * 0.41f)
+                path.moveTo(0f, sy)
+                path.cubicTo(w * 0.28f, c1y, w * 0.36f, c2y, w * 0.54f, my)
+                path.cubicTo(w * 0.72f, my + (my - c2y), w * 0.81f, h * (1.30f - f * 1.62f), w * 1.05f, ey)
+                drawPath(path = path, color = Color(0x47FFFFFF), style = Stroke(width = 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

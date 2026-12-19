@@ -1,0 +1,101 @@
+.lu {
+  --lu-canvas: #000000;
+  --lu-rail: #070709;
+  --lu-bar: #070709;
+  --lu-drawer: #09090c;
+  --lu-card: #0e0e11;
+  --lu-raised: #17171c;
+  --lu-hover: #1a1a20;
+  --lu-active: #25252d;
+  --lu-input: #16161b;
+  --lu-line: #222228;
+  --lu-line-strong: #393941;
+  --lu-text: #fafafd;
+  --lu-secondary: #d2d2da;
+  --lu-muted: #a2a2ad;
+  --lu-action: #fafafd;
+  --lu-on-action: #080809;
+  --lu-positive: #77d6af;
+  --lu-caution: #ffb267;
+  --lu-danger: #ff858c;
+  --lu-link: #b7ccff;
+  --lu-rail-width: 211px;
+  --lu-top-height: 56px;
+  --lu-dock-height: 68px;
+  --lu-icon-size: 18px;
+  --lu-touch-icon: 21px;
+  --lu-stroke: 1px;
+  --lu-radius-tag: 6px;
+  --lu-radius-input: 10px;
+  --lu-radius-nav: 10px;
+  --lu-radius-control: 10px;
+  --lu-radius-small: 14px;
+  --lu-radius-panel: 16px;
+  --lu-radius-hero: 19px;
+  --lu-radius-dialog: 20px;
+  --lu-gap: 18px;
+  --lu-grid-gap: 14px;
+  --lu-row-x: 20px;
+  --lu-row-y: 14px;
+  --lu-target: 40px;
+}
+.lu[data-lumen="studio"] {
+  --lu-canvas: #000000;
+  --lu-rail: #0a0b0e;
+  --lu-bar: #090a0d;
+  --lu-drawer: #0a0b0e;
+  --lu-card: #101116;
+  --lu-raised: #141418;
+  --lu-hover: #17171c;
+  --lu-active: #262830;
+  --lu-input: #111115;
+  --lu-line: #23242c;
+  --lu-line-strong: #3f3f48;
+  --lu-text: #ffffff;
+  --lu-secondary: #bbbcc7;
+  --lu-muted: #92949f;
+  --lu-action: #ffffff;
+  --lu-on-action: #000000;
+  --lu-positive: #77d6af;
+  --lu-caution: #ffb267;
+  --lu-danger: #ff858c;
+  --lu-link: #b7ccff;
+  --lu-rail-width: 240px;
+  --lu-top-height: 62px;
+  --lu-dock-height: 60px;
+  --lu-icon-size: 18px;
+  --lu-touch-icon: 21px;
+  --lu-stroke: 1px;
+  --lu-radius-tag: 6px;
+  --lu-radius-input: 10px;
+  --lu-radius-nav: 9px;
+  --lu-radius-control: 24px;
+  --lu-radius-small: 14px;
+  --lu-radius-panel: 16px;
+  --lu-radius-hero: 20px;
+  --lu-radius-dialog: 20px;
+  --lu-gap: 25px;
+  --lu-grid-gap: 14px;
+  --lu-row-x: 20px;
+  --lu-row-y: 14px;
+  --lu-target: 40px;
+}
+@media(max-width:768px){
+.lu {
+  --lu-grid-gap: 10px;
+  --lu-gap: 13px;
+  --lu-row-x: 14px;
+  --lu-row-y: 13px;
+  --lu-target: 48px;
+}
+.lu[data-lumen="studio"] {
+  --lu-canvas: #090a0d;
+  --lu-raised: #15161e;
+  --lu-text: #fafafd;
+  --lu-grid-gap: 10px;
+  --lu-gap: 13px;
+  --lu-row-x: 14px;
+  --lu-row-y: 13px;
+  --lu-target: 48px;
+}
+}

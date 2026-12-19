@@ -189,6 +189,10 @@ enum ThemeSurfaceStyleIOS: String, CaseIterable, Codable, Identifiable {
         self == .lumenStudio || self == .lumenCreator
     }
 
+    var controlCornerRadius: CGFloat {
+        self == .lumenStudio ? 24 : 10
+    }
+
     var label: String {
         switch self {
         case .lumenStudio: return "Lumen Studio"
@@ -737,6 +741,16 @@ final class DeckVaultPrefsIOS: ObservableObject {
         if let data = try? JSONEncoder().encode(payload) {
             UserDefaults.standard.set(data, forKey: Self.storageKey)
         }
+    }
+}
+
+extension Font {
+    static func lumen(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        Font.custom("Geist-Regular", size: size).weight(weight)
+    }
+
+    static func lumenMono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        Font.custom("GeistMono-Regular", size: size).weight(weight)
     }
 }
 
