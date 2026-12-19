@@ -21,9 +21,12 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.ColorUtils
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.deckvault.app.R
 import com.deckvault.app.model.AccentPalette
 import com.deckvault.app.model.ThemeSurfaceStyle
 
@@ -388,6 +391,32 @@ private fun surfacesForSpec(
     spec: PalettePresetSpec,
     surfaceStyle: ThemeSurfaceStyle,
 ): DeckSurfaceTokens = when (surfaceStyle) {
+    ThemeSurfaceStyle.LUMEN_STUDIO -> DeckSurfaceTokens(
+        background = Color(0xFF090A0D),
+        panelSurface = Color(0xFF0A0B0E),
+        cardSurface = Color(0xFF101116),
+        elevatedSurface = Color(0xFF15161E),
+        highestSurface = Color(0xFF262830),
+        hairlineBorder = Color(0xFF23242C),
+        textPrimary = Color(0xFFFAFAFD),
+        textSecondary = Color(0xFF92949F),
+        successMuted = Color(0xFF77D6AF),
+        warningMuted = Color(0xFFFFB267),
+        dangerMuted = Color(0xFFFF858C),
+    )
+    ThemeSurfaceStyle.LUMEN_CREATOR -> DeckSurfaceTokens(
+        background = Color(0xFF000000),
+        panelSurface = Color(0xFF070709),
+        cardSurface = Color(0xFF0E0E11),
+        elevatedSurface = Color(0xFF17171C),
+        highestSurface = Color(0xFF25252D),
+        hairlineBorder = Color(0xFF222228),
+        textPrimary = Color(0xFFFAFAFD),
+        textSecondary = Color(0xFFA2A2AD),
+        successMuted = Color(0xFF77D6AF),
+        warningMuted = Color(0xFFFFB267),
+        dangerMuted = Color(0xFFFF858C),
+    )
     ThemeSurfaceStyle.TONAL_DARK -> DeckSurfaceTokens(
         background = spec.tonalBg,
         panelSurface = spec.tonalPanel,
@@ -476,9 +505,50 @@ private fun buildThemeTokensAndScheme(
     satBoost: Float = 100f,
     shadeShift: Float = 0f,
 ): Pair<DeckSurfaceTokens, ColorScheme> {
+    if (surfaceStyle == ThemeSurfaceStyle.LUMEN_STUDIO || surfaceStyle == ThemeSurfaceStyle.LUMEN_CREATOR) {
+        val isCreator = surfaceStyle == ThemeSurfaceStyle.LUMEN_CREATOR
+        val lumenSurfaces = surfacesForSpec(presetSpecFor(AccentPalette.PLAIN_BLACK), surfaceStyle)
+        val lumenScheme = darkColorScheme(
+            primary = if (isCreator) Color(0xFFFAFAFD) else Color(0xFFFFFFFF),
+            onPrimary = if (isCreator) Color(0xFF080809) else Color(0xFF000000),
+            primaryContainer = lumenSurfaces.highestSurface,
+            onPrimaryContainer = lumenSurfaces.textPrimary,
+            secondary = if (isCreator) Color(0xFFD2D2DA) else Color(0xFFBBBCC7),
+            onSecondary = Color(0xFF000000),
+            secondaryContainer = lumenSurfaces.elevatedSurface,
+            onSecondaryContainer = lumenSurfaces.textPrimary,
+            tertiary = Color(0xFFB7CCFF),
+            onTertiary = Color(0xFF000000),
+            tertiaryContainer = lumenSurfaces.elevatedSurface,
+            onTertiaryContainer = lumenSurfaces.textPrimary,
+            background = lumenSurfaces.background,
+            onBackground = lumenSurfaces.textPrimary,
+            surface = lumenSurfaces.background,
+            onSurface = lumenSurfaces.textPrimary,
+            surfaceVariant = lumenSurfaces.elevatedSurface,
+            onSurfaceVariant = lumenSurfaces.textSecondary,
+            surfaceDim = lumenSurfaces.background,
+            surfaceBright = lumenSurfaces.highestSurface,
+            surfaceContainerLowest = lumenSurfaces.background,
+            surfaceContainerLow = lumenSurfaces.panelSurface,
+            surfaceContainer = lumenSurfaces.cardSurface,
+            surfaceContainerHigh = lumenSurfaces.elevatedSurface,
+            surfaceContainerHighest = lumenSurfaces.highestSurface,
+            outline = if (isCreator) Color(0xFF393941) else Color(0xFF3F3F48),
+            outlineVariant = lumenSurfaces.hairlineBorder,
+            error = lumenSurfaces.dangerMuted,
+            onError = Color(0xFF281013),
+            errorContainer = Color(0xFF3E1E22),
+            onErrorContainer = Color(0xFFFFD8DA),
+        )
+        return lumenSurfaces to lumenScheme
+    }
+
     if (palette == AccentPalette.DYNAMIC_YOU) {
         if (dynamicBase != null) {
             val dynamicSurfaces = when (surfaceStyle) {
+                ThemeSurfaceStyle.LUMEN_STUDIO, ThemeSurfaceStyle.LUMEN_CREATOR ->
+                    surfacesForSpec(presetSpecFor(AccentPalette.PLAIN_BLACK), surfaceStyle)
                 ThemeSurfaceStyle.TONAL_DARK, ThemeSurfaceStyle.FROSTED_GLASS, ThemeSurfaceStyle.MIDNIGHT_AURORA -> DeckSurfaceTokens(
                     background = dynamicBase.background,
                     panelSurface = dynamicBase.surfaceContainerLow,
@@ -661,12 +731,55 @@ val ExpressiveTypography = Typography(
     labelSmall = TextStyle(fontSize = 10.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.3.sp),
 )
 
+val GeistFontFamily = FontFamily(
+    Font(R.font.lu_geist, FontWeight.Normal),
+    Font(R.font.lu_geist, FontWeight.Medium),
+    Font(R.font.lu_geist, FontWeight.SemiBold),
+    Font(R.font.lu_geist, FontWeight.Bold),
+)
+
+val GeistMonoFontFamily = FontFamily(
+    Font(R.font.lu_geistmono, FontWeight.Normal),
+    Font(R.font.lu_geistmono, FontWeight.Medium),
+)
+
+val LumenStudioShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(24.dp),
+)
+
+val LumenCreatorShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(20.dp),
+)
+
+val LumenTypography = Typography(
+    displaySmall = TextStyle(fontFamily = GeistFontFamily, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.8).sp),
+    headlineMedium = TextStyle(fontFamily = GeistFontFamily, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp),
+    headlineSmall = TextStyle(fontFamily = GeistFontFamily, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp),
+    titleLarge = TextStyle(fontFamily = GeistFontFamily, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
+    titleMedium = TextStyle(fontFamily = GeistFontFamily, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
+    titleSmall = TextStyle(fontFamily = GeistFontFamily, fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+    bodyLarge = TextStyle(fontFamily = GeistFontFamily, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Normal),
+    bodyMedium = TextStyle(fontFamily = GeistFontFamily, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal),
+    bodySmall = TextStyle(fontFamily = GeistFontFamily, fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.Normal),
+    labelLarge = TextStyle(fontFamily = GeistFontFamily, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium),
+    labelMedium = TextStyle(fontFamily = GeistFontFamily, fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium),
+    labelSmall = TextStyle(fontFamily = GeistMonoFontFamily, fontSize = 10.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp),
+)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DeckVaultTheme(
     accentPalette: AccentPalette = AccentPalette.DYNAMIC_YOU,
     pureBlackBackground: Boolean = true,
-    surfaceStyle: ThemeSurfaceStyle = if (pureBlackBackground) ThemeSurfaceStyle.HYBRID_OLED else ThemeSurfaceStyle.TONAL_DARK,
+    surfaceStyle: ThemeSurfaceStyle = ThemeSurfaceStyle.LUMEN_STUDIO,
     hueShift: Float = 0f,
     satBoost: Float = 100f,
     shadeShift: Float = 0f,
@@ -688,12 +801,22 @@ fun DeckVaultTheme(
         shadeShift = shadeShift,
     )
 
+    val activeShapes = when (surfaceStyle) {
+        ThemeSurfaceStyle.LUMEN_STUDIO -> LumenStudioShapes
+        ThemeSurfaceStyle.LUMEN_CREATOR -> LumenCreatorShapes
+        else -> ExpressiveShapes
+    }
+    val activeTypography = when (surfaceStyle) {
+        ThemeSurfaceStyle.LUMEN_STUDIO, ThemeSurfaceStyle.LUMEN_CREATOR -> LumenTypography
+        else -> ExpressiveTypography
+    }
+
     CompositionLocalProvider(LocalDeckSurfaces provides surfaces) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
             motionScheme = MotionScheme.expressive(),
-            shapes = ExpressiveShapes,
-            typography = ExpressiveTypography,
+            shapes = activeShapes,
+            typography = activeTypography,
             content = content,
         )
     }

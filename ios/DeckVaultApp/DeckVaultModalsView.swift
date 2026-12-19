@@ -774,7 +774,7 @@ struct SettingsSheetView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Dark Surface Style")
+                        Text("Surface Style (Lumen Studio default)")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(theme.textSecondary)
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -797,6 +797,28 @@ struct SettingsSheetView: View {
                         Text(prefs.surfaceStyle.subtitle)
                             .font(.caption2)
                             .foregroundStyle(theme.textSecondary)
+                        if prefs.surfaceStyle.isLumen {
+                            ZStack(alignment: .leading) {
+                                LinearGradient(
+                                    colors: [Color(red: 0.09, green: 0.094, blue: 0.118), Color(red: 0.05, green: 0.055, blue: 0.07)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                                LumenHeroArtworkIOS(isCreator: prefs.surfaceStyle == .lumenCreator)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(prefs.surfaceStyle.label.uppercased())
+                                        .font(.caption2.monospaced().weight(.semibold))
+                                        .foregroundStyle(theme.secondary)
+                                    Text("Monochrome OLED · Pick Classic: for custom colors")
+                                        .font(.caption2)
+                                        .foregroundStyle(theme.textSecondary)
+                                }
+                                .padding(10)
+                            }
+                            .frame(height: 54)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(theme.hairlineBorder, lineWidth: 1))
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 6) {

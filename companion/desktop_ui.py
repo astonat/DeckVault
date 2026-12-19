@@ -7,14 +7,52 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
 <title>DeckVault</title>
 <style>
+  @font-face{font-family:"Geist";font-style:normal;font-weight:100 900;font-display:swap;src:url("/lumen/fonts/geist-latin-wght-normal.woff2") format("woff2")}
+  @font-face{font-family:"Geist";font-style:normal;font-weight:100 900;font-display:swap;src:url("/lumen/fonts/geist-latin-ext-wght-normal.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+  @font-face{font-family:"Geist Mono";font-style:normal;font-weight:100 900;font-display:swap;src:url("/lumen/fonts/geist-mono-latin-wght-normal.woff2") format("woff2")}
+  @font-face{font-family:"Geist Mono";font-style:normal;font-weight:100 900;font-display:swap;src:url("/lumen/fonts/geist-mono-latin-ext-wght-normal.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
   :root{
-    --bg:#000000; --panel:#090a0d; --card:#111217; --elev:#181a21; --high:#22252f;
-    --border:#252833; --text:#ededf2; --muted:#989aa8;
-    --primary:#60a5fa; --on-primary:#051c3d; --primary-container:#1a438a; --on-primary-container:#dbeafe;
-    --secondary:#38bdf8; --secondary-container:#123b59; --tertiary:#a5b4fc;
-    --success:#7ad6a2; --warn:#f0c674; --danger:#f28b96;
-    --ui-radius:15px; --glow-strength:0; --ui-font:"Segoe UI Variable","Segoe UI",Inter,-apple-system,sans-serif; --ambient-bg:none;
+    --bg:#000000; --panel:#0a0b0e; --card:#101116; --elev:#141418; --high:#262830;
+    --border:#23242c; --border-strong:#3f3f48; --text:#ffffff; --muted:#92949f;
+    --primary:#ffffff; --on-primary:#000000; --primary-container:#262830; --on-primary-container:#ffffff;
+    --secondary:#bbbcc7; --secondary-container:#17171c; --tertiary:#b7ccff;
+    --success:#77d6af; --warn:#ffb267; --danger:#ff858c;
+    --ui-radius:14px; --glow-strength:0; --ui-font:"Geist","Segoe UI Variable","Segoe UI",Inter,-apple-system,sans-serif; --mono-font:"Geist Mono","Cascadia Code",Consolas,monospace; --ambient-bg:none;
   }
+  body.is-lumen{--mono-font:"Geist Mono","Cascadia Code",Consolas,monospace}
+  body.is-lumen .badge,body.is-lumen .sb-time,body.is-lumen .title-pill{font-family:var(--mono-font);font-variant-numeric:tabular-nums}
+  body.is-lumen .brand-dot{background:#fafafd;box-shadow:none;border-radius:3px}
+  body.is-lumen .pill-btn.primary{background:var(--primary);color:var(--on-primary);border-color:transparent;box-shadow:none;font-weight:650}
+  body.is-lumen .pill-btn:hover:not(:disabled){border-color:var(--border-strong);background:var(--elev)}
+  body.is-lumen .pill-btn.primary:hover:not(:disabled){background:#e6e7ed;border-color:transparent}
+  body.is-lumen .chip.active{background:var(--primary);color:var(--on-primary);border-color:transparent;box-shadow:none;font-weight:650}
+  body.is-lumen .rail-btn.active{background:var(--high);color:var(--text)}
+  body.is-lumen .media-card:hover{border-color:var(--border-strong)}
+  body.is-lumen .media-card.selected{border-color:var(--text);box-shadow:0 0 0 1px var(--text)}
+  body.is-lumen .crumb.last{background:var(--elev);color:var(--text)}
+  body.is-lumen .input{background:var(--elev);border-color:var(--border);border-radius:10px}
+  body.is-lumen .input:focus{border-color:var(--border-strong)}
+  body.is-lumen .titlebar{background:var(--panel);border-bottom-color:var(--border)}
+  body.is-lumen .drive-card{border-color:var(--border);border-radius:14px}
+  body.is-lumen .drive-card:hover{border-color:var(--border-strong)}
+  body.is-lumen .section-card{background:var(--card);border-color:var(--border);border-radius:16px}
+  body.is-lumen .dialog{border-color:var(--border-strong);border-radius:20px}
+  body.is-lumen #ambientCanvas{display:none!important}
+  body.surf-lumen-studio .pill-btn,body.surf-lumen-studio .chip{border-radius:999px}
+  body.surf-lumen-studio .mini-btn{border-radius:999px}
+  body.surf-lumen-studio .rail-btn{border-radius:9px}
+  body.surf-lumen-studio .media-card{border-radius:14px}
+  body.surf-lumen-creator .pill-btn,body.surf-lumen-creator .chip,body.surf-lumen-creator .mini-btn{border-radius:10px}
+  body.surf-lumen-creator .rail-btn{border-radius:10px}
+  body.surf-lumen-creator .media-card{border-radius:14px}
+  .lumen-hero{position:relative;overflow:hidden;border:1px solid var(--border);border-radius:20px;padding:22px 24px;background:linear-gradient(125deg,#17181e 0%,#0d0e12 58%,#131319 100%);display:flex;flex-direction:column;gap:8px}
+  .lumen-hero-art{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background-repeat:no-repeat;background-position:right center;background-size:cover;opacity:.48}
+  body.surf-lumen-studio .lumen-hero-art{background-image:url("/lumen/ribbons.svg")}
+  body.surf-lumen-creator .lumen-hero-art{background-image:url("/lumen/contours.svg");opacity:.66}
+  .lumen-hero-inner{position:relative;display:flex;flex-direction:column;gap:6px;z-index:1}
+  .lumen-hero-eyebrow{font:500 11px/1.3 var(--mono-font);letter-spacing:.08em;text-transform:uppercase;color:var(--secondary)}
+  .lumen-hero-title{font-size:32px;font-weight:600;letter-spacing:-0.03em;line-height:1.1;color:var(--text)}
+  .lumen-hero-sub{font-size:12px;color:var(--muted)}
   body.surf-neon .brand-dot{box-shadow:0 0 11px var(--primary)}
   body.surf-neon .chip.active{box-shadow:0 0 10px color-mix(in srgb,var(--primary) 35%,transparent)}
   body.surf-neon .pill-btn.primary{box-shadow:0 0 14px color-mix(in srgb,var(--primary) 38%,transparent)}
@@ -408,6 +446,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
       <span class="brand-name">DeckVault</span>
       <span class="title-pill" id="titleStatusPill">Connecting...</span>
     </div>
+    <button class="mini-btn" id="titleStyleBtn" onclick="cycleQuickStyle()" title="Quick switch between Lumen Studio, Lumen Creator, and Classic styles">Lumen Studio</button>
     <button class="mini-btn" id="titleUpdateBtn" onclick="openUpdatesModal()" title="Check GitHub Updates &amp; Changelog">Updates</button>
     <button class="mini-btn" onclick="openAllDrives()" title="All Drives & Devices">All Drives</button>
     <button class="mini-btn" onclick="openDevicesModal()" title="Pair Devices">Pair</button>
@@ -1556,12 +1595,14 @@ const PALETTE_SPECS = {
 };
 
 const SURFACE_STYLES = {
-  tonal: { label: "Tonal Dark", subtitle: "Rich Material 3 color-tinted surfaces" },
-  hybrid: { label: "OLED + Tonal", subtitle: "Pure #000000 backdrop with tinted Material cards" },
-  neon: { label: "OLED Neon", subtitle: "Pure #000000 backdrop with vivid glowing accents" },
-  glass: { label: "Frosted Glass", subtitle: "Translucent blurred panels over a tinted aurora backdrop" },
-  midnight: { label: "Midnight Aurora", subtitle: "Deep ambient gradient backdrop with crisp matte cards" },
-  light: { label: "Daylight Clean", subtitle: "Crisp light Material 3 surfaces tinted with your palette" },
+  lumen_studio: { label: "Lumen Studio", subtitle: "Default · Pure #000000 OLED · pill controls · Geist · ribbons spotlight" },
+  lumen_creator: { label: "Lumen Creator", subtitle: "Pure #000000 OLED · crisp 10px controls · Geist · violet contours" },
+  tonal: { label: "Classic: Tonal Dark", subtitle: "Rich Material 3 color-tinted surfaces" },
+  hybrid: { label: "Classic: OLED + Tonal", subtitle: "Pure #000000 backdrop with tinted Material cards" },
+  neon: { label: "Classic: OLED Neon", subtitle: "Pure #000000 backdrop with vivid glowing accents" },
+  glass: { label: "Classic: Frosted Glass", subtitle: "Translucent blurred panels over a tinted aurora backdrop" },
+  midnight: { label: "Classic: Midnight Aurora", subtitle: "Deep ambient gradient backdrop with crisp matte cards" },
+  light: { label: "Classic: Daylight Clean", subtitle: "Crisp light Material 3 surfaces tinted with your palette" },
 };
 
 function hexToRgb(hex){
@@ -1650,9 +1691,24 @@ function normalizePaletteKey(raw){
   return PALETTE_SPECS[raw] ? raw : "cobalt";
 }
 
+function isLumenStyle(sKey){ return sKey === "lumen_studio" || sKey === "lumen_creator"; }
+
+function cycleQuickStyle(){
+  const cur = prefs.surfaceStyle || "lumen_studio";
+  const next = cur === "lumen_studio" ? "lumen_creator" : cur === "lumen_creator" ? "hybrid" : "lumen_studio";
+  prefs.surfaceStyle = next;
+  prefs.pureBlack = (next !== "tonal" && next !== "light");
+  savePrefs();
+  applyVisualPrefs();
+  const lbl = SURFACE_STYLES[next]?.label || next;
+  showToast("Theme style: " + lbl);
+  if(document.getElementById("allDrivesOverlay")?.classList.contains("open")) refreshAllDrives();
+}
+
 function applyMaterialTheme(paletteKey, surfaceKey){
   const pKey = normalizePaletteKey(paletteKey);
-  const sKey = SURFACE_STYLES[surfaceKey] ? surfaceKey : "hybrid";
+  const sKey = SURFACE_STYLES[surfaceKey] ? surfaceKey : "lumen_studio";
+  const isLumen = isLumenStyle(sKey);
   const baseSpec = prefs?.useCustomColors
     ? buildCustomSpec(prefs.customAccent, prefs.customSecondary, prefs.customBg)
     : PALETTE_SPECS[pKey];
@@ -1675,14 +1731,31 @@ function applyMaterialTheme(paletteKey, surfaceKey){
     tonalHighest: txSurf(baseSpec.tonalHighest),
     tonalBorder: txSurf(baseSpec.tonalBorder),
   };
-  let bg, panel, card, elev, high, border, textMain, muted, primary, onPrimary, primCont, onPrimCont, secCont, success, warn, danger;
+  let bg, panel, card, elev, high, border, borderStrong, textMain, muted, primary, onPrimary, primCont, onPrimCont, secCont, success, warn, danger;
   let ambientBg = "none";
+  borderStrong = spec.tonalBorder;
   textMain = spec.textPrimary;
   onPrimary = isHexLight(spec.primary) ? "#0a0e17" : "#f8fafc";
   primCont = spec.primaryContainer;
   onPrimCont = spec.onPrimaryContainer;
   secCont = spec.secondaryContainer;
-  if(sKey === "tonal"){
+  if(sKey === "lumen_studio"){
+    bg = "#000000"; panel = "#0a0b0e"; card = "#101116"; elev = "#141418"; high = "#262830";
+    border = "#23242c"; borderStrong = "#3f3f48";
+    textMain = "#ffffff"; muted = "#92949f";
+    primary = "#ffffff"; onPrimary = "#000000";
+    primCont = "#262830"; onPrimCont = "#ffffff";
+    secCont = "#17171c";
+    success = "#77d6af"; warn = "#ffb267"; danger = "#ff858c";
+  }else if(sKey === "lumen_creator"){
+    bg = "#000000"; panel = "#070709"; card = "#0e0e11"; elev = "#17171c"; high = "#25252d";
+    border = "#222228"; borderStrong = "#393941";
+    textMain = "#fafafd"; muted = "#a2a2ad";
+    primary = "#fafafd"; onPrimary = "#080809";
+    primCont = "#25252d"; onPrimCont = "#fafafd";
+    secCont = "#16161b";
+    success = "#77d6af"; warn = "#ffb267"; danger = "#ff858c";
+  }else if(sKey === "tonal"){
     bg = spec.tonalBg; panel = spec.tonalPanel; card = spec.tonalCard; elev = spec.tonalElevated;
     high = spec.tonalHighest; border = spec.tonalBorder; muted = spec.textSecondary; primary = spec.primary;
     success = "#7ad6a2"; warn = "#f0c674"; danger = "#f28b96";
@@ -1734,16 +1807,17 @@ function applyMaterialTheme(paletteKey, surfaceKey){
     muted = spec.textSecondary; primary = spec.primary;
     success = "#7ad6a2"; warn = "#f0c674"; danger = "#f28b96";
   }
-  if(prefs?.ambientMesh && ambientBg === "none" && sKey !== "light"){
+  if(!isLumen && prefs?.ambientMesh && ambientBg === "none" && sKey !== "light"){
     ambientBg = `radial-gradient(circle at 12% 14%, color-mix(in srgb, ${primary} 15%, transparent), transparent 46%), radial-gradient(circle at 88% 88%, color-mix(in srgb, ${spec.secondary} 12%, transparent), transparent 48%)`;
   }
   const fontMap = {
+    geist: '"Geist","Segoe UI Variable","Segoe UI",Inter,-apple-system,sans-serif',
     system: '"Segoe UI Variable","Segoe UI",Inter,-apple-system,sans-serif',
     sans: 'Inter,"Segoe UI",Roboto,Helvetica,Arial,sans-serif',
     rounded: '"SF Pro Rounded","Nunito","Segoe UI Variable",Quicksand,sans-serif',
-    mono: '"Cascadia Code","JetBrains Mono",Consolas,monospace',
+    mono: '"Geist Mono","Cascadia Code","JetBrains Mono",Consolas,monospace',
   };
-  const glowNorm = Math.max(0, Math.min(1, Number(prefs?.glowIntensity ?? (sKey === "neon" ? 80 : 25)) / 100));
+  const glowNorm = isLumen ? 0 : Math.max(0, Math.min(1, Number(prefs?.glowIntensity ?? (sKey === "neon" ? 80 : 25)) / 100));
   const rs = document.documentElement.style;
   rs.setProperty("--bg", bg);
   rs.setProperty("--panel", panel);
@@ -1751,33 +1825,41 @@ function applyMaterialTheme(paletteKey, surfaceKey){
   rs.setProperty("--elev", elev);
   rs.setProperty("--high", high);
   rs.setProperty("--border", border);
+  rs.setProperty("--border-strong", borderStrong);
   rs.setProperty("--text", textMain);
   rs.setProperty("--muted", muted);
   rs.setProperty("--primary", primary);
   rs.setProperty("--on-primary", onPrimary);
   rs.setProperty("--primary-container", primCont);
   rs.setProperty("--on-primary-container", onPrimCont);
-  rs.setProperty("--secondary", spec.secondary);
+  rs.setProperty("--secondary", isLumen ? (sKey === "lumen_creator" ? "#d2d2da" : "#bbbcc7") : spec.secondary);
   rs.setProperty("--secondary-container", secCont);
-  rs.setProperty("--tertiary", spec.tertiary);
+  rs.setProperty("--tertiary", isLumen ? "#b7ccff" : spec.tertiary);
   rs.setProperty("--success", success);
   rs.setProperty("--warn", warn);
   rs.setProperty("--danger", danger);
-  rs.setProperty("--ui-radius", Math.max(4, Math.min(22, Number(prefs?.uiRadius ?? 15))) + "px");
+  rs.setProperty("--ui-radius", (isLumen ? 14 : Math.max(4, Math.min(22, Number(prefs?.uiRadius ?? 15)))) + "px");
   rs.setProperty("--glow-strength", String(glowNorm));
-  rs.setProperty("--ui-font", fontMap[prefs?.uiFont] || fontMap.system);
+  rs.setProperty("--ui-font", fontMap[isLumen ? "geist" : (prefs?.uiFont || "system")] || fontMap.geist);
   rs.setProperty("--ambient-bg", ambientBg);
+  document.body.classList.toggle("is-lumen", isLumen);
+  document.body.classList.toggle("surf-lumen-studio", sKey === "lumen_studio");
+  document.body.classList.toggle("surf-lumen-creator", sKey === "lumen_creator");
   document.body.classList.toggle("surf-neon", sKey === "neon");
   document.body.classList.toggle("surf-glass", sKey === "glass");
   document.body.classList.toggle("surf-midnight", sKey === "midnight");
   document.body.classList.toggle("surf-light", sKey === "light");
   document.body.classList.toggle("soft", sKey === "tonal" || sKey === "light");
   document.body.classList.toggle("has-glow", glowNorm > 0.02);
+  const styleBtn = document.getElementById("titleStyleBtn");
+  if(styleBtn){
+    styleBtn.textContent = sKey === "lumen_studio" ? "Lumen Studio" : sKey === "lumen_creator" ? "Lumen Creator" : "Classic";
+  }
 }
 
 const DEFAULT_PREFS = {
   pureBlack: true,
-  surfaceStyle: "hybrid",
+  surfaceStyle: "lumen_studio",
   palette: "cobalt",
   useCustomColors: false,
   customAccent: "#60a5fa",
@@ -1786,9 +1868,9 @@ const DEFAULT_PREFS = {
   hueShift: 0,
   satBoost: 100,
   shadeShift: 0,
-  uiRadius: 15,
-  glowIntensity: 25,
-  uiFont: "system",
+  uiRadius: 14,
+  glowIntensity: 0,
+  uiFont: "geist",
   ambientMesh: false,
   ambientEffect: "none",
   ambientDensity: 70,
@@ -1846,6 +1928,13 @@ let prefs = (() => {
     if (!saved._ambientPlayerBarsV173) {
       merged.ambientPauseOnVideo = false;
       merged._ambientPlayerBarsV173 = true;
+      localStorage.setItem("dv_prefs", JSON.stringify(merged));
+    }
+    if (!saved._lumenDefaultV180) {
+      merged.surfaceStyle = "lumen_studio";
+      merged.pureBlack = true;
+      merged.uiFont = "geist";
+      merged._lumenDefaultV180 = true;
       localStorage.setItem("dv_prefs", JSON.stringify(merged));
     }
     return merged;
@@ -2246,7 +2335,7 @@ const AmbientEngine = (() => {
     if(clippedChrome) ctx.restore();
   }
   function sync(){
-    const eff = prefs?.ambientEffect || "none";
+    const eff = isLumenStyle(prefs?.surfaceStyle) ? "none" : (prefs?.ambientEffect || "none");
     document.body.classList.toggle("ambient-on", eff !== "none");
     if(eff === "none"){
       activeEffect = "none";
@@ -5668,6 +5757,21 @@ async function refreshAllDrives(){
   const totalCap = allDrives.reduce((a,d)=>a+(d.totalBytes||0),0), totalFree = allDrives.reduce((a,d)=>a+(d.freeBytes||0),0);
   document.getElementById("allDrivesSummary").textContent=`${snaps.filter(s=>s.online).length}/${snaps.length} devices online • ${state.cloudProviders.length} cloud mount(s) • ${allDrives.length} drives • ${fmt(totalFree)} free of ${fmt(totalCap)}`;
   body.innerHTML="";
+  if(isLumenStyle(prefs.surfaceStyle)){
+    const hero=document.createElement("div"); hero.className="lumen-hero";
+    const onlineCount = snaps.filter(s=>s.online).length;
+    hero.innerHTML=`<div class="lumen-hero-art"></div><div class="lumen-hero-inner">
+      <div class="lumen-hero-eyebrow">Connected Storage · ${onlineCount}/${snaps.length} Devices Online</div>
+      <div class="lumen-hero-title">${fmt(totalFree)} Free</div>
+      <div class="lumen-hero-sub">${allDrives.length} drive(s) · ${state.cloudProviders.length} cloud mount(s) · ${fmt(totalCap)} total capacity</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+        <button class="pill-btn primary" onclick="closeOverlay('allDrivesOverlay')">Browse Files</button>
+        <button class="pill-btn" onclick="refreshAllDrives()">Rescan Fleet</button>
+        <button class="pill-btn" onclick="cycleQuickStyle()">Switch Style (${SURFACE_STYLES[prefs.surfaceStyle]?.label || "Lumen"})</button>
+      </div>
+    </div>`;
+    body.appendChild(hero);
+  }
   if(state.cloudProviders.length){
     const cc=document.createElement("div"); cc.className="section-card";
     cc.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between"><strong style="font-size:15px">Cloud & Storage Apps</strong><button class="mini-btn" onclick="openCloudModal()">Manage / Connect Apps</button></div><div class="drives-grid">${state.cloudProviders.map(c=>`<div class="drive-card" onclick='jumpToDrive(${JSON.stringify(state.localHostId)},${JSON.stringify(c.path)})' oncontextmenu='showTargetCtxMenu(event,${JSON.stringify(state.localHostId)},${JSON.stringify(c.path)},${JSON.stringify(c.name)},"cloud",${JSON.stringify(c.id)})'><div style="display:flex;justify-content:space-between;font-weight:700;font-size:13px"><span>☁ ${c.name}</span><span style="color:var(--primary)">${c.freeBytes>0?fmt(c.freeBytes)+" free":"Cloud"}</span></div><div style="font-size:11px;color:var(--muted);word-break:break-all">${c.path}</div><div style="font-size:10px;color:var(--muted)">Left-click Open • Right-click Split View</div></div>`).join("")}</div>`;
@@ -8428,7 +8532,8 @@ function openSettingsModal(){
   const ip=state.localIps[0]||"127.0.0.1";
   const body=document.getElementById("settingsBody");
   const curPal = normalizePaletteKey(prefs.palette);
-  const curSurf = SURFACE_STYLES[prefs.surfaceStyle] ? prefs.surfaceStyle : "hybrid";
+  const curSurf = SURFACE_STYLES[prefs.surfaceStyle] ? prefs.surfaceStyle : "lumen_studio";
+  const isLumenCur = isLumenStyle(curSurf);
   const swatchesHtml = Object.entries(PALETTE_SPECS).map(([key, sp])=>{
     const active = !prefs.useCustomColors && curPal === key;
     return `<button class="swatch-card ${active?"active":""}" onclick="prefs.useCustomColors=false;setPref('palette','${key}');openSettingsModal()">
@@ -8449,8 +8554,11 @@ function openSettingsModal(){
     ["embers","Embers"],["fireflies","Fireflies"],["stars","Stars"],["matrix","Matrix"]
   ].map(([k,lbl])=>`<button class="chip ${(prefs.ambientEffect||"none")===k?"active":""}" onclick="prefs.ambientEffect='${k}';savePrefs();applyVisualPrefs();openSettingsModal()">${lbl}</button>`).join("");
   const fontChipsHtml = [
-    ["system","System"],["sans","Clean Sans"],["rounded","Rounded"],["mono","Mono"]
-  ].map(([k,lbl])=>`<button class="chip ${(prefs.uiFont||"system")===k?"active":""}" onclick="prefs.uiFont='${k}';savePrefs();applyVisualPrefs();openSettingsModal()">${lbl}</button>`).join("");
+    ["geist","Geist (Lumen)"],["system","System"],["sans","Clean Sans"],["rounded","Rounded"],["mono","Mono"]
+  ].map(([k,lbl])=>`<button class="chip ${(prefs.uiFont||"geist")===k?"active":""}" onclick="prefs.uiFont='${k}';savePrefs();applyVisualPrefs();openSettingsModal()">${lbl}</button>`).join("");
+  const lumenNoteHtml = isLumenCur
+    ? `<div style="padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:var(--elev);font-size:11px;color:var(--muted)">Using <b style="color:var(--text)">${SURFACE_STYLES[curSurf].label}</b> monochrome OLED tokens (Geist typography, crisp 1px borders, zero glow). Pick any <b style="color:var(--text)">Classic:</b> style above to use custom accent colors, glow, or ambient particle effects.</div>`
+    : "";
   body.innerHTML=`
     <div class="section-card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
@@ -8480,9 +8588,10 @@ function openSettingsModal(){
       <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Color Vibrancy / Saturation</span><b id="lblSat">${prefs.satBoost??100}%</b></div><input type="range" min="50" max="150" step="2" value="${prefs.satBoost??100}" oninput="liveThemePref('satBoost',Number(this.value),'lblSat','%')" onchange="savePrefs()" style="width:100%"/></div>
       <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Surface Shade / Depth</span><b id="lblShade">${prefs.shadeShift||0}</b></div><input type="range" min="-20" max="25" step="1" value="${prefs.shadeShift||0}" oninput="liveThemePref('shadeShift',Number(this.value),'lblShade','')" onchange="savePrefs()" style="width:100%"/></div>
 
-      <div style="font-size:11px;color:var(--muted);margin-top:4px">Surface Style</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:4px">Surface Style (Lumen Studio default · Classic styles kept below)</div>
       <div class="chip-row">${surfChipsHtml}</div>
       <div style="font-size:11px;color:var(--muted)">${SURFACE_STYLES[curSurf].subtitle}</div>
+      ${lumenNoteHtml}
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px">
         <div><div style="display:flex;justify-content:space-between;font-size:11px"><span>Corner Roundness</span><b id="lblRad">${prefs.uiRadius??15}px</b></div><input type="range" min="4" max="22" step="1" value="${prefs.uiRadius??15}" oninput="liveThemePref('uiRadius',Number(this.value),'lblRad','px')" onchange="savePrefs()" style="width:100%"/></div>

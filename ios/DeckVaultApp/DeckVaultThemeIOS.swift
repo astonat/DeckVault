@@ -174,6 +174,8 @@ enum AccentPaletteIOS: String, CaseIterable, Codable, Identifiable {
 }
 
 enum ThemeSurfaceStyleIOS: String, CaseIterable, Codable, Identifiable {
+    case lumenStudio = "LUMEN_STUDIO"
+    case lumenCreator = "LUMEN_CREATOR"
     case tonalDark = "TONAL_DARK"
     case hybridOled = "HYBRID_OLED"
     case oledNeon = "OLED_NEON"
@@ -183,19 +185,27 @@ enum ThemeSurfaceStyleIOS: String, CaseIterable, Codable, Identifiable {
 
     var id: String { rawValue }
 
+    var isLumen: Bool {
+        self == .lumenStudio || self == .lumenCreator
+    }
+
     var label: String {
         switch self {
-        case .tonalDark: return "Tonal Dark"
-        case .hybridOled: return "OLED + Tonal"
-        case .oledNeon: return "OLED Neon"
-        case .frostedGlass: return "Frosted Glass"
-        case .midnightAurora: return "Midnight Aurora"
-        case .daylightClean: return "Daylight Clean"
+        case .lumenStudio: return "Lumen Studio"
+        case .lumenCreator: return "Lumen Creator"
+        case .tonalDark: return "Classic: Tonal Dark"
+        case .hybridOled: return "Classic: OLED + Tonal"
+        case .oledNeon: return "Classic: OLED Neon"
+        case .frostedGlass: return "Classic: Frosted Glass"
+        case .midnightAurora: return "Classic: Midnight Aurora"
+        case .daylightClean: return "Classic: Daylight Clean"
         }
     }
 
     var subtitle: String {
         switch self {
+        case .lumenStudio: return "Default · OLED graphite · pill controls · ribbons"
+        case .lumenCreator: return "Dense OLED · crisp 10px controls · violet contours"
         case .tonalDark: return "Rich color-tinted dark surfaces"
         case .hybridOled: return "Pure #000000 backdrop with tinted cards"
         case .oledNeon: return "Pure #000000 backdrop with vivid glowing accents"
@@ -356,6 +366,54 @@ struct DeckThemeTokens {
         let tonalBorder = txS(Color(rgbHex: s.tonalBorder))
 
         switch surfaceStyle {
+        case .lumenStudio:
+            return DeckThemeTokens(
+                background: Color(rgbHex: 0x090A0D),
+                panelSurface: Color(rgbHex: 0x0A0B0E),
+                cardSurface: Color(rgbHex: 0x101116),
+                elevatedSurface: Color(rgbHex: 0x15161E),
+                highestSurface: Color(rgbHex: 0x262830),
+                hairlineBorder: Color(rgbHex: 0x23242C),
+                primary: .white,
+                onPrimary: .black,
+                primaryContainer: Color(rgbHex: 0x262830),
+                onPrimaryContainer: Color(rgbHex: 0xFAFAFD),
+                secondary: Color(rgbHex: 0xBBBCC7),
+                secondaryContainer: Color(rgbHex: 0x17171C),
+                onSecondaryContainer: Color(rgbHex: 0xFAFAFD),
+                tertiary: Color(rgbHex: 0xB7CCFF),
+                tertiaryContainer: Color(rgbHex: 0x15161E),
+                onTertiaryContainer: Color(rgbHex: 0xFAFAFD),
+                textPrimary: Color(rgbHex: 0xFAFAFD),
+                textSecondary: Color(rgbHex: 0x92949F),
+                successMuted: Color(rgbHex: 0x77D6AF),
+                warningMuted: Color(rgbHex: 0xFFB267),
+                dangerMuted: Color(rgbHex: 0xFF858C)
+            )
+        case .lumenCreator:
+            return DeckThemeTokens(
+                background: .black,
+                panelSurface: Color(rgbHex: 0x070709),
+                cardSurface: Color(rgbHex: 0x0E0E11),
+                elevatedSurface: Color(rgbHex: 0x17171C),
+                highestSurface: Color(rgbHex: 0x25252D),
+                hairlineBorder: Color(rgbHex: 0x222228),
+                primary: Color(rgbHex: 0xFAFAFD),
+                onPrimary: Color(rgbHex: 0x080809),
+                primaryContainer: Color(rgbHex: 0x25252D),
+                onPrimaryContainer: Color(rgbHex: 0xFAFAFD),
+                secondary: Color(rgbHex: 0xD2D2DA),
+                secondaryContainer: Color(rgbHex: 0x16161B),
+                onSecondaryContainer: Color(rgbHex: 0xFAFAFD),
+                tertiary: Color(rgbHex: 0xB7CCFF),
+                tertiaryContainer: Color(rgbHex: 0x17171C),
+                onTertiaryContainer: Color(rgbHex: 0xFAFAFD),
+                textPrimary: Color(rgbHex: 0xFAFAFD),
+                textSecondary: Color(rgbHex: 0xA2A2AD),
+                successMuted: Color(rgbHex: 0x77D6AF),
+                warningMuted: Color(rgbHex: 0xFFB267),
+                dangerMuted: Color(rgbHex: 0xFF858C)
+            )
         case .tonalDark, .midnightAurora:
             return DeckThemeTokens(
                 background: surfaceStyle == .midnightAurora ? Color.lerp(Color(rgbHex: 0x030408), tonalBg, 0.60) : tonalBg,
@@ -515,7 +573,8 @@ private extension Color {
 
 private struct StoredPrefsPayload: Codable {
     var accentPalette: AccentPaletteIOS = .cobalt
-    var surfaceStyle: ThemeSurfaceStyleIOS = .hybridOled
+    var surfaceStyle: ThemeSurfaceStyleIOS = .lumenStudio
+    var lumenDefaultV180: Bool? = false
     var viewMode: String = "grid"
     var gridColumns: Int = 0
     var cardAspect: CardAspectIOS = .widescreen
@@ -604,7 +663,8 @@ final class DeckVaultPrefsIOS: ObservableObject {
             p = StoredPrefsPayload()
         }
         self.accentPalette = p.accentPalette
-        self.surfaceStyle = p.surfaceStyle
+        let needsLumenMigration = !(p.lumenDefaultV180 ?? false)
+        self.surfaceStyle = needsLumenMigration ? .lumenStudio : p.surfaceStyle
         self.hueShift = p.hueShift
         self.satBoost = p.satBoost
         self.shadeShift = p.shadeShift
@@ -635,6 +695,7 @@ final class DeckVaultPrefsIOS: ObservableObject {
         self.treeSortMode = p.treeSortMode
         self.mediaFilter = p.mediaFilter
         self.isBootstrapping = false
+        if needsLumenMigration { persist() }
     }
 
     private func persist() {
@@ -642,6 +703,7 @@ final class DeckVaultPrefsIOS: ObservableObject {
         let payload = StoredPrefsPayload(
             accentPalette: accentPalette,
             surfaceStyle: surfaceStyle,
+            lumenDefaultV180: true,
             viewMode: viewMode,
             gridColumns: gridColumns,
             cardAspect: cardAspect,
@@ -675,6 +737,45 @@ final class DeckVaultPrefsIOS: ObservableObject {
         if let data = try? JSONEncoder().encode(payload) {
             UserDefaults.standard.set(data, forKey: Self.storageKey)
         }
+    }
+}
+
+struct LumenHeroArtworkIOS: View {
+    let isCreator: Bool
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            let lines = 18
+            for i in 0..<lines {
+                let f = Double(i) / Double(lines - 1)
+                var p = Path()
+                if isCreator {
+                    let sy = h * (0.90 + f * 0.42)
+                    let c1y = h * (0.80 - f * 0.62)
+                    let c2y = h * (-0.45 + f * 0.62)
+                    let my = h * (0.21 + f * 0.60)
+                    let ey = h * (-0.28 + f * 0.70)
+                    p.move(to: CGPoint(x: -4, y: sy))
+                    p.addCurve(to: CGPoint(x: w * 0.52, y: my), control1: CGPoint(x: w * 0.24, y: c1y), control2: CGPoint(x: w * 0.34, y: c2y))
+                    p.addCurve(to: CGPoint(x: w + 12, y: ey), control1: CGPoint(x: w * 0.70, y: my + (my - c2y)), control2: CGPoint(x: w * 0.76, y: h * (1.0 - f * 0.4)))
+                    let strokeColor = Color(rgbHex: i % 2 == 0 ? 0xD7D9EC : 0xA59BDE).opacity(0.32)
+                    ctx.stroke(p, with: .color(strokeColor), lineWidth: 0.9)
+                } else {
+                    let sy = h * (0.84 + f * 0.20)
+                    let c1y = h * (1.07 - f * 0.20)
+                    let c2y = h * (0.10 + f * 0.82)
+                    let my = h * (0.49 + f * 0.39)
+                    let ey = h * (0.03 + f * 0.41)
+                    p.move(to: CGPoint(x: 0, y: sy))
+                    p.addCurve(to: CGPoint(x: w * 0.54, y: my), control1: CGPoint(x: w * 0.28, y: c1y), control2: CGPoint(x: w * 0.36, y: c2y))
+                    p.addCurve(to: CGPoint(x: w * 1.05, y: ey), control1: CGPoint(x: w * 0.72, y: my + (my - c2y)), control2: CGPoint(x: w * 0.81, y: h * (1.3 - f * 1.62)))
+                    ctx.stroke(p, with: .color(Color.white.opacity(0.28)), lineWidth: 0.75)
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 

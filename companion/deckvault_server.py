@@ -44,7 +44,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.7.2"
+APP_VERSION = "1.8.0"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -5343,6 +5343,45 @@ def make_handler(rt: CompanionRuntime):
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
                 self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if route.startswith("/lumen/"):
+                rel = route[len("/lumen/"):].lstrip("/").replace("\\", "/")
+                if ".." in rel.split("/") or not rel:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid asset path"})
+                    return
+                lumen_roots = []
+                if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+                    lumen_roots.append(Path(sys._MEIPASS) / "assets" / "lumen")
+                lumen_roots.append(Path(__file__).resolve().parent / "assets" / "lumen")
+                asset_path = None
+                for base in lumen_roots:
+                    cand = (base / rel).resolve()
+                    try:
+                        cand.relative_to(base.resolve())
+                    except ValueError:
+                        continue
+                    if cand.is_file():
+                        asset_path = cand
+                        break
+                if asset_path is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Asset not found"})
+                    return
+                ext = asset_path.suffix.lower()
+                ctype = {
+                    ".woff2": "font/woff2",
+                    ".svg": "image/svg+xml",
+                    ".css": "text/css; charset=utf-8",
+                    ".js": "application/javascript; charset=utf-8",
+                    ".txt": "text/plain; charset=utf-8",
+                }.get(ext, "application/octet-stream")
+                raw = asset_path.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "public, max-age=86400")
                 self.end_headers()
                 self.wfile.write(raw)
                 return

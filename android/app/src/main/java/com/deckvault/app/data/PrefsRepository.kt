@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.deckvault.app.model.SavedHost
+import com.deckvault.app.model.ThemeSurfaceStyle
 import com.deckvault.app.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -28,22 +29,34 @@ class PrefsRepository(private val context: Context) {
         .replace("\"SAMSUNG_CORAL\"", "\"MATTE_CLAY\"")
         .replace("\"EMERALD_VOLT\"", "\"PLAIN_BLACK\"")
 
+    private fun decodeAndMigrate(raw: String): UserPreferences {
+        val decoded = runCatching { json.decodeFromString<UserPreferences>(migrateLegacyEnums(raw)) }
+            .getOrDefault(UserPreferences())
+        return if (!decoded.lumenDefaultV180) {
+            decoded.copy(
+                surfaceStyle = ThemeSurfaceStyle.LUMEN_STUDIO,
+                pureBlackBackground = true,
+                lumenDefaultV180 = true,
+            )
+        } else {
+            decoded
+        }
+    }
+
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { store ->
         val raw = store[prefsKey]
         if (raw.isNullOrBlank()) {
-            UserPreferences()
+            UserPreferences(lumenDefaultV180 = true)
         } else {
-            runCatching { json.decodeFromString<UserPreferences>(migrateLegacyEnums(raw)) }
-                .getOrDefault(UserPreferences())
+            decodeAndMigrate(raw)
         }
     }
 
     suspend fun update(transform: (UserPreferences) -> UserPreferences) {
         context.dataStore.edit { store ->
-            val current = store[prefsKey]?.let {
-                runCatching { json.decodeFromString<UserPreferences>(migrateLegacyEnums(it)) }.getOrNull()
-            } ?: UserPreferences()
-            val updated = transform(current)
+            val current = store[prefsKey]?.let { decodeAndMigrate(it) }
+                ?: UserPreferences(lumenDefaultV180 = true)
+            val updated = transform(current).copy(lumenDefaultV180 = true)
             store[prefsKey] = json.encodeToString(UserPreferences.serializer(), updated)
         }
     }

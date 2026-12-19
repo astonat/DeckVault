@@ -147,7 +147,7 @@ private struct BrowseTabView: View {
                 tintWithAccent: prefs.ambientTint,
                 accentColor: theme.primary,
                 isLightSurface: prefs.surfaceStyle == .daylightClean,
-                paused: activeVideoItem != nil
+                paused: activeVideoItem != nil || prefs.surfaceStyle.isLumen
             )
         }
     }

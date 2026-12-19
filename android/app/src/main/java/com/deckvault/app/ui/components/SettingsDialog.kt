@@ -147,7 +147,7 @@ fun SettingsDialog(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Dark Surface Style",
+                            text = "Surface Style (Lumen Studio default · Classic styles below)",
                             style = MaterialTheme.typography.labelLarge,
                             color = surfaces.textSecondary,
                         )
@@ -177,6 +177,13 @@ fun SettingsDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = surfaces.textSecondary,
                         )
+                        if (prefs.surfaceStyle == ThemeSurfaceStyle.LUMEN_STUDIO || prefs.surfaceStyle == ThemeSurfaceStyle.LUMEN_CREATOR) {
+                            Text(
+                                text = "Using monochrome OLED Lumen tokens with Geist typography. Pick any Classic: style above to apply custom accent colors, hue tweaks, or particle effects.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = surfaces.textSecondary,
+                            )
+                        }
                         Spacer(Modifier.height(6.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

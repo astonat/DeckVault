@@ -418,12 +418,14 @@ enum class AccentPalette(val label: String) {
 }
 
 enum class ThemeSurfaceStyle(val label: String, val subtitle: String) {
-    TONAL_DARK("Tonal Dark", "Rich Material 3 color-tinted surfaces"),
-    HYBRID_OLED("OLED + Tonal", "Pure #000000 backdrop with tinted Material cards"),
-    OLED_NEON("OLED Neon", "Pure #000000 backdrop with vivid glowing accents"),
-    FROSTED_GLASS("Frosted Glass", "Translucent tinted surfaces over deep aurora"),
-    MIDNIGHT_AURORA("Midnight Aurora", "Deep radial backdrop with crisp matte cards"),
-    DAYLIGHT_CLEAN("Daylight Clean", "Crisp light Material 3 surfaces tinted with your palette"),
+    LUMEN_STUDIO("Lumen Studio", "Default · OLED graphite · pill controls · Geist typography"),
+    LUMEN_CREATOR("Lumen Creator", "Dense OLED · crisp 10px controls · Geist typography"),
+    TONAL_DARK("Classic: Tonal Dark", "Rich Material 3 color-tinted surfaces"),
+    HYBRID_OLED("Classic: OLED + Tonal", "Pure #000000 backdrop with tinted Material cards"),
+    OLED_NEON("Classic: OLED Neon", "Pure #000000 backdrop with vivid glowing accents"),
+    FROSTED_GLASS("Classic: Frosted Glass", "Translucent tinted surfaces over deep aurora"),
+    MIDNIGHT_AURORA("Classic: Midnight Aurora", "Deep radial backdrop with crisp matte cards"),
+    DAYLIGHT_CLEAN("Classic: Daylight Clean", "Crisp light Material 3 surfaces tinted with your palette"),
 }
 
 enum class AmbientEffect(val label: String) {
@@ -463,7 +465,8 @@ data class UserPreferences(
     val recycleByDefault: Boolean = true,
     val accentPalette: AccentPalette = AccentPalette.DYNAMIC_YOU,
     val pureBlackBackground: Boolean = true,
-    val surfaceStyle: ThemeSurfaceStyle = ThemeSurfaceStyle.HYBRID_OLED,
+    val surfaceStyle: ThemeSurfaceStyle = ThemeSurfaceStyle.LUMEN_STUDIO,
+    val lumenDefaultV180: Boolean = false,
     val hueShift: Float = 0f,
     val satBoost: Float = 100f,
     val shadeShift: Float = 0f,
