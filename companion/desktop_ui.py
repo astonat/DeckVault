@@ -109,11 +109,14 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   body.is-lumen .lumen-upload-btn{height:36px;padding:0 16px;display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;border:none;background:var(--primary);color:var(--on-primary);cursor:pointer;border-radius:999px;white-space:nowrap}
   body.surf-lumen-creator .lumen-upload-btn{border-radius:10px}
   body.is-lumen .lumen-upload-btn:hover{background:#e4e5ec}
-  body.is-lumen .rail{width:240px;background:var(--panel);border-right:1px solid var(--border);padding:14px 12px;align-items:stretch;gap:0;overflow-y:auto}
+  body.is-lumen .rail{width:240px;background:var(--panel);border-right:1px solid var(--border);padding:14px 12px;align-items:stretch;gap:0;overflow-y:auto;overflow-x:hidden;transition:width 160ms cubic-bezier(.23,1,.32,1),padding 160ms cubic-bezier(.23,1,.32,1)}
   body.surf-lumen-creator .rail{width:211px}
   body.is-lumen .lumen-rail-inner{display:flex;flex-direction:column;gap:4px;flex:1;min-height:0}
-  .lu-brand{display:flex;align-items:center;gap:10px;padding:4px 8px 16px;font-size:15px;font-weight:650;letter-spacing:-0.02em;color:var(--text)}
-  .lu-brand svg{color:var(--text)}
+  .lu-brand{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 4px 14px 8px;font-size:15px;font-weight:650;letter-spacing:-0.02em;color:var(--text)}
+  .lu-brand-left{display:flex;align-items:center;gap:10px;min-width:0}
+  .lu-brand svg{color:var(--text);flex-shrink:0}
+  .lu-rail-toggle{width:30px;height:30px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background .14s,color .14s,border-color .14s}
+  .lu-rail-toggle:hover{background:var(--elev);color:var(--text);border-color:var(--border)}
   .lu-sec-label{font:500 10.5px/1.2 var(--ui-font);letter-spacing:.09em;text-transform:uppercase;color:var(--muted);padding:14px 10px 6px}
   .lu-nav-item{width:100%;display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid transparent;background:transparent;color:var(--secondary);font-size:13px;font-weight:500;cursor:pointer;border-radius:9px;text-align:left;transition:background .14s,color .14s;min-width:0}
   body.surf-lumen-creator .lu-nav-item{border-radius:10px}
@@ -166,10 +169,23 @@ DESKTOP_APP_HTML = r"""<!doctype html>
   /* Fix clipped drive-strip and All/Set buttons everywhere */
   .icon-btn{width:auto;min-width:34px;padding:0 9px;font-size:11px;font-weight:600}
   .drive-strip{flex:1 1 132px;min-width:132px;padding:9px 11px}
+  body.is-lumen.lu-rail-mini .rail{width:68px!important;padding:12px 8px}
+  body.is-lumen.lu-rail-mini .lu-brand{justify-content:center;padding:2px 0 12px}
+  body.is-lumen.lu-rail-mini .lu-brand-left,body.is-lumen.lu-rail-mini .lu-sec-label,body.is-lumen.lu-rail-mini .lu-nav-item > span:not([data-lu-ico]):not(.lu-nav-dot),body.is-lumen.lu-rail-mini .lu-nav-badge,body.is-lumen.lu-rail-mini .lu-rail-foot span{display:none!important}
+  body.is-lumen.lu-rail-mini .lu-nav-item{justify-content:center;padding:10px 0;position:relative;gap:0}
+  body.is-lumen.lu-rail-mini .lu-nav-dot{position:absolute;top:7px;right:8px;width:6px;height:6px;flex:0 0 6px}
+  body.is-lumen.lu-rail-mini .lu-rail-foot{justify-content:center;padding:12px 0 4px}
+  body.is-lumen.lu-rail-mini .lu-rail-foot .lu-nav-dot{display:block!important;position:static;width:7px;height:7px}
+  body.is-lumen.lu-rail-mini #lumenRailHosts{margin-top:6px;padding-top:6px;border-top:1px solid var(--border)}
+  body.is-lumen.lu-rail-mini .lu-tools-anchor{margin-top:6px;padding-top:6px;border-top:1px solid var(--border)}
   @media (max-width: 1120px){
-    body.is-lumen .rail{width:68px;padding:12px 6px}
-    body.is-lumen .lu-brand span,body.is-lumen .lu-sec-label,body.is-lumen .lu-nav-item span,body.is-lumen .lu-rail-foot span{display:none}
-    body.is-lumen .lu-nav-item{justify-content:center;padding:10px}
+    body.is-lumen .rail{width:68px;padding:12px 8px}
+    body.is-lumen .lu-brand{justify-content:center;padding:2px 0 12px}
+    body.is-lumen .lu-brand-left,body.is-lumen .lu-sec-label,body.is-lumen .lu-nav-item > span:not([data-lu-ico]):not(.lu-nav-dot),body.is-lumen .lu-rail-foot span{display:none!important}
+    body.is-lumen .lu-nav-item{justify-content:center;padding:10px 0;position:relative;gap:0}
+    body.is-lumen .lu-nav-dot{position:absolute;top:7px;right:8px;width:6px;height:6px;flex:0 0 6px}
+    body.is-lumen .lu-rail-foot{justify-content:center;padding:12px 0 4px}
+    body.is-lumen .lu-rail-foot .lu-nav-dot{display:block!important;position:static;width:7px;height:7px}
     body.is-lumen .lumen-tb-search{max-width:260px}
   }
   body.surf-neon .brand-dot{box-shadow:0 0 11px var(--primary)}
@@ -573,7 +589,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 
     <div class="lumen-tb-left pywebview-drag-region">
       <span class="lumen-tb-wordmark">DeckVault</span>
-      <span class="lumen-ver-pill">v1.8.2</span>
+      <span class="lumen-ver-pill">v1.8.3</span>
     </div>
     <label class="lumen-tb-search" for="lumenTopSearch">
       <span data-lu-ico="search" data-lu-size="15"></span>
@@ -620,28 +636,35 @@ DESKTOP_APP_HTML = r"""<!doctype html>
 
       <div class="lumen-rail-inner">
         <div class="lu-brand">
-          <span data-lu-ico="vault" data-lu-size="20"></span>
-          <span>DeckVault</span>
+          <div class="lu-brand-left">
+            <span data-lu-ico="vault" data-lu-size="20"></span>
+            <span>DeckVault</span>
+          </div>
+          <button class="lu-rail-toggle" id="luRailToggleBtn" onclick="toggleLumenRail()" title="Collapse sidebar to icons">
+            <span data-lu-ico="sidebar" data-lu-size="16"></span>
+          </button>
         </div>
         <div class="lu-sec-label">Workspace</div>
-        <button class="lu-nav-item active" id="luNavBrowse" onclick="showBrowseMode()"><span data-lu-ico="folder" data-lu-size="18"></span><span>Browse</span></button>
-        <button class="lu-nav-item" id="luNavGallery" onclick="loadAllFilesGallery(true)"><span data-lu-ico="albums" data-lu-size="18"></span><span>Gallery</span></button>
-        <button class="lu-nav-item" id="luNavDrives" onclick="openAllDrives()"><span data-lu-ico="layers" data-lu-size="18"></span><span>All Drives</span></button>
-        <button class="lu-nav-item" id="luNavCloud" onclick="openCloudModal()"><span data-lu-ico="cloud-accounts" data-lu-size="18"></span><span>Cloud</span></button>
-        <button class="lu-nav-item" id="luNavHogs" onclick="loadSpaceHogs()"><span data-lu-ico="replay" data-lu-size="18"></span><span>Space Hogs</span></button>
-        <button class="lu-nav-item" id="luNavScanner" onclick="openStorageScanner()"><span data-lu-ico="search" data-lu-size="18"></span><span>Scanner</span></button>
-        <button class="lu-nav-item" id="luNavSettings" onclick="openSettingsModal()"><span data-lu-ico="settings" data-lu-size="18"></span><span>Settings</span></button>
+        <button class="lu-nav-item active" id="luNavBrowse" onclick="showBrowseMode()" title="Browse"><span data-lu-ico="folder" data-lu-size="18"></span><span>Browse</span></button>
+        <button class="lu-nav-item" id="luNavGallery" onclick="loadAllFilesGallery(true)" title="Gallery"><span data-lu-ico="albums" data-lu-size="18"></span><span>Gallery</span></button>
+        <button class="lu-nav-item" id="luNavDrives" onclick="openAllDrives()" title="All Drives"><span data-lu-ico="layers" data-lu-size="18"></span><span>All Drives</span></button>
+        <button class="lu-nav-item" id="luNavCloud" onclick="openCloudModal()" title="Cloud Storage"><span data-lu-ico="cloud-accounts" data-lu-size="18"></span><span>Cloud</span></button>
+        <button class="lu-nav-item" id="luNavHogs" onclick="loadSpaceHogs()" title="Space Hogs"><span data-lu-ico="replay" data-lu-size="18"></span><span>Space Hogs</span></button>
+        <button class="lu-nav-item" id="luNavScanner" onclick="openStorageScanner()" title="Tree Scanner"><span data-lu-ico="search" data-lu-size="18"></span><span>Scanner</span></button>
+        <button class="lu-nav-item" id="luNavSettings" onclick="openSettingsModal()" title="Settings"><span data-lu-ico="settings" data-lu-size="18"></span><span>Settings</span></button>
 
         <div class="lu-sec-label">Paired Fleet</div>
         <div id="lumenRailHosts" style="display:flex;flex-direction:column;gap:2px"></div>
 
         <div class="lu-sec-label">Tools &amp; Panels</div>
-        <button class="lu-nav-item" onclick="openGatherModal()"><span data-lu-ico="spark" data-lu-size="18"></span><span>Gather</span></button>
-        <button class="lu-nav-item" onclick="togglePane()"><span data-lu-ico="sidebar" data-lu-size="18"></span><span>Folders</span></button>
-        <button class="lu-nav-item" onclick="toggleSplitView()"><span data-lu-ico="stage" data-lu-size="18"></span><span>Split View</span></button>
-        <button class="lu-nav-item" onclick="toggleInspector()"><span data-lu-ico="info" data-lu-size="18"></span><span>Inspector</span></button>
+        <div class="lu-tools-anchor" style="display:flex;flex-direction:column;gap:2px">
+          <button class="lu-nav-item" onclick="openGatherModal()" title="Gather Wizard"><span data-lu-ico="spark" data-lu-size="18"></span><span>Gather</span></button>
+          <button class="lu-nav-item" onclick="togglePane()" title="Folders Tree &amp; Drop Zones"><span data-lu-ico="menu" data-lu-size="18"></span><span>Folders</span></button>
+          <button class="lu-nav-item" onclick="toggleSplitView()" title="Split View"><span data-lu-ico="stage" data-lu-size="18"></span><span>Split View</span></button>
+          <button class="lu-nav-item" onclick="toggleInspector()" title="Inspector &amp; Queue"><span data-lu-ico="info" data-lu-size="18"></span><span>Inspector</span></button>
+        </div>
 
-        <div class="lu-rail-foot">
+        <div class="lu-rail-foot" title="Online">
           <span class="lu-nav-dot"></span>
           <span id="lumenRailFootText">Online · 0 B saved</span>
         </div>
@@ -741,7 +764,7 @@ DESKTOP_APP_HTML = r"""<!doctype html>
         <button onclick="closeLumenToolsMenu();toggleInspector()"><span>Inspector &amp; Queue</span><span class="state-tag">Side</span></button>
         <button onclick="closeLumenToolsMenu();togglePane()"><span>Folders &amp; Drop Zones</span><span class="state-tag">Tree</span></button>
         <button onclick="closeLumenToolsMenu();openDevicesModal()"><span>Pair Devices (Wi-Fi)</span><span class="state-tag">LAN</span></button>
-        <button onclick="closeLumenToolsMenu();openUpdatesModal()"><span>Updates &amp; Changelog</span><span class="state-tag">v1.8.2</span></button>
+        <button onclick="closeLumenToolsMenu();openUpdatesModal()"><span>Updates &amp; Changelog</span><span class="state-tag">v1.8.3</span></button>
       </div>
 
       <div class="search-row">
@@ -1888,6 +1911,12 @@ function mountLumenIcons(root=document){
   });
 }
 
+function toggleLumenRail(){
+  prefs.lumenRailCollapsed = !prefs.lumenRailCollapsed;
+  savePrefs();
+  applyVisualPrefs();
+}
+
 function setLumenStyle(next){
   prefs.surfaceStyle = next;
   prefs.pureBlack = (next !== "tonal" && next !== "light");
@@ -2087,7 +2116,14 @@ function applyMaterialTheme(paletteKey, surfaceKey){
   rs.setProperty("--ui-font", fontMap[isLumen ? (prefs?.uiFont || "geist") : (prefs?.uiFont || "system")] || fontMap.geist);
   rs.setProperty("--ambient-bg", ambientBg);
   document.body.classList.toggle("is-lumen", isLumen);
+  document.body.classList.toggle("lu-rail-mini", isLumen && !!prefs?.lumenRailCollapsed);
   document.body.classList.toggle("lumen-accented", isLumenAccented);
+  const _lrt = document.getElementById("luRailToggleBtn");
+  if(_lrt){
+    const mini = !!prefs?.lumenRailCollapsed;
+    _lrt.title = mini ? "Expand sidebar" : "Collapse sidebar to icons";
+    _lrt.setAttribute("aria-label", _lrt.title);
+  }
   document.body.classList.toggle("surf-lumen-studio", sKey === "lumen_studio");
   document.body.classList.toggle("surf-lumen-creator", sKey === "lumen_creator");
   document.body.classList.toggle("surf-neon", sKey === "neon");
@@ -3732,7 +3768,7 @@ async function loadTree(path){
 }
 
 function renderFilters(){
-  const items=[["all","All"],["video","Video"],["image","Images"],["audio","Audio"],["large","100MB+"]];
+  const items=[["all","All"],["media","Media"],["video","Video"],["image","Images"],["audio","Audio"],["large","100MB+"]];
   const r=document.getElementById("filterRow"); r.innerHTML="";
   items.forEach(([k,lbl])=>{
     const b=document.createElement("button");
@@ -3897,7 +3933,7 @@ function buildLumenOverviewNode(){
   const fb = document.createElement("div");
   fb.className = "lumen-filter-bar";
   const seg = document.createElement("div"); seg.className = "lumen-seg";
-  [["all","All"],["video","Videos"],["image","Images"],["audio","Audio"],["large","100MB+"]].forEach(([k,lbl])=>{
+  [["all","All"],["media","Media"],["video","Videos"],["image","Images"],["audio","Audio"],["large","100MB+"]].forEach(([k,lbl])=>{
     const b = document.createElement("button");
     b.className = state.filter===k ? "active" : "";
     b.textContent = lbl;
@@ -8226,7 +8262,7 @@ function renderSplitRootsStrip(){
   });
 }
 function renderSplitFilters(){
-  const items=[["all","All"],["video","Video"],["image","Images"],["audio","Audio"],["large","100MB+"]];
+  const items=[["all","All"],["media","Media"],["video","Video"],["image","Images"],["audio","Audio"],["large","100MB+"]];
   const r=document.getElementById("splitFilterRow");
   if(!r) return;
   r.innerHTML="";

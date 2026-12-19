@@ -44,7 +44,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.8.2"
+APP_VERSION = "1.8.3"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -7169,6 +7169,8 @@ def make_handler(rt: CompanionRuntime):
                 if media_filter == "video" and mtype != "video":
                     return
                 if media_filter == "image" and mtype != "image":
+                    return
+                if media_filter == "audio" and mtype != "audio":
                     return
                 if media_filter == "media" and mtype not in ("video", "image"):
                     return
