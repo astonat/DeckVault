@@ -1932,4 +1932,20 @@ final class DeckVaultClientStore: ObservableObject {
             }
         }
     }
+
+    func submitRemoteVideoEdit(host: SavedHostIOS, payload: [String: Any]) async throws -> Bool {
+        guard var req = authedRequest(host: host, route: "/api/video/edit", method: "POST", timeout: 600) else {
+            throw NSError(domain: "DeckVault", code: 10, userInfo: [NSLocalizedDescriptionKey: "Invalid host request"])
+        }
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code != 200 {
+            let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+                ?? "Server returned HTTP \(code)"
+            throw NSError(domain: "DeckVault", code: code, userInfo: [NSLocalizedDescriptionKey: msg])
+        }
+        return true
+    }
 }

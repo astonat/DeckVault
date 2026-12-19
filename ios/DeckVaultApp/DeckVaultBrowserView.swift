@@ -208,8 +208,9 @@ private struct BrowseTabView: View {
         .sheet(isPresented: $showTransferSheet) {
             TransferDestinationSheet(store: store)
         }
-        .sheet(item: $activeVideoItem) { item in
-            VideoPlayerSheet(item: item, store: store)
+        .fullScreenCover(item: $activeVideoItem) { item in
+            DeckVaultVideoPlayerSheet(item: item, store: store)
+                .environmentObject(prefs)
         }
         .sheet(item: $activeImageContext) { ctx in
             ImageViewerSheet(store: store, images: ctx.images, initialIndex: ctx.initialIndex)
@@ -968,23 +969,7 @@ private struct BrowseTabView: View {
             let idx = imgs.firstIndex(where: { $0.path == file.path }) ?? 0
             activeImageContext = ImageGalleryContext(images: imgs.isEmpty ? [file] : imgs, initialIndex: idx)
         } else if file.isVideo || file.isAudio {
-            if store.activeHost?.isLocalDevice == true && file.path.hasPrefix("ph://") {
-                activeVideoItem = VideoPlayerItem(
-                    file: file,
-                    url: nil,
-                    fallbackURL: nil,
-                    token: "",
-                    isLocalPhotoAsset: true
-                )
-            } else if let url = store.streamURL(for: file) {
-                activeVideoItem = VideoPlayerItem(
-                    file: file,
-                    url: url,
-                    fallbackURL: store.playableFallbackURL(for: file),
-                    token: store.activeHost?.token ?? "",
-                    isLocalPhotoAsset: false
-                )
-            }
+            openVideo(file, openEditor: false)
         } else if file.isPdf || file.isText {
             activePreviewFile = file
         } else {
@@ -993,6 +978,34 @@ private struct BrowseTabView: View {
                     shareURLItem = ShareURLItem(url: local)
                 }
             }
+        }
+    }
+
+    private func openVideo(_ file: FileItemIOS, openEditor: Bool) {
+        let playlist = store.files.filter { $0.isVideo || $0.isAudio }
+        let idx = playlist.firstIndex(where: { $0.path == file.path }) ?? 0
+        if store.activeHost?.isLocalDevice == true && file.path.hasPrefix("ph://") {
+            activeVideoItem = VideoPlayerItem(
+                file: file,
+                url: nil,
+                fallbackURL: nil,
+                token: "",
+                isLocalPhotoAsset: true,
+                playlist: playlist.isEmpty ? [file] : playlist,
+                initialIndex: idx,
+                openEditorInitially: openEditor
+            )
+        } else if let url = store.streamURL(for: file) {
+            activeVideoItem = VideoPlayerItem(
+                file: file,
+                url: url,
+                fallbackURL: store.playableFallbackURL(for: file),
+                token: store.activeHost?.token ?? "",
+                isLocalPhotoAsset: false,
+                playlist: playlist.isEmpty ? [file] : playlist,
+                initialIndex: idx,
+                openEditorInitially: openEditor
+            )
         }
     }
 
@@ -1070,6 +1083,13 @@ private struct BrowseTabView: View {
             openFile(file)
         } label: {
             Label("Open", systemImage: "play.circle")
+        }
+        if file.isVideo {
+            Button {
+                openVideo(file, openEditor: true)
+            } label: {
+                Label("Edit Video / Studio", systemImage: "slider.horizontal.3")
+            }
         }
         Button {
             store.isSelectMode = true
@@ -1581,6 +1601,9 @@ struct VideoPlayerItem: Identifiable {
     let fallbackURL: URL?
     let token: String
     let isLocalPhotoAsset: Bool
+    var playlist: [FileItemIOS] = []
+    var initialIndex: Int = 0
+    var openEditorInitially: Bool = false
 }
 
 struct ImageGalleryContext: Identifiable {
