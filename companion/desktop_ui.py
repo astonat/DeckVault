@@ -2293,7 +2293,7 @@ const state = {
   treeSort: (["size", "date", "name"].includes(localStorage.getItem("dv_tree_sort")) ? localStorage.getItem("dv_tree_sort") : "size"),
   treeChildren: [],
   filter: "all",
-  recursive: false,
+  recursive: localStorage.getItem("dv_recursive") !== "0",
   spaceHogs: false,
   galleryMode: false,
   spaceSaved: 0,
@@ -2698,6 +2698,7 @@ function applyVisualPrefs(){
   document.documentElement.style.setProperty("--card-aspect", prefs.cardAspect === "auto" ? "16/10" : prefs.cardAspect);
   const _vb = document.getElementById("viewBtn"); if(_vb) _vb.textContent = prefs.viewMode === "gallery" ? "Grid" : "List";
   document.getElementById("sortSelect").value = prefs.sort;
+  syncRecursiveChip();
   document.getElementById("seekBackBtn").textContent = "-" + prefs.seekStep + "s";
   document.getElementById("seekFwdBtn").textContent = "+" + prefs.seekStep + "s";
 
@@ -3338,10 +3339,36 @@ async function openCloudModal(){
       </div>
     </div>
     <div class="section-card">
-      <strong style="font-size:13px">Google Drive Quick Backup Target</strong>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <strong style="font-size:13px">Google Drive via rclone (No Linked / Synced PC Folder)</strong>
+        <span class="job-badge" style="${state.gdrive?.rcloneAvailable ? ((state.gdrive?.rcloneRemotes||[]).length ? "background:#183424;color:var(--success)" : "background:var(--primary-container);color:var(--primary)") : "background:#3a191d;color:var(--danger)"}">
+          ${state.gdrive?.rcloneAvailable ? ((state.gdrive?.rcloneRemotes||[]).length ? "Connected: " + escHtml((state.gdrive.rcloneRemotes||[]).join(", ")) : "rclone Ready • Sign In Needed") : "rclone Not Installed"}
+        </span>
+      </div>
+      <div style="font-size:11px;color:var(--muted)">
+        Create a folder directly on Google Drive and upload files to it without linking or syncing any folder on your PC.
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input class="input" id="gdRemoteModalIn" placeholder="e.g. gdrive:My Uploads" value="${escHtml(state.gdrive?.savedRemote||"")}" style="flex:1;min-width:190px"/>
+        <button class="mini-btn" onclick="refreshRcloneFolders('gdRemoteModalIn','gdRemoteFolderSel')">Load Drive Folders</button>
+        <button class="pill-btn primary" onclick="saveRcloneFromCloud()">Use rclone Target</button>
+      </div>
+      <div id="gdRemoteFolderRow" style="display:none;gap:8px;flex-wrap:wrap;align-items:center">
+        <select class="input" id="gdRemoteFolderSel" style="flex:1;min-width:190px;padding:6px 9px" onchange="if(this.value)document.getElementById('gdRemoteModalIn').value=this.value">
+          <option value="">Choose an existing Google Drive folder...</option>
+        </select>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input class="input" id="gdNewFolderModalIn" placeholder="New unlinked Drive folder name (e.g. Clips 2026)" style="flex:1;min-width:190px"/>
+        <button class="pill-btn" onclick="createRcloneFolder('gdNewFolderModalIn','gdRemoteModalIn')">+ Create Folder on Drive</button>
+        <button class="pill-btn" onclick="startRcloneSetup()">${(state.gdrive?.rcloneRemotes||[]).length ? "Reconnect Google Drive" : "Sign In to Google Drive"}</button>
+      </div>
+    </div>
+    <div class="section-card">
+      <strong style="font-size:13px">Google Drive Local / Synced Folder Target (Optional)</strong>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <input class="input" id="gdDirModalIn" placeholder="e.g. I:\\My Drive\\DeckVault Backup" value="${(state.gdrive?.savedDir||"").replace(/"/g,'&quot;')}" style="flex:1;min-width:200px"/>
-        <button class="pill-btn primary" onclick="saveGDriveFromCloud()">Save Backup Folder</button>
+        <button class="pill-btn" onclick="saveGDriveFromCloud()">Use Local Folder</button>
       </div>
     </div>
   `;
@@ -3374,8 +3401,58 @@ async function removeCloudProvider(id){
 
 async function saveGDriveFromCloud(){
   const savedDir=document.getElementById("gdDirModalIn").value.trim();
-  state.gdrive=await sysFetch("/api/gdrive/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({savedDir})});
-  showToast("Google Drive backup folder saved");
+  state.gdrive=await sysFetch("/api/gdrive/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({savedDir, preferRclone:false})});
+  showToast("Google Drive local backup folder saved");
+}
+
+async function saveRcloneFromCloud(){
+  const savedRemote=(document.getElementById("gdRemoteModalIn")?.value || "").trim();
+  if(!savedRemote){ showToast("Enter an rclone remote/folder (e.g. gdrive:Uploads)"); return; }
+  state.gdrive=await sysFetch("/api/gdrive/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({savedRemote, preferRclone:true})});
+  showToast("rclone upload target saved: " + (state.gdrive.savedRemote || savedRemote));
+}
+
+async function startRcloneSetup(){
+  try{
+    const res=await sysFetch("/api/gdrive/rclone/setup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"gdrive"})});
+    showToast(res.message || "Opened Google Drive sign-in window");
+  }catch(e){ showToast("rclone sign-in failed: "+e.message); }
+}
+
+async function refreshRcloneFolders(remoteInputId, selectId){
+  const rem=(document.getElementById(remoteInputId)?.value || "").trim();
+  const qs=rem ? ("?remote="+encodeURIComponent(rem)) : "";
+  try{
+    const res=await sysFetch("/api/gdrive/rclone/folders"+qs);
+    const row=document.getElementById("gdRemoteFolderRow");
+    const sel=document.getElementById(selectId);
+    if(!res.ok){
+      showToast(res.error || "Could not list Google Drive folders");
+      return;
+    }
+    if(sel){
+      sel.innerHTML = `<option value="">Choose a folder on ${escHtml(res.remote||"Google Drive")} (${(res.folders||[]).length} found)...</option>` +
+        (res.folders||[]).map(f=>`<option value="${escHtml(f)}">${escHtml(f)}</option>`).join("");
+    }
+    if(row) row.style.display="flex";
+    showToast(`Loaded ${(res.folders||[]).length} Google Drive folder(s)`);
+  }catch(e){ showToast("Folder list failed: "+e.message); }
+}
+
+async function createRcloneFolder(folderInputId, remoteInputId){
+  const folder=(document.getElementById(folderInputId)?.value || "").trim();
+  const remote=(document.getElementById(remoteInputId)?.value || "").trim();
+  if(!folder){ showToast("Enter a folder name to create on Google Drive"); return; }
+  try{
+    const res=await sysFetch("/api/gdrive/rclone/mkdir",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({folder, remote, saveAsTarget:true})});
+    if(res.gdrive) state.gdrive=res.gdrive;
+    const remEl=document.getElementById(remoteInputId);
+    if(remEl && res.destination) remEl.value=res.destination;
+    const fldEl=document.getElementById(folderInputId);
+    if(fldEl) fldEl.value="";
+    showToast("Created & selected Drive folder: " + res.destination);
+    if(document.getElementById("cloudModal")?.classList.contains("open")) await openCloudModal();
+  }catch(e){ showToast("Create folder failed: "+e.message); }
 }
 
 function renderHostBars(){
@@ -4103,9 +4180,9 @@ function renderBrowser(){
   }
   if(!state.files.length){
     if(state.folders.length > 0 && !state.recursive && !state.spaceHogs){
-      area.innerHTML += `<div style="padding:48px 20px;text-align:center;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:12px"><div>No direct files in this folder (${state.folders.length} subfolder${state.folders.length===1?"":"s"})</div><button class="pill-btn primary" onclick="toggleRecursive()">Show All Files Underneath</button></div>`;
+      area.insertAdjacentHTML("beforeend", `<div style="padding:48px 20px;text-align:center;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:12px"><div>No direct files in this folder (${state.folders.length} subfolder${state.folders.length===1?"":"s"})</div><button class="pill-btn primary" onclick="toggleRecursive()">Show All Files Underneath</button></div>`);
     }else{
-      area.innerHTML += `<div style="padding:48px;text-align:center;color:var(--muted)">No files match here</div>`;
+      area.insertAdjacentHTML("beforeend", `<div style="padding:48px;text-align:center;color:var(--muted)">No files match here</div>`);
     }
     return;
   }
@@ -4394,7 +4471,25 @@ function toggleTreeSort(){
 async function rescanActive(){await hostApi(state.activeHostId,"/api/rescan",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});showToast("Rescanning drives...");setTimeout(()=>selectHost(state.activeHostId,state.currentPath),800)}
 function toggleViewMode(){setPref("viewMode", prefs.viewMode==="gallery"?"list":"gallery"); localStorage.setItem("dv_view", prefs.viewMode); resetBrowserScroll("browserArea");}
 function changeSort(v){setPref("sort", v); localStorage.setItem("dv_sort", v); resetBrowserScroll("browserArea"); if(state.galleryMode)loadAllFilesGallery(false); else if(state.currentPath)loadFolder(state.currentPath)}
-function toggleRecursive(){state.recursive=!state.recursive;document.getElementById("recursiveChip").classList.toggle("active",state.recursive);document.getElementById("recursiveChip").textContent="Include Subfolders: "+(state.recursive?"On":"Off");resetBrowserScroll("browserArea");if(state.currentPath)loadFolder(state.currentPath)}
+function syncRecursiveChip(){
+  const chip=document.getElementById("recursiveChip");
+  if(chip){
+    chip.classList.toggle("active", !!state.recursive);
+    chip.textContent="Include Subfolders: "+(state.recursive?"On":"Off");
+  }
+  const rc=document.getElementById("luToolRec");
+  if(rc){
+    rc.textContent=state.recursive?"On":"Off";
+    rc.classList.toggle("active", !!state.recursive);
+  }
+}
+function toggleRecursive(){
+  state.recursive=!state.recursive;
+  localStorage.setItem("dv_recursive", state.recursive ? "1" : "0");
+  syncRecursiveChip();
+  resetBrowserScroll("browserArea");
+  if(state.currentPath) loadFolder(state.currentPath);
+}
 function _normFolderKey(p){ return String(p||"").replace(/[\\/]+$/,"").toLowerCase(); }
 function _parentDirOf(p){ const s=String(p||"").replace(/[\\/]+$/,""); const i=Math.max(s.lastIndexOf("/"),s.lastIndexOf("\\")); return i>0?s.slice(0,i):""; }
 function getEditsFoldersSet(){ try{ return new Set(JSON.parse(localStorage.getItem("dv_edits_folders")||"[]")); }catch{ return new Set(); } }
@@ -8503,7 +8598,7 @@ function renderSplitBrowser(){
   }
   if(!state.split.files.length){
     const msg = state.split.folders.length ? "No files in this folder" : "Empty folder — drop files here to copy/move";
-    area.innerHTML += `<div style="padding:36px;text-align:center;color:var(--muted)">${msg}</div>`;
+    area.insertAdjacentHTML("beforeend", `<div style="padding:36px;text-align:center;color:var(--muted)">${msg}</div>`);
     return;
   }
   const wrap=document.createElement("div");
@@ -9190,12 +9285,23 @@ function openSettingsModal(){
       </div>
     </div>
     <div class="section-card">
-      <strong style="font-size:13px">Google Drive Backup Destination</strong>
-      <div style="font-size:12px;color:var(--muted)">
-        ${state.gdrive?.driveAppInstalled ? "Google Drive for Desktop detected" : "Install Google Drive for Desktop or point to any Google Drive sync folder / rclone remote"}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <strong style="font-size:13px">Google Drive Backup Destination (Local or Unlinked rclone)</strong>
+        <span class="job-badge" style="${state.gdrive?.rcloneAvailable ? ((state.gdrive?.rcloneRemotes||[]).length ? "background:#183424;color:var(--success)" : "background:var(--primary-container);color:var(--primary)") : "background:#3a191d;color:var(--danger)"}">
+          ${state.gdrive?.rcloneAvailable ? ((state.gdrive?.rcloneRemotes||[]).length ? "rclone: " + escHtml((state.gdrive.rcloneRemotes||[]).join(", ")) : "rclone Installed • Not Signed In") : "rclone Missing"}
+        </span>
       </div>
-      <input class="input" id="gdDirInput" placeholder="e.g. G:\\My Drive\\DeckVault Backup" value="${(state.gdrive?.savedDir||"").replace(/"/g,'&quot;')}" style="width:100%"/>
-      <input class="input" id="gdRemoteInput" placeholder="Optional rclone remote (e.g. gdrive:)" value="${(state.gdrive?.savedRemote||"").replace(/"/g,'&quot;')}" style="width:100%"/>
+      <div style="font-size:12px;color:var(--muted)">
+        ${state.gdrive?.driveAppInstalled ? "Google Drive for Desktop detected. " : ""}Use an <b>rclone remote</b> (e.g. <code>gdrive:MyFolder</code>) to create folders &amp; upload to Google Drive without linking any local folder.
+      </div>
+      <input class="input" id="gdRemoteInput" placeholder="rclone remote / folder (e.g. gdrive:Uploads)" value="${escHtml(state.gdrive?.savedRemote||"")}" style="width:100%"/>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input class="input" id="gdNewFolderInput" placeholder="New Drive folder name (creates via rclone)" style="flex:1;min-width:180px"/>
+        <button class="pill-btn" onclick="createRcloneFolder('gdNewFolderInput','gdRemoteInput')">+ Create Drive Folder</button>
+        <button class="pill-btn" onclick="startRcloneSetup()">${(state.gdrive?.rcloneRemotes||[]).length ? "Reconnect rclone" : "Sign In (rclone)"}</button>
+      </div>
+      <input class="input" id="gdDirInput" placeholder="Optional local folder (e.g. G:\\My Drive\\DeckVault Backup)" value="${(state.gdrive?.savedDir||"").replace(/"/g,'&quot;')}" style="width:100%"/>
+      <label style="display:flex;justify-content:space-between;font-size:12px"><span>Prefer rclone (unlinked upload) over local folder</span><input type="checkbox" id="gdPreferRcloneChk" ${state.gdrive?.preferRclone?"checked":""}/></label>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="pill-btn primary" onclick="saveGDriveConfig()">Save Google Drive Settings</button>
         <a href="https://drive.google.com/drive/my-drive" target="_blank"><button class="pill-btn" type="button">Open Google Drive Web</button></a>
@@ -9436,8 +9542,9 @@ async function ensureFirewall(){ const r=await sysFetch("/api/desktop/firewall",
 async function saveGDriveConfig(){
   const savedDir=document.getElementById("gdDirInput").value.trim();
   const savedRemote=document.getElementById("gdRemoteInput").value.trim();
-  state.gdrive=await sysFetch("/api/gdrive/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({savedDir,savedRemote})});
-  showToast("Google Drive backup destination saved");
+  const preferRclone=!!document.getElementById("gdPreferRcloneChk")?.checked || (!!savedRemote && !savedDir);
+  state.gdrive=await sysFetch("/api/gdrive/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({savedDir,savedRemote,preferRclone})});
+  showToast(preferRclone ? "Google Drive rclone destination saved" : "Google Drive backup destination saved");
 }
 
 function backupSelectionToGDrive(){
@@ -9451,18 +9558,19 @@ async function backupPathsToGDrive(paths, hostOverride=""){
     state.gdrive = await sysFetch("/api/gdrive/status");
     const hasTarget = (state.gdrive.savedDir || state.gdrive.savedRemote);
     if(!hasTarget){
-      showToast("Set your Google Drive folder (e.g. G:\\My Drive\\DeckVault Backup) or rclone remote first");
+      showToast("Set an rclone remote/folder (e.g. gdrive:Uploads) or Google Drive folder first");
       openCloudModal();
       return;
     }
-    showToast(`Backing up ${paths.length} item(s) to Google Drive...`);
+    const viaRclone = !!(state.gdrive.savedRemote && (state.gdrive.preferRclone || !state.gdrive.savedDir));
+    showToast(`Uploading ${paths.length} item(s) to Google Drive${viaRclone ? " via rclone" : ""}...`);
     const res = await sysFetch("/api/gdrive/backup", {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({sourceHostId:hostOverride||state.activeHostId, paths})
+      body:JSON.stringify({sourceHostId:hostOverride||state.activeHostId, paths, preferRclone: viaRclone})
     });
-    showToast(`Backed up ${res.backedUpCount} item(s) -> ${res.destination}`);
+    showToast(`Uploaded ${res.backedUpCount} item(s) -> ${res.destination}`);
     clearSelection();
-  }catch(e){showToast("Google Drive backup: "+e.message)}
+  }catch(e){showToast("Google Drive upload: "+e.message)}
 }
 
 /* Adjustable Left, Split & Right Panel Resizers */

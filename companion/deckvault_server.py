@@ -44,7 +44,7 @@ from desktop_ui import DESKTOP_APP_HTML
 from player_ui import POPOUT_PLAYER_HTML
 
 
-APP_VERSION = "1.8.4"
+APP_VERSION = "1.8.5"
 GITHUB_REPO = "astonat/DeckVault"
 DEFAULT_HTTP_PORT = 48720
 DEFAULT_UDP_PORT = 48721
@@ -3762,7 +3762,7 @@ def detect_gdrive_environment(config_data: dict[str, Any]) -> dict[str, Any]:
             if base.is_dir() and str(base) not in detected_dirs:
                 detected_dirs.append(str(base))
 
-    rclone_exe = shutil.which("rclone")
+    rclone_exe = find_binary("rclone")
     rclone_remotes: list[str] = []
     if rclone_exe:
         try:
@@ -3774,7 +3774,8 @@ def detect_gdrive_environment(config_data: dict[str, Any]) -> dict[str, Any]:
 
     saved_dir = str(config_data.get("gdrive_backup_dir", "") or "")
     saved_remote = str(config_data.get("gdrive_rclone_remote", "") or "")
-    if not saved_dir and detected_dirs:
+    prefer_rclone = bool(config_data.get("gdrive_prefer_rclone", False))
+    if not saved_dir and detected_dirs and not prefer_rclone:
         saved_dir = os.path.join(detected_dirs[0], "DeckVault Backup")
 
     drive_app_installed = os.path.isdir(r"C:\Program Files\Google\Drive File Stream") or bool(detected_dirs)
@@ -3783,8 +3784,10 @@ def detect_gdrive_environment(config_data: dict[str, Any]) -> dict[str, Any]:
         "detectedDirs": detected_dirs,
         "savedDir": saved_dir,
         "rcloneAvailable": bool(rclone_exe),
+        "rclonePath": rclone_exe or "",
         "rcloneRemotes": rclone_remotes,
         "savedRemote": saved_remote,
+        "preferRclone": prefer_rclone,
     }
 
 
@@ -5524,6 +5527,8 @@ def make_handler(rt: CompanionRuntime):
                     self._send_json(HTTPStatus.OK, {"favorites": rt.favorites.list_all()})
                 elif route == "/api/gdrive/status":
                     self._send_json(HTTPStatus.OK, detect_gdrive_environment(rt.config.data))
+                elif route == "/api/gdrive/rclone/folders":
+                    self._handle_rclone_list_folders(qs)
                 elif route == "/api/cloud/list":
                     self._send_json(HTTPStatus.OK, {"cloudProviders": detect_cloud_storage_providers(rt.config.data)})
                 elif route == "/api/jobs":
@@ -5880,8 +5885,16 @@ def make_handler(rt: CompanionRuntime):
                         rt.config.data["gdrive_backup_dir"] = str(body.get("savedDir", "")).strip()
                     if "savedRemote" in body:
                         rt.config.data["gdrive_rclone_remote"] = str(body.get("savedRemote", "")).strip()
+                    if "preferRclone" in body:
+                        rt.config.data["gdrive_prefer_rclone"] = bool(body.get("preferRclone"))
                     rt.config.save()
                     self._send_json(HTTPStatus.OK, detect_gdrive_environment(rt.config.data))
+                elif route == "/api/gdrive/rclone/mkdir":
+                    self._handle_rclone_mkdir(body)
+                elif route == "/api/gdrive/rclone/setup":
+                    if not self._is_loopback():
+                        raise PermissionError("Localhost only")
+                    self._handle_rclone_setup(body)
                 elif route == "/api/gdrive/backup":
                     self._handle_gdrive_backup(body)
                 elif route == "/api/desktop/pin/new":
@@ -6723,10 +6736,141 @@ def make_handler(rt: CompanionRuntime):
                     except Exception:
                         pass
 
+        @staticmethod
+        def _normalize_rclone_remote(raw: str) -> str:
+            r = (raw or "").strip()
+            if not r:
+                return ""
+            if ":" not in r:
+                r = f"{r}:"
+            return r.rstrip("/")
+
+        def _handle_rclone_list_folders(self, qs: dict[str, list[str]]) -> None:
+            rclone_exe = find_binary("rclone")
+            if not rclone_exe:
+                self._send_json(HTTPStatus.OK, {"ok": False, "error": "rclone not installed", "folders": []})
+                return
+            env = detect_gdrive_environment(rt.config.data)
+            remotes = env.get("rcloneRemotes") or []
+            raw_remote = (qs.get("remote") or [env.get("savedRemote") or (remotes[0] if remotes else "")])[0]
+            remote_root = self._normalize_rclone_remote(raw_remote)
+            if not remote_root:
+                self._send_json(HTTPStatus.OK, {"ok": False, "error": "No rclone remote configured", "folders": []})
+                return
+            base_name = remote_root.split(":", 1)[0] + ":"
+            proc = subprocess.run(
+                [rclone_exe, "lsf", "--dirs-only", "--max-depth", "2", base_name],
+                capture_output=True, text=True, timeout=25, creationflags=SUBPROCESS_FLAGS,
+            )
+            if proc.returncode != 0:
+                self._send_json(HTTPStatus.OK, {
+                    "ok": False,
+                    "remote": base_name,
+                    "error": (proc.stderr or proc.stdout or "rclone list failed").strip()[-300:],
+                    "folders": [],
+                })
+                return
+            folders = [f"{base_name}{ln.strip().rstrip('/')}" for ln in proc.stdout.splitlines() if ln.strip()]
+            self._send_json(HTTPStatus.OK, {"ok": True, "remote": base_name, "folders": folders})
+
+        def _handle_rclone_mkdir(self, body: dict[str, Any]) -> None:
+            rclone_exe = find_binary("rclone")
+            if not rclone_exe:
+                raise RuntimeError("rclone not installed")
+            env = detect_gdrive_environment(rt.config.data)
+            remotes = env.get("rcloneRemotes") or []
+            base_raw = str(body.get("remote") or env.get("savedRemote") or (remotes[0] if remotes else "")).strip()
+            folder_name = str(body.get("folder") or "").strip().strip("/\\")
+            if not base_raw:
+                raise ValueError("Connect a Google Drive rclone remote first")
+            if not folder_name:
+                raise ValueError("Enter a folder name to create on Google Drive")
+            base_name = base_raw.split(":", 1)[0].strip() + ":"
+            if ":" in base_raw and base_raw.split(":", 1)[1].strip("/\\") and "/" not in folder_name:
+                parent_sub = base_raw.split(":", 1)[1].strip("/\\")
+                target = f"{base_name}{folder_name}" if bool(body.get("fromRoot", True)) else f"{base_name}{parent_sub}/{folder_name}"
+            else:
+                target = f"{base_name}{folder_name.replace(chr(92), '/')}"
+            proc = subprocess.run(
+                [rclone_exe, "mkdir", target],
+                capture_output=True, text=True, timeout=30, creationflags=SUBPROCESS_FLAGS,
+            )
+            if proc.returncode != 0:
+                raise RuntimeError((proc.stderr or proc.stdout or "rclone mkdir failed").strip()[-300:])
+            if body.get("saveAsTarget", True):
+                rt.config.data["gdrive_rclone_remote"] = target
+                rt.config.data["gdrive_prefer_rclone"] = True
+                rt.config.save()
+            rt.log(f"Created Google Drive folder via rclone: {target}")
+            self._send_json(HTTPStatus.OK, {"ok": True, "destination": target, "gdrive": detect_gdrive_environment(rt.config.data)})
+
+        def _handle_rclone_setup(self, body: dict[str, Any]) -> None:
+            rclone_exe = find_binary("rclone")
+            if not rclone_exe:
+                raise RuntimeError("rclone not installed. Install with: winget install Rclone.Rclone")
+            remote_name = re.sub(r"[^A-Za-z0-9_-]", "", str(body.get("name") or "gdrive").strip()) or "gdrive"
+            client_id = str(body.get("clientId") or rt.config.data.get("gdrive_rclone_client_id") or "").strip()
+            client_secret = str(body.get("clientSecret") or rt.config.data.get("gdrive_rclone_client_secret") or "").strip()
+            if body.get("clientId") and body.get("clientSecret"):
+                rt.config.data["gdrive_rclone_client_id"] = client_id
+                rt.config.data["gdrive_rclone_client_secret"] = client_secret
+                rt.config.save()
+            if os.name == "nt":
+                CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+                bat_path = CONFIG_DIR / "rclone_setup.bat"
+                extra_oauth = ""
+                if client_id and client_secret:
+                    extra_oauth = f' client_id="{client_id}" client_secret="{client_secret}"'
+                bat_content = "\r\n".join([
+                    "@echo off",
+                    f"title DeckVault - Google Drive Sign-In ({remote_name}:)",
+                    "echo ========================================================",
+                    f"echo   Connecting Google Drive remote '{remote_name}:' via rclone",
+                    "echo   Your web browser will open to sign in to Google.",
+                    "echo   (If Google shows 'unverified app', click Advanced -^> Go to DeckVault)",
+                    "echo ========================================================",
+                    "echo.",
+                    f'"{rclone_exe}" config create {remote_name} drive scope=drive config_is_local=true{extra_oauth}',
+                    "set RC=%ERRORLEVEL%",
+                    "echo.",
+                    'if not "%RC%"=="0" (',
+                    "  echo [ERROR] rclone sign-in failed (exit code %RC%). See message above.",
+                    "  pause",
+                    "  exit /b %RC%",
+                    ")",
+                    "echo Connected remotes:",
+                    f'"{rclone_exe}" listremotes',
+                    "echo.",
+                    "echo SUCCESS! You can close this window and return to DeckVault.",
+                    "pause",
+                    "",
+                ])
+                bat_path.write_text(bat_content, encoding="utf-8")
+                subprocess.Popen(
+                    [str(bat_path)],
+                    creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+                )
+                self._send_json(HTTPStatus.OK, {
+                    "ok": True,
+                    "remoteName": f"{remote_name}:",
+                    "customOAuth": bool(client_id and client_secret),
+                    "message": f"Opened Google Drive sign-in window for '{remote_name}:'. Complete login in your browser, then refresh in DeckVault.",
+                })
+                return
+            raise RuntimeError("Automatic rclone sign-in window is currently Windows-only")
+
         def _handle_gdrive_backup(self, body: dict[str, Any]) -> None:
             env = detect_gdrive_environment(rt.config.data)
-            target_dir = str(body.get("targetDir") or env.get("savedDir") or "").strip()
-            target_remote = str(body.get("targetRemote") or env.get("savedRemote") or "").strip()
+            explicit_remote = str(body.get("targetRemote") or "").strip()
+            explicit_dir = str(body.get("targetDir") or "").strip()
+            saved_dir = str(env.get("savedDir") or "").strip()
+            saved_remote = str(env.get("savedRemote") or "").strip()
+            prefer_rclone = bool(body.get("preferRclone", env.get("preferRclone", False)))
+
+            target_remote = explicit_remote or saved_remote
+            target_dir = explicit_dir or saved_dir
+            use_rclone = bool(explicit_remote) or (prefer_rclone and bool(target_remote)) or (bool(target_remote) and not explicit_dir and not saved_dir)
+
             src_host_id = str(body.get("sourceHostId") or rt.config.data["host_id"])
             paths = [str(p) for p in (body.get("paths") or [])]
             if not paths:
@@ -6741,7 +6885,7 @@ def make_handler(rt: CompanionRuntime):
                 raise ValueError("No Google Drive folder or rclone remote configured yet")
 
             backed_up = 0
-            if target_dir:
+            if not use_rclone and target_dir:
                 os.makedirs(target_dir, exist_ok=True)
                 for p in paths:
                     fname = os.path.basename(p.rstrip("\\/")) or f"backup_{int(time.time())}"
@@ -6768,18 +6912,24 @@ def make_handler(rt: CompanionRuntime):
                 self._send_json(HTTPStatus.OK, {"backedUpCount": backed_up, "destination": target_dir})
                 return
 
-            rclone_exe = shutil.which("rclone")
+            rclone_exe = find_binary("rclone")
             if not rclone_exe:
-                raise RuntimeError("rclone not found on PATH")
-            remote_dest = target_remote.rstrip("/") + "/DeckVault Backup"
+                raise RuntimeError("rclone not installed (install via: winget install Rclone.Rclone)")
+            norm_remote = self._normalize_rclone_remote(target_remote)
+            remote_name, _, remote_sub = norm_remote.partition(":")
+            remote_sub = remote_sub.strip("/\\")
+            # Respect user-specified Drive folder; only default to DeckVault Backup if bare remote like "gdrive:"
+            remote_dest = f"{remote_name}:{remote_sub}" if remote_sub else f"{remote_name}:DeckVault Backup"
             import tempfile
             for p in paths:
                 fname = os.path.basename(p.rstrip("\\/")) or f"backup_{int(time.time())}"
                 if src_host is None:
                     safe_src = rt.config.resolve_safe_path(p)
-                    proc = subprocess.run([rclone_exe, "copy", safe_src, remote_dest], capture_output=True, text=True, timeout=600, creationflags=SUBPROCESS_FLAGS)
+                    is_dir = os.path.isdir(safe_src)
+                    dest_for_item = f"{remote_dest}/{fname}" if is_dir else remote_dest
+                    proc = subprocess.run([rclone_exe, "copy", safe_src, dest_for_item], capture_output=True, text=True, timeout=600, creationflags=SUBPROCESS_FLAGS)
                     if proc.returncode != 0:
-                        raise RuntimeError(proc.stderr[-300:] or "rclone upload failed")
+                        raise RuntimeError((proc.stderr or proc.stdout or "rclone upload failed").strip()[-300:])
                 else:
                     with tempfile.TemporaryDirectory() as td:
                         tmp_f = os.path.join(td, fname)
@@ -6792,10 +6942,10 @@ def make_handler(rt: CompanionRuntime):
                             shutil.copyfileobj(resp, out)
                         proc = subprocess.run([rclone_exe, "copy", tmp_f, remote_dest], capture_output=True, text=True, timeout=600, creationflags=SUBPROCESS_FLAGS)
                         if proc.returncode != 0:
-                            raise RuntimeError(proc.stderr[-300:] or "rclone upload failed")
+                            raise RuntimeError((proc.stderr or proc.stdout or "rclone upload failed").strip()[-300:])
                 backed_up += 1
             rt.log(f"Backed up {backed_up} item(s) to rclone remote: {remote_dest}")
-            self._send_json(HTTPStatus.OK, {"backedUpCount": backed_up, "destination": remote_dest})
+            self._send_json(HTTPStatus.OK, {"backedUpCount": backed_up, "destination": remote_dest, "mode": "rclone"})
 
         def _receive_file_into_dir(self, safe_dir: str, raw_name: str, conflict: str = "rename") -> tuple[str, int, bool]:
             target = _resolve_unique_dest(safe_dir, raw_name, conflict)
